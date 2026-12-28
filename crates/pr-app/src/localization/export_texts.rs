@@ -19,13 +19,14 @@ pub const fn format_name(format: ExportFormat) -> &'static str {
         ExportFormat::Tiff8 => "TIFF 8 bit",
         ExportFormat::Tiff16 => "TIFF 16 bit",
         ExportFormat::Dng => "DNG (linear, 16 bit)",
+        ExportFormat::JpegHdr => "JPEG HDR (gain map)",
     }
 }
 
 /// The kind of file, as a sentence names it.
 pub const fn file_kind(format: ExportFormat) -> &'static str {
     match format {
-        ExportFormat::Jpeg => "JPEG",
+        ExportFormat::Jpeg | ExportFormat::JpegHdr => "JPEG",
         ExportFormat::Png8 | ExportFormat::Png16 => "PNG",
         ExportFormat::Tiff8 | ExportFormat::Tiff16 => "TIFF",
         ExportFormat::Dng => "DNG",
@@ -110,8 +111,43 @@ fn note_name(code: &str, note: ExportNote) -> String {
         ExportNote::Crop => ("crop", "cắt ảnh"),
         ExportNote::Size => ("longest side", "giới hạn cạnh dài"),
         ExportNote::Watermark => ("watermark", "watermark"),
+        ExportNote::NoHighlights => ("HDR highlights", "vùng sáng HDR"),
     };
     pick(code, english, vietnamese)
+}
+
+/// The entry that exports while JPEG HDR is chosen.
+pub fn run_jpeg_hdr(code: &str) -> String {
+    pick(code, "Export as JPEG HDR", "Xuất thành JPEG HDR")
+}
+
+/// Why a photo that is not developed from sensor data gave no HDR JPEG.
+pub fn needs_sensor_develop(code: &str) -> String {
+    pick(
+        code,
+        "HDR needs a RAW developed from its sensor data: show the RAW and switch on \"Develop from sensor data\" in \
+         the RAW panel of the workspace layout",
+        "HDR cần ảnh RAW được phát triển từ dữ liệu cảm biến: hãy mở ảnh RAW và bật \"Phát triển từ dữ liệu cảm biến\" \
+         ở mục RAW (bố cục không gian làm việc)",
+    )
+}
+
+/// Why a photo with a removed object gave no HDR JPEG.
+pub fn hdr_removal(code: &str) -> String {
+    pick(
+        code,
+        "Turn off the object removal to export HDR: the HDR highlights would show the removed object again",
+        "Hãy tắt xóa vật thể để xuất HDR: vùng sáng HDR sẽ làm hiện lại vật đã xóa",
+    )
+}
+
+/// What the status of a finished HDR export adds when a photo has nothing brighter than white.
+pub fn no_highlights(code: &str) -> String {
+    pick(
+        code,
+        "No HDR highlights: a photo without them is saved as a normal JPEG.",
+        "Không có vùng sáng HDR: ảnh không có vùng này được lưu thành JPEG thường.",
+    )
 }
 
 /// The entry that exports while a TIFF format is chosen.

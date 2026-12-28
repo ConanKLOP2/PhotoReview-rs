@@ -222,7 +222,8 @@ fn controls_without_effect_are_disabled() {
     let mut model = model();
     for format in ExportFormat::ALL {
         model.form.format = format;
-        assert_eq!(model.enabled(ExportControl::Quality), format == ExportFormat::Jpeg);
+        let quality = matches!(format, ExportFormat::Jpeg | ExportFormat::JpegHdr);
+        assert_eq!(model.enabled(ExportControl::Quality), quality);
         assert_eq!(model.shows_sixteen_note(), format.sixteen());
     }
     model.form.format = ExportFormat::Jpeg;

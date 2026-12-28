@@ -142,14 +142,18 @@ fn every_format_has_a_key_that_parses_back_and_an_extension() {
             ("png16", "png", true),
             ("tiff8", "tif", false),
             ("tiff16", "tif", true),
-            ("dng", "dng", false)
+            ("dng", "dng", false),
+            ("jpeghdr", "jpg", false)
         ]
     );
     for format in ExportFormat::ALL {
         let dng = format == ExportFormat::Dng;
         assert_eq!(format.takes_size(), !dng);
         assert_eq!(format.takes_mark(), !dng);
-        assert_eq!(format.uses_quality(), format == ExportFormat::Jpeg);
+        assert_eq!(
+            format.uses_quality(),
+            matches!(format, ExportFormat::Jpeg | ExportFormat::JpegHdr)
+        );
     }
     for format in ExportFormat::ALL {
         assert_eq!(ExportFormat::parse(format.key()), Some(format));
