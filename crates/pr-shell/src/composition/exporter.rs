@@ -154,6 +154,33 @@ struct Decoded {
     profile: Option<Arc<LensProfile>>,
 }
 
+/// What [`WicJpegExporter::render_reduced`] gives.
+#[derive(Debug, Clone)]
+pub struct ReducedRender {
+    pub pixels: Arc<PixelBuffer>,
+    /// Made from the preview of a RAW.
+    pub preview_only: bool,
+    /// Size of the edited picture before it was reduced.
+    pub full_width: i32,
+    pub full_height: i32,
+}
+
+/// What [`WicJpegExporter::render_sizes`] gives.
+#[derive(Debug, Clone)]
+pub struct SizedRender {
+    /// One for each asked size.
+    pub pictures: Vec<Arc<PixelBuffer>>,
+    pub preview_only: bool,
+    pub full_width: i32,
+    pub full_height: i32,
+}
+
+/// The edited picture before it is reduced.
+struct FullRender {
+    picture: Arc<PixelBuffer>,
+    preview_only: bool,
+}
+
 /// What one decode of a photo gives every render of it.
 struct Loaded {
     pixels: Arc<PixelBuffer>,
@@ -663,26 +690,61 @@ impl WicJpegExporter {
         edit: &ExportEdit,
         longest_side: i32,
         cancel: &CancelToken,
-    ) -> Result<Arc<PixelBuffer>, ExportFailure> {
+    ) -> Result<ReducedRender, ExportFailure> {
+        let full = self.render_full(photo, edit, cancel)?;
+        let (full_width, full_height) = (full.picture.width(), full.picture.height());
+        let pixels = reduced(full.picture, Some(longest_side))?;
+        check(cancel)?;
+        Ok(ReducedRender {
+            pixels,
+            preview_only: full.preview_only,
+            full_width,
+            full_height,
+        })
+    }
+
+    /// [`Self::render_reduced`] for each of `sizes`, in that order, from one decode and one render.
+    pub fn render_sizes(
+        &self,
+        photo: &str,
+        edit: &ExportEdit,
+        sizes: &[i32],
+        cancel: &CancelToken,
+    ) -> Result<SizedRender, ExportFailure> {
+        let full = self.render_full(photo, edit, cancel)?;
+        let mut pictures = Vec::with_capacity(sizes.len());
+        for &side in sizes {
+            check(cancel)?;
+            pictures.push(reduced(Arc::clone(&full.picture), Some(side))?);
+        }
+        check(cancel)?;
+        Ok(SizedRender {
+            pictures,
+            preview_only: full.preview_only,
+            full_width: full.picture.width(),
+            full_height: full.picture.height(),
+        })
+    }
+
+    /// The photo at `photo` with `edit` applied, at the size it was decoded.
+    fn render_full(&self, photo: &str, edit: &ExportEdit, cancel: &CancelToken) -> Result<FullRender, ExportFailure> {
         check(cancel)?;
         let sensor = Some(edit).filter(|look| look.raw.is_on());
         let Decoded {
             pixels,
             scale,
             file,
+            preview_only,
             profile,
-            ..
         } = self.decode_photo(photo, sensor, &[], false, cancel)?;
         // The lens database reads the bytes of a JPEG only, and those are always there.
         let lens = self.lens_of(photo, file.as_deref().unwrap_or_default(), edit.asks_database());
         drop(file);
         let look = look_of(edit, profile.as_ref(), lens.as_ref())?;
-        let current = self
+        let picture = self
             .render(&look, pixels, scale, cancel, &|_| {})
             .map_err(render_failure)?;
-        let output = reduced(current, Some(longest_side))?;
-        check(cancel)?;
-        Ok(output)
+        Ok(FullRender { picture, preview_only })
     }
 
     /// There is a file at `photo`.

@@ -6,18 +6,19 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use pr_app::coordinators::develop::render_platform_image;
+use pr_app::coordinators::develop::{EditLook, StoreEditSource, render_platform_image};
 use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter,
 };
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend, LensRefusal};
+use pr_app::coordinators::reduced_picture::{PagePhotoSource, PagePicture, PhotoToPrint};
 use pr_core::abstractions::{FileSystem, NullLog, SourceReadPriority};
 use pr_core::edit::blob_store::{BlobKey, BlobStore};
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{Watermark, WatermarkAnchor, WatermarkSource};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::EditRecipe;
-use pr_core::edit::store::identify;
+use pr_core::edit::store::{EditStore, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::lens::LensStore;
 use pr_core::metadata::{TextField, TextValues, read_text};
@@ -43,6 +44,7 @@ use pr_platform_win::wic::export::{ExportContent, ExportError};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::decoders::denoised_source;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
+use pr_shell::composition::page_source::PagePhotos;
 use pr_test_support::{
     FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, HookFileSystem, PathHook, TempRoot,
 };
@@ -1947,4 +1949,126 @@ fn a_reduced_picture_of_a_raw_does_not_read_the_file_into_memory() {
     assert_eq!(render(RAW_SOURCE, &from_sensor().edit), 0);
     // A JPEG is read once, for its decoder.
     assert_eq!(render(SOURCE, &ExportEdit::default()), 1);
+}
+
+fn widths_and_heights(pictures: &[Arc<PixelBuffer>]) -> Vec<(i32, i32)> {
+    pictures
+        .iter()
+        .map(|picture| (picture.width(), picture.height()))
+        .collect()
+}
+
+#[test]
+fn several_sizes_of_a_picture_come_from_one_decode() {
+    let decoder = Arc::new(Decoder::default());
+    let (exporter, _) = exporter(disk(), Arc::clone(&decoder));
+
+    let rendered = exporter
+        .render_sizes(SOURCE, &ExportEdit::default(), &[8, 4, 100], &CancelToken::new())
+        .expect("render");
+
+    assert_eq!(*lock(&decoder.calls), 1);
+    assert_eq!(widths_and_heights(&rendered.pictures), [(8, 4), (4, 2), (16, 8)]);
+    assert_eq!((rendered.full_width, rendered.full_height), (16, 8));
+    assert!(!rendered.preview_only);
+}
+
+#[test]
+fn a_reduced_raw_says_that_it_is_only_the_preview() {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let (exporter, _) = exporter(disk, Arc::default());
+
+    let rendered = exporter
+        .render_reduced(RAW_SOURCE, &ExportEdit::default(), 8, &CancelToken::new())
+        .expect("render");
+
+    assert!(rendered.preview_only);
+    assert_eq!((rendered.pixels.width(), rendered.pixels.height()), (8, 4));
+    assert_eq!((rendered.full_width, rendered.full_height), (16, 8));
+}
+
+#[test]
+fn a_page_picture_takes_the_held_look_before_the_saved_one() {
+    let root = TempRoot::new("page-source");
+    let photo = root.join("a.jpg");
+    std::fs::write(&photo, b"original").expect("write the photo");
+    let photo = photo.to_string_lossy().into_owned();
+    let edits_file = root.join("edits.json");
+    let fingerprint = identify(&mut std::io::Cursor::new(b"original"))
+        .expect("identity")
+        .fingerprint;
+    let square = EditRecipe {
+        crop: Some(CropRecipe {
+            ratio_width: 1,
+            ratio_height: 1,
+            size: 1000,
+            ..CropRecipe::default()
+        }),
+        ..EditRecipe::default()
+    };
+    EditStore::new(Arc::new(PhysicalFileSystem), edits_file.clone())
+        .save(&photo, fingerprint, &square)
+        .expect("save");
+    let edits = StoreEditSource::new(Arc::new(PhysicalFileSystem), edits_file, Box::new(|_: &str| None)).read_only();
+    let (exporter, _) = exporter(Arc::new(PhysicalFileSystem), Arc::default());
+    let pages = PagePhotos::new(Arc::new(exporter), Arc::new(edits));
+    let picture = |held: Option<EditLook>| -> PagePicture {
+        let photo = PhotoToPrint {
+            path: photo.clone(),
+            held,
+        };
+        pages.picture(&photo, 100, &CancelToken::new()).expect("picture")
+    };
+
+    let saved = picture(None);
+    assert_eq!((saved.original_width, saved.original_height), (8, 8));
+    assert_eq!((saved.pixels.width(), saved.pixels.height()), (8, 8));
+
+    let held = picture(Some(EditLook::default()));
+    assert_eq!((held.original_width, held.original_height), (16, 8));
+}
+
+#[test]
+fn a_page_picture_sees_an_edit_saved_after_an_earlier_picture() {
+    let root = TempRoot::new("page-source-saved-later");
+    let photo = root.join("a.jpg");
+    std::fs::write(&photo, b"original").expect("write the photo");
+    let photo = photo.to_string_lossy().into_owned();
+    let edits_file = root.join("edits.json");
+    let fingerprint = identify(&mut std::io::Cursor::new(b"original"))
+        .expect("identity")
+        .fingerprint;
+    let edits = StoreEditSource::new(
+        Arc::new(PhysicalFileSystem),
+        edits_file.clone(),
+        Box::new(|_: &str| None),
+    )
+    .read_only();
+    let (exporter, _) = exporter(Arc::new(PhysicalFileSystem), Arc::default());
+    let pages = PagePhotos::new(Arc::new(exporter), Arc::new(edits));
+    let to_print = PhotoToPrint {
+        path: photo.clone(),
+        held: None,
+    };
+    let size = || {
+        let picture = pages.picture(&to_print, 100, &CancelToken::new()).expect("picture");
+        (picture.original_width, picture.original_height)
+    };
+    assert_eq!(size(), (16, 8));
+
+    let square = EditRecipe {
+        crop: Some(CropRecipe {
+            ratio_width: 1,
+            ratio_height: 1,
+            size: 1000,
+            ..CropRecipe::default()
+        }),
+        ..EditRecipe::default()
+    };
+    EditStore::new(Arc::new(PhysicalFileSystem), edits_file)
+        .save(&photo, fingerprint, &square)
+        .expect("save");
+
+    assert_eq!(size(), (8, 8));
 }
