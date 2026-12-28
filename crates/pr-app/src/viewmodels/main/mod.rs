@@ -132,7 +132,7 @@ pub use masks::{
 };
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
-pub use people::PeopleEvent;
+pub use people::{PeopleContent, PeopleDeps, PeopleEvent, PeopleView, PersonTile, ScanView};
 pub use photo_book::PhotoBookEvent;
 pub use photo_info::{PhotoInfoPrompt, PhotoInfoRead, PhotoInfoTarget};
 pub use places::PlacesEvent;

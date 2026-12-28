@@ -22,7 +22,7 @@ use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Followed;
 use pr_app::workspace::panels::{
     self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, curve, develop, effects, filmstrip, filter_bar,
-    grid, look_rows, mask_overlay, navigator, retouch, tool_strip, upright_guides,
+    grid, look_rows, mask_overlay, navigator, people, retouch, tool_strip, upright_guides,
 };
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area, grid_area};
@@ -194,8 +194,10 @@ pub(crate) struct WorkspaceFeature {
     /// The tool that was open at the last full refresh or panel command: a tool opened some other way (a key) gets its
     /// section scrolled into view.
     tool_followed: Cell<Option<tool_strip::Tool>>,
-    /// Thumbnail uploads left in the running frame (grid and filmstrip share them).
+    /// Thumbnail uploads left in the running frame (grid, filmstrip and the People tiles share them).
     uploads_left: Cell<usize>,
+    /// The People tiles on screen without a face picture, with the panel generation they were seen in.
+    faces_wanted: RefCell<Option<(u64, Vec<u32>)>>,
     /// A cell was right-clicked: its menu opens once the photo is the target of the commands.
     pending_menu: RefCell<Option<(String, i64)>>,
     /// The drag positions not handled yet; taken once per frame. Only the newest one, but all of a painting brush.
@@ -273,6 +275,7 @@ impl MainWindow {
                 grid_followed: Cell::new(None),
                 tool_followed: Cell::new(None),
                 uploads_left: Cell::new(0),
+                faces_wanted: RefCell::new(None),
                 pending_menu: RefCell::new(None),
                 drag: DragPacer::new(Rc::clone(&clock), on_frame),
                 thumbs: DragPacer::new(Rc::clone(&clock), on_thumbnail_frame),
@@ -565,6 +568,7 @@ impl WorkspaceFeature {
             overlay.overlay().set_workspace_values_shown(values_shown);
         });
         self.want_thumbnails(&inner);
+        self.want_face_pictures(&inner);
         if changed {
             self.window.invalidate();
         }
@@ -595,6 +599,38 @@ impl WorkspaceFeature {
         };
         if let Ok(mut view_model) = inner.view_model().try_borrow_mut() {
             view_model.want_thumbnails(visible, ahead);
+        }
+    }
+
+    /// Asks for the face pictures of the People tiles seen without one.
+    fn want_face_pictures(&self, inner: &MainWindowInner) {
+        let Some((_, people)) = self.faces_wanted.borrow().clone() else {
+            return;
+        };
+        if let Ok(mut view_model) = inner.view_model().try_borrow_mut() {
+            view_model.want_face_crops(&people);
+        }
+    }
+
+    /// Notes the People tiles on screen that have no face picture; a refresh asks for them.
+    fn note_missing_faces(&self, scene: &Scene, snapshot: &people::Snapshot) {
+        let owner = PanelKind::People.owner();
+        let missing: Vec<u32> = scene
+            .items()
+            .filter(|&(item, clip)| {
+                item.id.owner == owner
+                    && matches!(item.kind, ItemKind::Thumbnail { .. })
+                    && visible_part(item.rect, clip).is_some()
+            })
+            .filter_map(|(item, _)| snapshot.without_picture(item.id.index))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let seen = Some((self.cache.borrow().generation(), missing));
+        if *self.faces_wanted.borrow() != seen {
+            *self.faces_wanted.borrow_mut() = seen;
+            self.schedule_refresh();
         }
     }
 
@@ -1098,7 +1134,7 @@ impl WorkspaceFeature {
 }
 
 impl WorkspaceFeature {
-    /// Keeps the pictures of the cells on screen uploaded. One call for both panels, since `retain` replaces the set and
+    /// Keeps the pictures of the cells on screen uploaded. One call for all panels, since `retain` replaces the set and
     /// the filmstrip is drawn later than the grid.
     fn retain_thumbnails(&self) {
         let Some(cache) = self.inner.upgrade().and_then(|inner| inner.thumbnail_cache()) else {
@@ -1122,7 +1158,13 @@ impl WorkspaceFeature {
                 Some(PanelSnapshot::Filmstrip(snapshot)) => snapshot.cells.as_slice(),
                 _ => &[],
             };
-            thumbs::visible_pixel_ids(grid, film)
+            let faces = match panels.get(PanelKind::People) {
+                Some(PanelSnapshot::People(snapshot)) => snapshot.cells.as_slice(),
+                _ => &[],
+            };
+            let mut ids = thumbs::visible_pixel_ids(grid, film);
+            ids.extend(thumbs::visible_pixel_ids(faces, &[]));
+            ids
         };
         cache.retain(&ids);
     }
@@ -1191,7 +1233,10 @@ fn tooltips(on_screen: &OnScreen, info: &FrameInfo, hovered: Option<WidgetId>) -
             let bounds = visible_part(item.rect, clip)?;
             let file_name = match &item.kind {
                 ItemKind::Thumbnail { .. } if hovered != Some(item.id) => return None,
-                ItemKind::Thumbnail { path, .. } => Some(get_file_name(path).to_owned()),
+                // A People tile has its own text.
+                ItemKind::Thumbnail { path, .. } => {
+                    (item.id.owner != PanelKind::People.owner()).then(|| get_file_name(path).to_owned())
+                }
                 _ => None,
             };
             let text = file_name
@@ -1413,6 +1458,10 @@ impl MainWindowFeature for WorkspaceFeature {
                     self.cache.borrow().get(PanelKind::UprightGuides)
             {
                 paint_guides(context, layout.image_area, frame);
+            }
+            if let Some(PanelSnapshot::People(snapshot)) = self.cache.borrow().get(PanelKind::People) {
+                self.draw_thumbnails(context, &on_screen.scene, PanelKind::People, &snapshot.cells);
+                self.note_missing_faces(&on_screen.scene, snapshot);
             }
             if let Some(PanelSnapshot::Filmstrip(snapshot)) = self.cache.borrow().get(PanelKind::Filmstrip) {
                 self.draw_thumbnails(context, &on_screen.scene, PanelKind::Filmstrip, &snapshot.cells);
