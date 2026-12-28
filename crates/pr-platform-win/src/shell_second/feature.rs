@@ -36,6 +36,7 @@ use crate::shell_input::main_window::MainWindowInputFeature;
 use crate::shell_input::native::cursor_screen_pixel;
 use crate::shell_menus::controller::PopupMenuHost;
 use crate::shell_menus::popup_host::NativePopupMenuHost;
+use crate::shell_viewing::video_feature::pixel_buffer;
 use crate::win32::dialog_native::user32::is_window_enabled;
 
 /// What the application gives the second window.
@@ -265,6 +266,8 @@ pub struct SecondScreenFeature {
     scene: RefCell<Scene>,
     /// The id of the locked photo the painter holds instead of the main window's picture.
     locked_id: Cell<Option<i64>>,
+    /// The sequence number of the video frame the painter has; `None` while it has a photo.
+    video_shown: Cell<Option<u64>>,
     /// Pictures the hub reported, not yet given to the painter.
     pictures: RefCell<VecDeque<(Option<Arc<PixelBuffer>>, bool)>>,
     snapshot: Cell<Option<MainPictureSnapshot>>,
@@ -313,6 +316,7 @@ pub fn register(main: &MainWindow, deps: SecondScreenDeps) {
         released: Cell::new(main.first_image_presented()),
         scene: RefCell::new(Scene::default()),
         locked_id: Cell::new(None),
+        video_shown: Cell::new(None),
         pictures: RefCell::new(VecDeque::new()),
         snapshot: Cell::new(None),
         wheel_notches: RefCell::new(WheelGestureInterpreter::new()),
@@ -562,6 +566,41 @@ impl SecondScreenFeature {
         }
     }
 
+    /// The playing video in a window that follows the main one: the same picture the main window shows, looked at and
+    /// not taken. A locked window and every other content are left alone.
+    fn follow_video(&self) {
+        let (Some(main), Some(window)) = (self.main(), self.window()) else {
+            return;
+        };
+        let frame = {
+            let Ok(view_model) = main.view_model().try_borrow() else {
+                return;
+            };
+            if !matches!(view_model.second_screen_view().content, SecondScreenContent::Follow) {
+                self.video_shown.set(None);
+                return;
+            }
+            view_model.video_frame()
+        };
+        match frame {
+            Some((sequence, frame)) => {
+                if self.video_shown.replace(Some(sequence)) != Some(sequence)
+                    && let Some(picture) = pixel_buffer(&frame)
+                {
+                    window.set_picture(Some(Arc::new(picture)), false);
+                    window.invalidate();
+                }
+            }
+            // The video ended or was left: back to the picture of the main window.
+            None => {
+                if self.video_shown.take().is_some() {
+                    window.set_picture(main.hub().current_image().as_ref().and_then(pixels), true);
+                    window.invalidate();
+                }
+            }
+        }
+    }
+
     /// The window a plan asks for and the rectangle it has while it is not on the full screen.
     fn placements(&self, main: &MainWindowInner, settings: &SecondScreenSettings) -> Option<(Placement, ScreenRect)> {
         let monitors = self.deps.monitors.monitors();
@@ -657,6 +696,7 @@ impl SecondScreenFeature {
         };
         *self.window.borrow_mut() = Some(Rc::clone(&window));
         self.locked_id.set(None);
+        self.video_shown.set(None);
         *self.scene.borrow_mut() = Scene::default();
         window.set_picture(main.hub().current_image().as_ref().and_then(pixels), true);
         self.apply_view(&main, &window, &view);
@@ -722,6 +762,7 @@ impl SecondScreenFeature {
         let window = self.window.borrow_mut().take();
         self.pictures.borrow_mut().clear();
         self.locked_id.set(None);
+        self.video_shown.set(None);
         self.snapshot.set(None);
         *self.scene.borrow_mut() = Scene::default();
         self.fell_back.set(false);
@@ -1090,6 +1131,7 @@ impl MainWindowFeature for SecondScreenFeature {
 
     fn on_changes(&self, changes: &ChangeSet) {
         self.reconcile();
+        self.follow_video();
         if changes.features {
             self.apply_colour();
         }

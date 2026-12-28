@@ -25,6 +25,7 @@ use crate::input::feature_keys::FeatureKey;
 use crate::input::shortcut_router::WorkspaceKeys;
 use crate::localization::slideshow_texts as texts;
 use crate::menus::model::{MenuItemKind, MenuItemModel};
+use crate::video::controller::PauseReason;
 use crate::workspace::layout::{WorkspaceModule, WorkspaceView};
 
 /// Start of every menu id of this feature.
@@ -99,7 +100,7 @@ pub trait KeepAwake {
 }
 
 /// The production timer: a thread that ends as soon as its handle is dropped.
-struct RunnerTimer(Arc<dyn BackgroundRunner>);
+pub(super) struct RunnerTimer(pub(super) Arc<dyn BackgroundRunner>);
 
 impl SlideTimer for RunnerTimer {
     fn start(&self, time: Duration, fire: Box<dyn FnOnce() + Send>) -> Box<dyn Send> {
@@ -251,7 +252,9 @@ impl MainViewModel {
 
     /// A dialog opens that is not about the photo on screen: a running show ends and everything is put back.
     pub fn slideshow_stop_for_dialog(&mut self) -> ChangeSet {
-        self.slideshow_end(End::Stopped)
+        let mut result = self.video_pause(PauseReason::Dialog);
+        result.merge(self.slideshow_end(End::Stopped));
+        result
     }
 
     /// A show runs or is paused.

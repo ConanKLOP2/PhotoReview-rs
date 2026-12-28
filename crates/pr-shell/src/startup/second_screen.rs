@@ -1,4 +1,4 @@
-//! Rust-only: the window of the second screen, registered on the main window at start-up.
+//! Rust-only: the window of the second screen and the video of the Loupe, registered on the main window at start-up.
 
 use std::rc::Rc;
 
@@ -9,6 +9,7 @@ use pr_platform_win::host::main_window::MainWindow;
 use pr_platform_win::render::text::renderer::DWriteTextRenderer;
 use pr_platform_win::shell_second::feature::{self, SecondScreenDeps};
 use pr_platform_win::shell_second::monitors::Win32Monitors;
+use pr_platform_win::shell_viewing::video_feature;
 
 use super::state::StartupState;
 
@@ -21,6 +22,19 @@ fn second_screen_offered(smoke: bool, load: bool) -> bool {
 }
 
 impl StartupState {
+    /// Adds the video of the Loupe. A failure only leaves it out: a video then stays a still poster.
+    pub(super) fn register_video(&self, main: &Rc<MainWindow>) {
+        let culture = pr_l10n::loader::current_ui_culture();
+        match DWriteTextRenderer::new(None, &culture.name, TEXT_CACHE_CAPACITY) {
+            Ok(text) => video_feature::register(main, Rc::new(text), Localizer::current().code().to_owned()),
+            Err(error) => {
+                if let Some(graph) = self.graph.borrow().as_ref() {
+                    graph.log.error("Video playback is unavailable", Some(&error));
+                }
+            }
+        }
+    }
+
     /// Adds the second screen and reads its settings. A failure only leaves it out.
     pub(super) fn register_second_screen(&self, main: &Rc<MainWindow>) {
         if !second_screen_offered(self.launch.smoke, self.options.borrow().load_second_screen) {

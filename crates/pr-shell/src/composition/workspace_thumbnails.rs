@@ -53,8 +53,14 @@ pub struct ThumbnailDeps {
 struct ShellVideo;
 
 fn video_workers() -> Arc<ShellWorkers> {
-    static WORKERS: OnceLock<Arc<ShellWorkers>> = OnceLock::new();
-    Arc::clone(WORKERS.get_or_init(|| Arc::new(ShellWorkers::new())))
+    Arc::clone(VIDEO_WORKERS.get_or_init(|| Arc::new(ShellWorkers::new())))
+}
+
+static VIDEO_WORKERS: OnceLock<Arc<ShellWorkers>> = OnceLock::new();
+
+/// The workers of this module when a video was read on them; never starts them.
+pub(crate) fn started_video_workers() -> Option<Arc<ShellWorkers>> {
+    VIDEO_WORKERS.get().map(Arc::clone)
 }
 
 impl VideoThumbnailSource for ShellVideo {

@@ -30,6 +30,7 @@ use pr_core::text::ignore_case_key;
 use super::collections::CollectionOp;
 use super::navigation::OpenPurpose;
 use super::notify_move::SinkAction;
+use super::rating::AfterWrites;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::batch_files::{self, BatchFilesEvent};
 use crate::coordinators::file_action_gate::GateTurn;
@@ -299,20 +300,41 @@ impl MainViewModel {
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.hold_all();
         }
-        let cancel = CancelToken::new();
+        // Rust-only: the player and our readers let the selected videos go before the batch starts.
+        let video_held = self.video_holds(&selected);
         self.batch.files = Some(FileRun {
             ticket,
             operation,
-            destination: destination.clone(),
+            destination,
             remember,
             last_folder,
             epoch,
             list,
             stacks_left: self.stacks_left(&selected),
             selected,
-            cancel: cancel.clone(),
+            cancel: CancelToken::new(),
             progress: None,
         });
+        if video_held {
+            self.after_writes = Some(AfterWrites::Batch { ticket, targets });
+        } else {
+            result.merge(self.start_batch_plan(ticket, targets));
+        }
+        let text = self.language_text(batch_texts::preparing);
+        result.merge(self.set_status_text(&text));
+        result
+    }
+
+    /// Plans the batch `ticket` on a worker; its turn is in `active_gate_turn`.
+    pub(super) fn start_batch_plan(&mut self, ticket: u64, targets: Vec<BatchTarget>) -> ChangeSet {
+        let Some(run) = self.batch.files.as_ref().filter(|run| run.ticket == ticket) else {
+            return ChangeSet::default();
+        };
+        let (operation, destination, cancel) = (run.operation, run.destination.clone(), run.cancel.clone());
+        let Some(executor) = self.file_action_controller.executor() else {
+            self.drop_batch();
+            return ChangeSet::default();
+        };
         let inbox = self.inbox.clone();
         self.runner.run(
             WORKER,
@@ -321,9 +343,7 @@ impl MainViewModel {
                 inbox.send(MainEvent::BatchFiles(event));
             }),
         );
-        let text = self.language_text(batch_texts::preparing);
-        result.merge(self.set_status_text(&text));
-        result
+        ChangeSet::default()
     }
 
     /// The folder of Move to / Copy to, chosen and checked as for one photo, with the remembered folder it replaces.
