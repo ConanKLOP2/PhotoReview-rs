@@ -65,6 +65,17 @@
       "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
       "licence": "Apache-2.0",
       "attribution": "SFace, Yaoyao Zhong; ONNX by Chengrui Wang"
+    },
+    {
+      "id": "realesr-general-x4v3",
+      "feature": "upscale",
+      "version": "1",
+      "file": "realesr-general-x4v3.onnx",
+      "bytes": 4862382,
+      "sha256": "5f0e8d4d154cba9ae431d845cb4291930329549b46d1c280f9b39b4a717b8503",
+      "url": null,
+      "licence": "BSD-3-Clause",
+      "attribution": "Real-ESRGAN, © 2021 Xintao Wang"
     }
   ]
 }

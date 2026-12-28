@@ -75,7 +75,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## AI models (not included)
 
-No model file ships with the app. The app downloads one only after the user agrees, and uses it only when its SHA-256 is the one the app lists (`assets/ai/models.json`). The project publishes unchanged copies of the first four as the release `ai-models-v1`, with the licence texts in its `MODEL-NOTICES.txt`; the two face models are downloaded from the OpenCV Zoo itself, at a fixed commit.
+No model file ships with the app. The app downloads one only after the user agrees, and uses it only when its SHA-256 is the one the app lists (`assets/ai/models.json`). The project publishes unchanged copies of the first four as the release `ai-models-v1`, with the licence texts in its `MODEL-NOTICES.txt`; the two face models are downloaded from the OpenCV Zoo itself, at a fixed commit. The enlarge model has no address: the user makes the file with `tools/models/convert_realesrgan.py` and installs it.
 
 | Model | Used for | Licence | Files measured with come from |
 |---|---|---|---|
@@ -85,6 +85,7 @@ No model file ships with the app. The app downloads one only after the user agre
 | RawNIND (linear) | AI noise reduction | CC BY 4.0 | https://huggingface.co/contactakashagarwal1/afterclick-rawnind-linear-onnx |
 | YuNet (2023mar) | find faces | MIT | https://github.com/opencv/opencv_zoo/tree/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_detection_yunet |
 | SFace (2021dec) | compare faces | Apache-2.0 | https://github.com/opencv/opencv_zoo/tree/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_recognition_sface |
+| Real-ESRGAN (realesr-general-x4v3) | enlarge on export | BSD-3-Clause | https://github.com/xinntao/Real-ESRGAN (release `v0.2.5.0`, converted to ONNX) |
 
 Credit (checked at the sources on 2026-12-27; the face models on 2026-12-28):
 
@@ -94,6 +95,50 @@ Credit (checked at the sources on 2026-12-27; the face models on 2026-12-28):
 - **RawNIND:** Benoit Brummer and Christophe De Vleeschouwer, https://github.com/trougnouf/rawnind_jddc. The authors license the weights under GPL-3.0 and CC BY 4.0; used here under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Converted to ONNX by the publisher of the file above.
 - **YuNet:** Copyright (c) 2020 Shiqi Yu.
 - **SFace:** Yaoyao Zhong; converted to ONNX by Chengrui Wang.
+- **Real-ESRGAN:** Copyright (c) 2021, Xintao Wang. Xintao Wang, Liangbin Xie, Chao Dong, Ying Shan. Licence text under "Real-ESRGAN" below.
+
+---
+
+## Real-ESRGAN (model conversion script)
+
+- **Project URL:** https://github.com/xinntao/Real-ESRGAN
+- **File:** `tools/models/convert_realesrgan.py` in the source; not part of the release.
+- **License:** BSD-3-Clause, Copyright (c) 2021, Xintao Wang
+- **Use:** the script's network code follows the project's definition, to convert the weights of `realesr-general-x4v3` to ONNX (the model of the AI models table above). No weights ship with the app.
+
+### BSD License Text:
+
+```text
+BSD 3-Clause License
+
+Copyright (c) 2021, Xintao Wang
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ---
 
