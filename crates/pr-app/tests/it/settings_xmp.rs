@@ -15,13 +15,13 @@ use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, SettingsMe
 use pr_app::menus::edit::{EditAction, SettingsXmpMenu};
 use pr_app::viewmodels::edit::EditParam;
 use pr_core::abstractions::{FileReplacer, SystemClock};
-use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::recipe::{EditRecipe, Geometry};
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
 use pr_core::metadata::{
-    LabelNames, Rating, SettingsBlock, SettingsExpected, SettingsState, ToneSettings, WriteOutcome, XmpChange,
-    patch_jpeg, read, settings_state,
+    LabelNames, Rating, RawFrame, SettingsBlock, SettingsExpected, SettingsState, ToneSettings, WriteOutcome,
+    XmpChange, patch_jpeg, read, settings_state,
 };
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
@@ -49,7 +49,7 @@ impl FileReplacer for RenameReplacer {
 
 /// The recipes in memory, by file name.
 #[derive(Default)]
-struct Recipes(Mutex<HashMap<String, EditRecipe>>);
+struct Recipes(Mutex<HashMap<String, EditRecipe>>, Mutex<Option<RawFrame>>);
 
 impl EditSource for Recipes {
     fn lookup(&self, _photo: &str) -> EditAnswer {
@@ -57,6 +57,10 @@ impl EditSource for Recipes {
     }
 
     fn reset(&self) {}
+
+    fn raw_frame(&self, _photo: &str) -> Option<RawFrame> {
+        *lock(&self.1)
+    }
 
     fn open(&self, photo: &str) -> Result<EditHandle, String> {
         Ok(EditHandle {
@@ -434,4 +438,40 @@ fn saving_an_edit_without_tone_values_says_the_earlier_settings_stay() {
         assert_eq!(rig.confirmations(), 1);
         assert_eq!(rig.sidecar("a.xmp"), Some(saved.clone()));
     }
+}
+
+#[test]
+fn a_straighten_is_written_when_the_frame_of_the_file_is_known_and_named_when_it_is_not() {
+    let recipe = EditRecipe {
+        exposure: 10,
+        geometry: Geometry {
+            straighten: 100,
+            ..Geometry::default()
+        },
+        ..EditRecipe::default()
+    };
+    let mut rig = Rig::new(true, recipe);
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+
+    rig.choose(&EditAction::SaveSettingsXmp);
+    rig.settle();
+
+    let question = lock(&rig.env.dialog.confirmations)[0].1.clone();
+    assert!(question.contains("Not written: straighten."), "{question}");
+    let (width, height) = rig.env.vm.presenter().uncropped_size().expect("a picture");
+    *lock(&rig.recipes.1) = Some(RawFrame {
+        orientation: if height > width { 6 } else { 1 },
+        width,
+        height,
+    });
+    rig.env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+
+    rig.choose(&EditAction::SaveSettingsXmp);
+    rig.settle();
+
+    let question = lock(&rig.env.dialog.confirmations)[1].1.clone();
+    assert!(!question.contains("Not written"), "{question}");
+    assert!(question.contains("are placed by this app"), "{question}");
+    let written = rig.sidecar("a.xmp").expect("a sidecar");
+    assert!(String::from_utf8_lossy(&written).contains("crs:HasCrop=\"True\""));
 }

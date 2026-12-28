@@ -9,6 +9,7 @@
 //! Nothing was checked against a real Lightroom Classic.
 
 mod crs;
+mod crs_place;
 pub mod gps;
 mod jpeg_writer;
 mod jpeg_xmp;
@@ -23,7 +24,10 @@ mod xmp_patch;
 mod xmp_read;
 mod xmp_text;
 
-pub use crs::{LeftOut, SettingsBlock, SettingsState, ToneSettings, patch_settings, settings_state, tone_settings};
+pub use crs::{
+    Frame, LeftOut, Placed, RawFrame, SettingsBlock, SettingsState, ToneSettings, needs_frame, patch_settings,
+    placed_settings, settings_state, tone_settings,
+};
 pub use jpeg_writer::{MAX_JPEG_FILE_BYTES, Restamp};
 pub use jpeg_xmp::{JpegXmpError, MAX_JPEG_XMP_BYTES, patch_jpeg, verify_jpeg_patch};
 pub use keywords::{

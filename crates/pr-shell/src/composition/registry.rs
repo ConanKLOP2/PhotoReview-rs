@@ -40,7 +40,7 @@ use pr_imaging::service::PreviewImageService;
 
 use super::ai::production_upscaler;
 use super::contracts::SharedServiceOptions;
-use super::decoders::{DecoderDeps, denoised_source, linear_decoder};
+use super::decoders::{DecoderDeps, denoised_source, linear_decoder, raw_frames};
 use super::exporter::{WicJpegExporter, full_raw_decode};
 use super::merger::{WicMerger, trim_previews};
 use super::platform::PlatformServices;
@@ -803,7 +803,8 @@ impl SharedServices {
     /// Rust-only (plan PR E3): the edits of `edits.json`, matched against the cached source bytes when there are any.
     /// A new value per call (one per window).
     pub fn edit_source(&self) -> Result<Arc<StoreEditSource>, RegistryError> {
-        Ok(Arc::new(self.new_edit_source()?))
+        let frames = raw_frames(&self.decoder_deps());
+        Ok(Arc::new(self.new_edit_source()?.with_raw_frames(frames)))
     }
 
     fn new_edit_source(&self) -> Result<StoreEditSource, RegistryError> {

@@ -3,11 +3,13 @@
 //! Providers are LAZY: each closure builds a new decoder when `DefaultImageDecoderFactory` calls it. Pure: no `windows` crate or `unsafe`.
 use std::error::Error;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pr_core::abstractions::{FileSystem, SourceReader};
+use pr_core::abstractions::{FileSystem, SourceReadPriority, SourceReader};
+use pr_core::catalog::types::get_extension;
 use pr_core::edit::blob_store::{BlobKey, BlobStore};
+use pr_core::metadata::RawFrame;
 use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::DecodeRequest;
@@ -20,12 +22,14 @@ use pr_imaging::raw_linear::{
 };
 use pr_imaging_raw::dng_opcodes::read_lens_profile;
 use pr_imaging_raw::header_source::SourceRawHeaderSource;
-use pr_imaging_raw::{RawFormat, RawPreviewFallback};
+use pr_imaging_raw::registry::RawContainerReaderRegistry;
+use pr_imaging_raw::{RawFormat, RawHeaderSource, RawPreviewFallback};
 use pr_libraw::decoder::{LibRawApi, LibRawDecoder};
 use pr_platform_win::wic::base_picture::{BaseError, apply_denoised};
 use pr_platform_win::wic::decoder::WicDirectDecoder;
 use pr_turbojpeg::decoder::{FineScaler, TurboJpegDecoder, TurboJpegTexts};
 
+use pr_app::coordinators::develop::RawFrames;
 use pr_app::coordinators::raw_sensor::RawSensorBackend;
 use pr_app::misc::app_log::AppLog;
 
@@ -172,6 +176,33 @@ pub fn linear_decoder(deps: &DecoderDeps) -> Arc<dyn LinearRawDecoder> {
         )
         .with_shared_file_read(),
         source_reader: Arc::clone(&deps.source_reader),
+    })
+}
+
+/// Rust-only: the frame of a RAW: the orientation its container says and the size LibRaw develops it to. `None` for a
+/// format without a container reader and for a file either cannot read.
+pub fn raw_frames(deps: &DecoderDeps) -> RawFrames {
+    let sizes = LibRawDecoder::new(
+        Arc::clone(&deps.codec),
+        Arc::clone(&deps.libraw_api),
+        Arc::clone(&deps.memory_info),
+    )
+    .with_shared_file_read();
+    let source_reader = Arc::clone(&deps.source_reader);
+    let readers = RawContainerReaderRegistry::new();
+    Box::new(move |photo| {
+        let mut source =
+            SourceRawHeaderSource::open(Path::new(photo), source_reader.as_ref(), SourceReadPriority::Viewer).ok()?;
+        let head = i32::try_from(source.length().min(64)).ok()?;
+        let head = source.read(0, head).ok()?.to_vec();
+        let reader = readers.find_reader(&head, get_extension(photo))?;
+        let info = reader.read(&mut source, &CancelToken::none()).ok()?;
+        let size = sizes.read_info(photo).ok()?;
+        Some(RawFrame {
+            orientation: info.orientation,
+            width: size.width(),
+            height: size.height(),
+        })
     })
 }
 

@@ -34,6 +34,7 @@ use pr_core::edit::recipe::{
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
+use pr_core::metadata::RawFrame;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
@@ -145,6 +146,14 @@ pub enum EditEvent {
     Opened {
         id: u64,
         result: Result<EditHandle, String>,
+    },
+    /// The frame of the RAW was read for "Save settings to XMP".
+    SettingsFrame {
+        id: u64,
+        folder_epoch: i64,
+        photo: String,
+        recipe: Box<EditRecipe>,
+        frame: Option<RawFrame>,
     },
     /// The save delay with this `id` elapsed.
     DelayElapsed { id: u64 },
@@ -320,6 +329,8 @@ pub(super) struct EditMode {
     /// Saves that failed, to be tried again. Not waited for.
     failed: Vec<PendingSave>,
     next_id: u64,
+    /// The id of the read of a RAW frame that "Save settings to XMP" waits for.
+    pub(super) settings_frame: Option<u64>,
     /// The status line edit mode wrote last; only that one is cleared again.
     shown_status: String,
     /// Window closes that wait for the saves.
@@ -360,6 +371,7 @@ impl Default for EditMode {
             queue: SaveQueue::default(),
             failed: Vec::new(),
             next_id: 0,
+            settings_frame: None,
             shown_status: String::new(),
             waiters: RefCell::new(Vec::new()),
             clipboard: EditClipboard::default(),
@@ -2700,6 +2712,13 @@ impl MainViewModel {
     pub(super) fn handle_edit_event(&mut self, event: EditEvent) -> ChangeSet {
         match event {
             EditEvent::Opened { id, result } => self.on_edit_opened(id, result),
+            EditEvent::SettingsFrame {
+                id,
+                folder_epoch,
+                photo,
+                recipe,
+                frame,
+            } => self.on_settings_frame(id, folder_epoch, photo, *recipe, frame),
             EditEvent::DelayElapsed { id } => {
                 let current = self
                     .edit

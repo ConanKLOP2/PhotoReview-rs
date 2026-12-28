@@ -30,6 +30,10 @@ fn left_out_name(code: &str, what: LeftOut) -> String {
         LeftOut::Straighten => ("straighten", "chỉnh thẳng"),
         LeftOut::Perspective => ("perspective", "phối cảnh"),
         LeftOut::Masks => ("masks and brush", "vùng chỉnh và cọ"),
+        LeftOut::SomeMasks => (
+            "some masks (brush, range, whole photo, picture or tilted ellipse)",
+            "một số vùng chỉnh (cọ, dải sáng/màu, cả ảnh, vùng theo ảnh hoặc elip nghiêng)",
+        ),
         LeftOut::Spots => ("spot removal", "xoá mụn"),
         LeftOut::SharpenThreshold => ("sharpening threshold", "ngưỡng làm nét"),
         LeftOut::AiNoise => ("AI noise reduction", "khử nhiễu AI"),
@@ -46,8 +50,8 @@ fn listed(code: &str, left_out: &[LeftOut]) -> String {
         .join(", ")
 }
 
-/// The question before the sidecar of `file` is written.
-pub fn question(code: &str, file: &str, left_out: &[LeftOut]) -> String {
+/// The question before the sidecar of `file` is written; `placed`: a crop or a mask is among what is written.
+pub fn question(code: &str, file: &str, left_out: &[LeftOut], placed: bool) -> String {
     let mut text = fixed(
         code,
         &format!(
@@ -57,6 +61,13 @@ pub fn question(code: &str, file: &str, left_out: &[LeftOut]) -> String {
             "Lưu thông số của {file} vào tệp XMP của ảnh?\n\nPhần mềm khác sẽ hiện ảnh gần giống, không giống hệt; chưa thử trong Lightroom. Thanh trượt không được ghi sẽ nhận giá trị mặc định của phần mềm đó (ví dụ trong Lightroom là làm nét và khử nhiễu màu)."
         ),
     );
+    if placed {
+        text.push_str(&fixed(
+            code,
+            "\n\nCrop, straighten and masks are placed by this app's own calculation: check them in the other program. Its falloff and tones of a mask differ.",
+            "\n\nVị trí cắt, chỉnh thẳng và vùng chỉnh do app này tự tính: hãy kiểm tra lại trong phần mềm kia. Độ chuyển mềm và sắc độ của vùng chỉnh sẽ khác.",
+        ));
+    }
     if !left_out.is_empty() {
         let names = listed(code, left_out);
         text.push_str(&fixed(
@@ -132,6 +143,15 @@ pub fn switched_off(code: &str) -> String {
         code,
         "saving settings to XMP is switched off",
         "đã tắt việc lưu thông số vào XMP",
+    )
+}
+
+/// The sidecar says the photo was turned in another program.
+pub fn turned(code: &str) -> String {
+    fixed(
+        code,
+        "the XMP file says the photo was turned in another program, so the masks cannot be placed",
+        "tệp XMP cho biết ảnh đã được xoay trong phần mềm khác nên không đặt đúng được vùng chỉnh",
     )
 }
 

@@ -13,17 +13,30 @@ use crate::edit::recipe::{
 };
 use crate::session::store::sha256;
 
+use super::crs_place::{Correction, place};
+pub use super::crs_place::{Frame, Placed, RawFrame, needs_frame};
 use super::model::{LabelNames, XmpError};
 use super::xmp_patch::{
     Splice, apply, before_space, check_changeable, escape, prefix_of, remove, replace, start_tag_end,
 };
-use super::xmp_read::{self, Found, MAX_XMP_BYTES, METADATA_DATE, NS_RDF};
+use super::xmp_read::{self, Found, MAX_XMP_BYTES, METADATA_DATE, NS_RDF, Property};
 
 const NS_SETTINGS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
 /// Every namespace of that family (settings, saved settings, defaults) holds somebody's settings.
 const NS_SETTINGS_FAMILY: &str = "http://ns.adobe.com/camera-raw";
 const NS_OWN: &str = "urn:photoreview-rs:develop:1.0";
 const PREFIX: &str = "crs";
+/// Where another program says it turned the photo.
+const ORIENTATION: Property = Property {
+    ns: "http://ns.adobe.com/tiff/1.0/",
+    prefix: "tiff",
+    local: "Orientation",
+    name: "tiff:Orientation",
+};
+/// The elements of the linear and of the radial corrections.
+const MASKS: [&str; 2] = ["GradientBasedCorrections", "CircularGradientBasedCorrections"];
+/// The element of a correction that holds its mask.
+const CORRECTION_MASKS: &str = "CorrectionMasks";
 const OWN_PREFIX: &str = "prrs";
 const MARK: &str = "SettingsDigest";
 /// The curve elements: the one of all channels, then red, green and blue.
@@ -82,6 +95,8 @@ pub struct ToneSettings {
     /// The seed is never written.
     pub grain: Grain,
     pub calibration: Calibration,
+    /// The crop and the masks, in the stored picture of the file.
+    pub placed: Placed,
 }
 
 /// What a recipe holds that is not written.
@@ -94,15 +109,25 @@ pub enum LeftOut {
     Straighten,
     Perspective,
     Masks,
+    /// Some masks are written and others, or a brush, are not.
+    SomeMasks,
     Spots,
     SharpenThreshold,
     AiNoise,
     Lens,
 }
 
-/// The values of `recipe` that can be written, and what of it cannot.
+/// [`placed_settings`] of a photo whose frame is not known: no crop, straightening or mask is written.
 pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
+    placed_settings(recipe, None)
+}
+
+/// The values of `recipe` that can be written, and what of it cannot.
+pub fn placed_settings(recipe: &EditRecipe, frame: Option<&Frame>) -> (ToneSettings, Vec<LeftOut>) {
     let recipe = recipe.clamped();
+    // Before the parts below are moved out of the recipe.
+    let (placed, unplaced) = place(&recipe, frame);
+    let written_masks = placed.masks.iter().any(|list| !list.is_empty());
     let develop = recipe.develop;
     let raw = recipe.raw;
     let free = |pick: fn(&Curves) -> &PointCurve| {
@@ -114,6 +139,7 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
             .unwrap_or_default()
     };
     let settings = ToneSettings {
+        placed,
         // Both are clamped and the first is 0 without a sensor development, so the sum is at most 500.
         exposure: recipe.exposure.saturating_add(raw.exposure),
         contrast: recipe.contrast,
@@ -147,14 +173,12 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
     let left_out = [
         (recipe.temperature != 0 || recipe.tint != 0, LeftOut::WhiteBalance),
         (sensor, LeftOut::SensorDevelopment),
-        (recipe.crop.is_some(), LeftOut::Crop),
+        (unplaced.crop, LeftOut::Crop),
         (recipe.geometry.turns != 0, LeftOut::Turns),
-        (recipe.geometry.straighten != 0, LeftOut::Straighten),
+        (unplaced.straighten, LeftOut::Straighten),
         (!recipe.geometry.perspective.is_neutral(), LeftOut::Perspective),
-        (
-            locals.is_some_and(|locals| locals.masks.iter().any(|mask| mask.on)),
-            LeftOut::Masks,
-        ),
+        (unplaced.mask && !written_masks, LeftOut::Masks),
+        (unplaced.mask && written_masks, LeftOut::SomeMasks),
         (
             locals.is_some_and(|locals| !locals.spots.is_empty() || locals.removals.iter().any(|removal| removal.on)),
             LeftOut::Spots,
@@ -176,13 +200,25 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
 }
 
 /// The settings of one document in the app's own form.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct SettingsBlock {
     /// `(name, value)` of the settings namespace, sorted by name.
     values: Vec<(String, String)>,
     /// The points of each of [`CURVES`]; empty without one.
     curves: [Vec<String>; 4],
+    /// The corrections of each of [`MASKS`]; empty without one.
+    masks: [Vec<Correction>; 2],
+    /// The orientation new masks were placed by. Not part of the document, so not compared.
+    mask_orientation: Option<i32>,
 }
+
+impl PartialEq for SettingsBlock {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.values, &self.curves, &self.masks) == (&other.values, &other.curves, &other.masks)
+    }
+}
+
+impl Eq for SettingsBlock {}
 
 impl SettingsBlock {
     /// `None` when there is nothing to write.
@@ -222,6 +258,8 @@ impl SettingsBlock {
         mix_values(&mut values, &settings.mix);
         grading_values(&mut values, &settings.grading);
         effect_values(&mut values, settings);
+        values.extend(settings.placed.crop.iter().cloned());
+        let masks = settings.placed.masks.clone();
 
         let mut curves: [Vec<String>; 4] = Default::default();
         if !settings.points.is_empty() {
@@ -237,13 +275,18 @@ impl SettingsBlock {
         if curves.iter().any(|points| !points.is_empty()) {
             values.push(("ToneCurveName2012".to_owned(), "Custom".to_owned()));
         }
-        if values.is_empty() {
+        if values.is_empty() && masks.iter().all(Vec::is_empty) {
             return None;
         }
         values.push(("HasSettings".to_owned(), "True".to_owned()));
         values.push(("ProcessVersion".to_owned(), PROCESS_VERSION.to_owned()));
         values.sort();
-        Some(Self { values, curves })
+        Some(Self {
+            values,
+            curves,
+            masks,
+            mask_orientation: settings.placed.orientation,
+        })
     }
 
     /// What the mark holds.
@@ -265,6 +308,22 @@ impl SettingsBlock {
                 text.push_str(&format!("{name}\u{1}"));
                 for point in points {
                     text.push_str(&format!("{point}\u{1}"));
+                }
+            }
+        }
+        // Led by the name of their element, which nothing above can be; without masks the bytes are those of earlier
+        // versions.
+        for (name, corrections) in MASKS.iter().zip(&self.masks) {
+            if corrections.is_empty() {
+                continue;
+            }
+            text.push_str(&format!("{name}\u{1}"));
+            for correction in corrections {
+                for pairs in [&correction.values, &correction.mask] {
+                    for (name, value) in pairs {
+                        text.push_str(&format!("{name}\u{1}{value}\u{1}"));
+                    }
+                    text.push('\u{1}');
                 }
             }
         }
@@ -428,11 +487,71 @@ fn curve_of(element: Node<'_, '_>) -> Option<Vec<String>> {
         .collect()
 }
 
+fn is_blank(node: &Node<'_, '_>) -> bool {
+    node.is_text() && node.text().is_none_or(|text| text.trim().is_empty())
+}
+
+/// The one child of `node` beside white space, when it is the element `name`.
+fn only<'a, 'input>(node: Node<'a, 'input>, name: (&str, &str)) -> Option<Node<'a, 'input>> {
+    let mut children = node.children().filter(|child| !is_blank(child));
+    let child = children.next()?;
+    (children.next().is_none() && child.has_tag_name(name)).then_some(child)
+}
+
+/// The attributes of `node`, all of the settings namespace, sorted by name.
+fn setting_attributes(node: Node<'_, '_>) -> Option<Vec<(String, String)>> {
+    let mut values = node
+        .attributes()
+        .map(|attribute| {
+            (attribute.namespace() == Some(NS_SETTINGS))
+                .then(|| (attribute.name().to_owned(), attribute.value().to_owned()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    values.sort();
+    Some(values)
+}
+
+/// The corrections of a mask element in the one shape the app writes.
+fn corrections_of(element: Node<'_, '_>) -> Option<Vec<Correction>> {
+    let bare = |node: Node<'_, '_>| node.attributes().len() == 0;
+    let list = only(element, (NS_RDF, "Seq"))?;
+    if !bare(element) || !bare(list) {
+        return None;
+    }
+    let found = list
+        .children()
+        .filter(|child| !is_blank(child))
+        .map(|item| {
+            if !item.has_tag_name((NS_RDF, "li")) || !bare(item) {
+                return None;
+            }
+            let description = only(item, (NS_RDF, "Description"))?;
+            let holder = only(description, (NS_SETTINGS, CORRECTION_MASKS))?;
+            let inner = only(holder, (NS_RDF, "Seq"))?;
+            let mask = only(inner, (NS_RDF, "li"))?;
+            if !bare(holder) || !bare(inner) || !mask.children().all(|child| is_blank(&child)) {
+                return None;
+            }
+            Some(Correction {
+                values: setting_attributes(description)?,
+                mask: setting_attributes(mask)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!found.is_empty()).then_some(found)
+}
+
 fn state_of<'a, 'input>(document: &'a Document<'input>, descriptions: &[Node<'a, 'input>]) -> SettingsState {
     let mut values: Vec<(String, String)> = Vec::new();
     let mut curves: [Option<Vec<String>>; 4] = Default::default();
+    let mut masks: [Option<Vec<Correction>>; 2] = Default::default();
+    // The mask elements read as a whole: what is inside them is not looked at again.
+    let mut read: Vec<Node<'a, 'input>> = Vec::new();
     let mut marks: Vec<&str> = Vec::new();
     for node in document.descendants().filter(Node::is_element) {
+        if node.ancestors().skip(1).any(|ancestor| read.contains(&ancestor)) {
+            continue;
+        }
         let top = descriptions.contains(&node);
         for attribute in node.attributes() {
             if is_setting(attribute.namespace()) {
@@ -446,6 +565,19 @@ fn state_of<'a, 'input>(document: &'a Document<'input>, descriptions: &[Node<'a,
         }
         if is_setting(node.tag_name().namespace()) {
             let parented = node.parent().is_some_and(|parent| descriptions.contains(&parent));
+            let kind = MASKS
+                .iter()
+                .position(|name| parented && node.has_tag_name((NS_SETTINGS, *name)));
+            if let Some(kind) = kind
+                && let Some(slot) = masks.get_mut(kind)
+            {
+                match corrections_of(node) {
+                    Some(found) if slot.is_none() => *slot = Some(found),
+                    _ => return SettingsState::Foreign,
+                }
+                read.push(node);
+                continue;
+            }
             // A second element of one name finds its slot taken.
             let slot = curves
                 .iter_mut()
@@ -459,13 +591,15 @@ fn state_of<'a, 'input>(document: &'a Document<'input>, descriptions: &[Node<'a,
             }
         }
     }
-    if values.is_empty() && curves.iter().all(Option::is_none) {
+    if values.is_empty() && curves.iter().all(Option::is_none) && masks.iter().all(Option::is_none) {
         return SettingsState::Absent;
     }
     values.sort();
     let block = SettingsBlock {
         values,
         curves: curves.map(Option::unwrap_or_default),
+        masks: masks.map(Option::unwrap_or_default),
+        mask_orientation: None,
     };
     match marks.as_slice() {
         [mark] if *mark == block.digest() => SettingsState::Ours(block),
@@ -495,6 +629,16 @@ pub fn patch_settings(
         return Ok(None);
     }
     check_changeable(&descriptions, &names, metadata_date)?;
+    // Masks are placed by the orientation of the file; a photo turned by another program is left as it is.
+    if let Some(orientation) = block.and_then(|block| block.mask_orientation) {
+        let own = orientation.to_string();
+        let turned = xmp_read::find(&descriptions, ORIENTATION)
+            .iter()
+            .any(|found| found.value().as_deref() != Some(own.as_str()));
+        if turned {
+            return Err(XmpError::TurnedElsewhere);
+        }
+    }
 
     let text = document.input_text();
     let mut splices: Vec<Splice> = Vec::new();
@@ -559,6 +703,35 @@ fn removals(text: &str, description: Node<'_, '_>) -> Vec<Splice> {
         .collect()
 }
 
+/// The element `name` with `corrections`; nothing without one.
+fn push_corrections(added: &mut String, (line, rdf): (&str, &str), name: &str, corrections: &[Correction]) {
+    if corrections.is_empty() {
+        return;
+    }
+    let attributes = |pairs: &[(String, String)], indent: &str| -> String {
+        let mut text = String::new();
+        for (name, value) in pairs {
+            text.push_str(&format!("{line}{indent}{PREFIX}:{name}=\"{}\"", escape(value)));
+        }
+        text
+    };
+    added.push_str(&format!("{line}   <{PREFIX}:{name}>{line}    <{rdf}:Seq>"));
+    for correction in corrections {
+        let values = attributes(&correction.values, "        ");
+        let mask = attributes(&correction.mask, "           ");
+        added.push_str(&format!("{line}     <{rdf}:li>{line}      <{rdf}:Description{values}>"));
+        added.push_str(&format!(
+            "{line}       <{PREFIX}:{CORRECTION_MASKS}>{line}        <{rdf}:Seq>"
+        ));
+        added.push_str(&format!("{line}         <{rdf}:li{mask}/>"));
+        added.push_str(&format!(
+            "{line}        </{rdf}:Seq>{line}       </{PREFIX}:{CORRECTION_MASKS}>"
+        ));
+        added.push_str(&format!("{line}      </{rdf}:Description>{line}     </{rdf}:li>"));
+    }
+    added.push_str(&format!("{line}    </{rdf}:Seq>{line}   </{PREFIX}:{name}>"));
+}
+
 /// A Description with `block` as the last child of `rdf:RDF`.
 fn insertion(text: &str, rdf: Node<'_, '_>, descriptions: &[Node<'_, '_>], block: &SettingsBlock) -> Splice {
     let line = if text.contains("\r\n") { "\r\n" } else { "\n" };
@@ -582,7 +755,7 @@ fn insertion(text: &str, rdf: Node<'_, '_>, descriptions: &[Node<'_, '_>], block
     for (name, value) in &block.values {
         attribute(format!("{PREFIX}:{name}"), value);
     }
-    if block.curves.iter().all(Vec::is_empty) {
+    if block.curves.iter().all(Vec::is_empty) && block.masks.iter().all(Vec::is_empty) {
         added.push_str("/>");
     } else {
         added.push('>');
@@ -595,6 +768,9 @@ fn insertion(text: &str, rdf: Node<'_, '_>, descriptions: &[Node<'_, '_>], block
                 added.push_str(&format!("{line}     <{prefix}:li>{}</{prefix}:li>", escape(point)));
             }
             added.push_str(&format!("{line}    </{prefix}:Seq>{line}   </{PREFIX}:{name}>"));
+        }
+        for (name, corrections) in MASKS.iter().zip(&block.masks) {
+            push_corrections(&mut added, (line, prefix), name, corrections);
         }
         added.push_str(&format!("{line}  </{prefix}:Description>"));
     }
