@@ -1,4 +1,4 @@
-//! Rust-only, no C# counterpart: the tone values of a quick edit as develop settings in an XMP sidecar, so that other
+//! Rust-only, no C# counterpart: the values of a quick edit as develop settings in an XMP sidecar, so that other
 //! software starts from a similar look. Pure: bytes in, new bytes out. The app never reads them back as an edit.
 //!
 //! Settings are only written where there are none, and only replaced or removed while they are still the app's own: a
@@ -7,7 +7,10 @@
 
 use roxmltree::{Document, Node};
 
-use crate::edit::recipe::{CURVE_UNIT, Calibration, EditRecipe, PointCurve};
+use crate::edit::recipe::{
+    CURVE_UNIT, Calibration, ColorMix, Curves, Detail, EditRecipe, GRAIN_ROUGHNESS_DEFAULT, GRAIN_SIZE_DEFAULT,
+    Grading, Grain, PointCurve, Presence, Vignette,
+};
 use crate::session::store::sha256;
 
 use super::model::{LabelNames, XmpError};
@@ -23,7 +26,30 @@ const NS_OWN: &str = "urn:photoreview-rs:develop:1.0";
 const PREFIX: &str = "crs";
 const OWN_PREFIX: &str = "prrs";
 const MARK: &str = "SettingsDigest";
-const CURVE: &str = "ToneCurvePV2012";
+/// The curve elements: the one of all channels, then red, green and blue.
+const CURVES: [&str; 4] = [
+    "ToneCurvePV2012",
+    "ToneCurvePV2012Red",
+    "ToneCurvePV2012Green",
+    "ToneCurvePV2012Blue",
+];
+/// The names of the colour mix bands, in the order of [`ColorMix`].
+const BANDS: [&str; 8] = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"];
+/// Hue, saturation and luminance of the grading ranges: shadows, midtones, highlights, the whole picture.
+const GRADES: [[&str; 3]; 4] = [
+    [
+        "SplitToningShadowHue",
+        "SplitToningShadowSaturation",
+        "ColorGradeShadowLum",
+    ],
+    ["ColorGradeMidtoneHue", "ColorGradeMidtoneSat", "ColorGradeMidtoneLum"],
+    [
+        "SplitToningHighlightHue",
+        "SplitToningHighlightSaturation",
+        "ColorGradeHighlightLum",
+    ],
+    ["ColorGradeGlobalHue", "ColorGradeGlobalSat", "ColorGradeGlobalLum"],
+];
 const PROCESS_VERSION: &str = "11.0";
 /// How far a curve value of 100 moves its point, in ten-thousandths of the range (`CURVE_REACH` of the renderer).
 const CURVE_REACH: i32 = 12;
@@ -31,7 +57,7 @@ const CURVE_REACH: i32 = 12;
 /// The values of one photo that another program can take over. Each has the range of the recipe.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ToneSettings {
-    /// Hundredths of an EV.
+    /// Hundredths of an EV, the exposure of a sensor development included.
     pub exposure: i32,
     pub contrast: i32,
     pub highlights: i32,
@@ -44,6 +70,17 @@ pub struct ToneSettings {
     pub curve: [i32; 3],
     /// The curve of free points for all channels; it takes the place of `curve`.
     pub points: PointCurve,
+    /// The curves of the red, green and blue channel.
+    pub channels: [PointCurve; 3],
+    pub mix: ColorMix,
+    /// Default when it changes no pixel.
+    pub grading: Grading,
+    pub presence: Presence,
+    /// The threshold is never written.
+    pub detail: Detail,
+    pub vignette: Vignette,
+    /// The seed is never written.
+    pub grain: Grain,
     pub calibration: Calibration,
 }
 
@@ -58,16 +95,8 @@ pub enum LeftOut {
     Perspective,
     Masks,
     Spots,
-    ChannelCurves,
-    ColourMix,
-    ColourGrading,
-    Clarity,
-    Dehaze,
-    Texture,
-    Sharpening,
-    NoiseReduction,
-    Vignette,
-    Grain,
+    SharpenThreshold,
+    AiNoise,
     Lens,
 }
 
@@ -75,8 +104,18 @@ pub enum LeftOut {
 pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
     let recipe = recipe.clamped();
     let develop = recipe.develop;
+    let raw = recipe.raw;
+    let free = |pick: fn(&Curves) -> &PointCurve| {
+        develop
+            .curves
+            .as_deref()
+            .map(|curves| pick(curves).clone())
+            .filter(|curve| !curve.is_identity())
+            .unwrap_or_default()
+    };
     let settings = ToneSettings {
-        exposure: recipe.exposure,
+        // Both are clamped and the first is 0 without a sensor development, so the sum is at most 500.
+        exposure: recipe.exposure.saturating_add(raw.exposure),
         contrast: recipe.contrast,
         highlights: develop.highlights,
         shadows: develop.shadows,
@@ -85,24 +124,29 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
         vibrance: develop.vibrance,
         saturation: develop.saturation,
         curve: develop.curve,
-        points: develop
-            .curves
-            .as_deref()
-            .map(|curves| curves.all.clone())
-            .filter(|all| !all.is_identity())
+        points: free(|curves| &curves.all),
+        channels: [
+            free(|curves| &curves.red),
+            free(|curves| &curves.green),
+            free(|curves| &curves.blue),
+        ],
+        mix: develop.mix,
+        grading: Some(develop.grading)
+            .filter(Grading::changes_pixels)
             .unwrap_or_default(),
+        presence: develop.presence,
+        detail: develop.detail,
+        vignette: develop.vignette,
+        grain: develop.grain,
         calibration: develop.calibration,
     };
-    let channel_curves = develop.curves.as_deref().is_some_and(|curves| {
-        [&curves.red, &curves.green, &curves.blue]
-            .iter()
-            .any(|curve| !curve.is_identity())
-    });
     let locals = recipe.locals.as_deref();
     // `ai_noise` is never written: it names a picture this app made and stores, which no setting of another program can.
+    let sensor =
+        raw.temperature != 0 || raw.tint != 0 || raw.recovery != 0 || raw.profile != 0 || raw.camera_profile.is_some();
     let left_out = [
         (recipe.temperature != 0 || recipe.tint != 0, LeftOut::WhiteBalance),
-        (recipe.raw.is_on(), LeftOut::SensorDevelopment),
+        (sensor, LeftOut::SensorDevelopment),
         (recipe.crop.is_some(), LeftOut::Crop),
         (recipe.geometry.turns != 0, LeftOut::Turns),
         (recipe.geometry.straighten != 0, LeftOut::Straighten),
@@ -115,19 +159,14 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
             locals.is_some_and(|locals| !locals.spots.is_empty() || locals.removals.iter().any(|removal| removal.on)),
             LeftOut::Spots,
         ),
-        (channel_curves, LeftOut::ChannelCurves),
-        (!develop.mix.is_neutral(), LeftOut::ColourMix),
-        (develop.grading.changes_pixels(), LeftOut::ColourGrading),
-        (develop.presence.clarity != 0, LeftOut::Clarity),
-        (develop.presence.dehaze != 0, LeftOut::Dehaze),
-        (develop.presence.texture != 0, LeftOut::Texture),
-        (develop.detail.sharpen != 0, LeftOut::Sharpening),
         (
-            develop.detail.noise_luminance != 0 || develop.detail.noise_color != 0,
-            LeftOut::NoiseReduction,
+            develop.detail.sharpen != 0 && develop.detail.threshold != 0,
+            LeftOut::SharpenThreshold,
         ),
-        (develop.vignette.amount != 0, LeftOut::Vignette),
-        (develop.grain.amount != 0, LeftOut::Grain),
+        (
+            recipe.ai_noise.as_deref().is_some_and(|noise| noise.strength > 0),
+            LeftOut::AiNoise,
+        ),
         (!recipe.lens.is_neutral(), LeftOut::Lens),
     ]
     .into_iter()
@@ -141,20 +180,14 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
 pub struct SettingsBlock {
     /// `(name, value)` of the settings namespace, sorted by name.
     values: Vec<(String, String)>,
-    /// The points of the tone curve; empty without one.
-    curve: Vec<String>,
+    /// The points of each of [`CURVES`]; empty without one.
+    curves: [Vec<String>; 4],
 }
 
 impl SettingsBlock {
-    /// `None` when every value is zero: there is nothing to write.
+    /// `None` when there is nothing to write.
     pub fn of(settings: &ToneSettings) -> Option<Self> {
-        if *settings == ToneSettings::default() {
-            return None;
-        }
-        let mut values = vec![
-            ("HasSettings".to_owned(), "True".to_owned()),
-            ("ProcessVersion".to_owned(), PROCESS_VERSION.to_owned()),
-        ];
+        let mut values: Vec<(String, String)> = Vec::new();
         if settings.exposure != 0 {
             let sign = if settings.exposure < 0 { '-' } else { '+' };
             let size = settings.exposure.unsigned_abs();
@@ -163,6 +196,8 @@ impl SettingsBlock {
                 format!("{sign}{}.{:02}", size / 100, size % 100),
             ));
         }
+        let presence = settings.presence;
+        let calibration = settings.calibration;
         for (name, value) in [
             ("Contrast2012", settings.contrast),
             ("Highlights2012", settings.highlights),
@@ -171,36 +206,44 @@ impl SettingsBlock {
             ("Blacks2012", settings.blacks),
             ("Vibrance", settings.vibrance),
             ("Saturation", settings.saturation),
+            ("Clarity2012", presence.clarity),
+            ("Dehaze", presence.dehaze),
+            ("Texture", presence.texture),
+            ("RedHue", i32::from(calibration.red_hue)),
+            ("RedSaturation", i32::from(calibration.red_saturation)),
+            ("GreenHue", i32::from(calibration.green_hue)),
+            ("GreenSaturation", i32::from(calibration.green_saturation)),
+            ("BlueHue", i32::from(calibration.blue_hue)),
+            ("BlueSaturation", i32::from(calibration.blue_saturation)),
+            ("ShadowTint", i32::from(calibration.shadow_tint)),
         ] {
-            if value != 0 {
-                values.push((name.to_owned(), format!("{value:+}")));
-            }
+            push_signed(&mut values, name, value);
         }
-        let calibration = settings.calibration;
-        for (name, value) in [
-            ("RedHue", calibration.red_hue),
-            ("RedSaturation", calibration.red_saturation),
-            ("GreenHue", calibration.green_hue),
-            ("GreenSaturation", calibration.green_saturation),
-            ("BlueHue", calibration.blue_hue),
-            ("BlueSaturation", calibration.blue_saturation),
-            ("ShadowTint", calibration.shadow_tint),
-        ] {
-            if value != 0 {
-                values.push((name.to_owned(), format!("{value:+}")));
-            }
-        }
-        let mut curve = Vec::new();
+        mix_values(&mut values, &settings.mix);
+        grading_values(&mut values, &settings.grading);
+        effect_values(&mut values, settings);
+
+        let mut curves: [Vec<String>; 4] = Default::default();
         if !settings.points.is_empty() {
-            curve = free_points(&settings.points);
+            curves[0] = free_points(&settings.points);
         } else if settings.curve != [0; 3] {
-            curve = curve_points(settings.curve);
+            curves[0] = curve_points(settings.curve);
         }
-        if !curve.is_empty() {
+        for (points, channel) in curves.iter_mut().skip(1).zip(&settings.channels) {
+            if !channel.is_empty() {
+                *points = free_points(channel);
+            }
+        }
+        if curves.iter().any(|points| !points.is_empty()) {
             values.push(("ToneCurveName2012".to_owned(), "Custom".to_owned()));
         }
+        if values.is_empty() {
+            return None;
+        }
+        values.push(("HasSettings".to_owned(), "True".to_owned()));
+        values.push(("ProcessVersion".to_owned(), PROCESS_VERSION.to_owned()));
         values.sort();
-        Some(Self { values, curve })
+        Some(Self { values, curves })
     }
 
     /// What the mark holds.
@@ -211,14 +254,104 @@ impl SettingsBlock {
             text.push_str(&format!("{name}\u{1}{value}\u{1}"));
         }
         text.push('\u{1}');
-        for point in &self.curve {
+        let [all, channels @ ..] = &self.curves;
+        for point in all {
             text.push_str(&format!("{point}\u{1}"));
+        }
+        // A channel curve is led by its name, which no point can be, so that the same points of two channels differ.
+        // Without one the bytes are those of earlier versions.
+        for (name, points) in CURVES.iter().skip(1).zip(channels) {
+            if !points.is_empty() {
+                text.push_str(&format!("{name}\u{1}"));
+                for point in points {
+                    text.push_str(&format!("{point}\u{1}"));
+                }
+            }
         }
         sha256(text.as_bytes())
             .iter()
             .take(16)
             .map(|byte| format!("{byte:02x}"))
             .collect()
+    }
+}
+
+/// `+n` or `-n`; nothing for 0.
+fn push_signed(values: &mut Vec<(String, String)>, name: &str, value: i32) {
+    if value != 0 {
+        values.push((name.to_owned(), format!("{value:+}")));
+    }
+}
+
+/// A value without sign; nothing for 0.
+fn push_unsigned(values: &mut Vec<(String, String)>, name: &str, value: i32) {
+    if value != 0 {
+        values.push((name.to_owned(), value.to_string()));
+    }
+}
+
+fn mix_values(values: &mut Vec<(String, String)>, mix: &ColorMix) {
+    for (kind, levels) in [
+        ("Hue", mix.hue),
+        ("Saturation", mix.saturation),
+        ("Luminance", mix.luminance),
+    ] {
+        for (band, level) in BANDS.iter().zip(levels) {
+            push_signed(values, &format!("{kind}Adjustment{band}"), i32::from(level));
+        }
+    }
+}
+
+/// Nothing for a grading that changes no pixel.
+fn grading_values(values: &mut Vec<(String, String)>, grading: &Grading) {
+    if !grading.changes_pixels() {
+        return;
+    }
+    for (range, [hue, saturation, luminance]) in GRADES.into_iter().enumerate() {
+        let held = |levels: &[i8; 4]| levels.get(range).copied().map_or(0, i32::from);
+        let degrees = grading.hue.get(range).copied().map_or(0, i32::from);
+        push_unsigned(values, hue, degrees);
+        push_unsigned(values, saturation, held(&grading.saturation));
+        push_signed(values, luminance, held(&grading.luminance));
+    }
+    // Stored around the default of 50; written even at it, as a reader may take another value without one.
+    let blending = i32::from(grading.blending).saturating_add(50);
+    values.push(("ColorGradeBlending".to_owned(), blending.to_string()));
+    push_signed(values, "SplitToningBalance", i32::from(grading.balance));
+}
+
+/// Sharpening, noise reduction, vignette and grain. The values that shape one are written only with its amount.
+fn effect_values(values: &mut Vec<(String, String)>, settings: &ToneSettings) {
+    let detail = settings.detail;
+    if detail.sharpen > 0 {
+        push_unsigned(values, "Sharpness", detail.sharpen);
+        // Tenths of a pixel, 5 to 30.
+        let tenths = detail.radius.saturating_add(10);
+        values.push(("SharpenRadius".to_owned(), format!("+{}.{}", tenths / 10, tenths % 10)));
+    }
+    push_unsigned(values, "LuminanceSmoothing", detail.noise_luminance);
+    push_unsigned(values, "ColorNoiseReduction", detail.noise_color);
+    let vignette = settings.vignette;
+    if vignette.amount != 0 {
+        push_signed(values, "PostCropVignetteAmount", vignette.amount);
+        // Stored -100..=100 around the middle, written 0..=100.
+        let share = |value: i32| value.saturating_add(101) / 2;
+        for (name, value) in [
+            ("PostCropVignetteMidpoint", vignette.midpoint),
+            ("PostCropVignetteFeather", vignette.feather),
+        ] {
+            values.push((name.to_owned(), share(value).to_string()));
+        }
+    }
+    let grain = settings.grain;
+    if grain.amount != 0 {
+        push_unsigned(values, "GrainAmount", i32::from(grain.amount));
+        for (name, value, default) in [
+            ("GrainSize", grain.size, GRAIN_SIZE_DEFAULT),
+            ("GrainFrequency", grain.roughness, GRAIN_ROUGHNESS_DEFAULT),
+        ] {
+            values.push((name.to_owned(), i32::from(value).saturating_add(default).to_string()));
+        }
     }
 }
 
@@ -297,7 +430,7 @@ fn curve_of(element: Node<'_, '_>) -> Option<Vec<String>> {
 
 fn state_of<'a, 'input>(document: &'a Document<'input>, descriptions: &[Node<'a, 'input>]) -> SettingsState {
     let mut values: Vec<(String, String)> = Vec::new();
-    let mut curve: Option<Vec<String>> = None;
+    let mut curves: [Option<Vec<String>>; 4] = Default::default();
     let mut marks: Vec<&str> = Vec::new();
     for node in document.descendants().filter(Node::is_element) {
         let top = descriptions.contains(&node);
@@ -312,21 +445,27 @@ fn state_of<'a, 'input>(document: &'a Document<'input>, descriptions: &[Node<'a,
             }
         }
         if is_setting(node.tag_name().namespace()) {
-            let ours = node.has_tag_name((NS_SETTINGS, CURVE))
-                && node.parent().is_some_and(|parent| descriptions.contains(&parent));
-            match curve_of(node).filter(|_| ours && curve.is_none()) {
-                Some(points) => curve = Some(points),
-                None => return SettingsState::Foreign,
+            let parented = node.parent().is_some_and(|parent| descriptions.contains(&parent));
+            // A second element of one name finds its slot taken.
+            let slot = curves
+                .iter_mut()
+                .zip(CURVES)
+                .find(|(_, name)| parented && node.has_tag_name((NS_SETTINGS, *name)))
+                .map(|(slot, _)| slot)
+                .filter(|slot| slot.is_none());
+            match (slot, curve_of(node)) {
+                (Some(slot), Some(points)) => *slot = Some(points),
+                _ => return SettingsState::Foreign,
             }
         }
     }
-    if values.is_empty() && curve.is_none() {
+    if values.is_empty() && curves.iter().all(Option::is_none) {
         return SettingsState::Absent;
     }
     values.sort();
     let block = SettingsBlock {
         values,
-        curve: curve.unwrap_or_default(),
+        curves: curves.map(Option::unwrap_or_default),
     };
     match marks.as_slice() {
         [mark] if *mark == block.digest() => SettingsState::Ours(block),
@@ -443,16 +582,21 @@ fn insertion(text: &str, rdf: Node<'_, '_>, descriptions: &[Node<'_, '_>], block
     for (name, value) in &block.values {
         attribute(format!("{PREFIX}:{name}"), value);
     }
-    if block.curve.is_empty() {
+    if block.curves.iter().all(Vec::is_empty) {
         added.push_str("/>");
     } else {
-        added.push_str(&format!(">{line}   <{PREFIX}:{CURVE}>{line}    <{prefix}:Seq>"));
-        for point in &block.curve {
-            added.push_str(&format!("{line}     <{prefix}:li>{}</{prefix}:li>", escape(point)));
+        added.push('>');
+        for (name, points) in CURVES.iter().zip(&block.curves) {
+            if points.is_empty() {
+                continue;
+            }
+            added.push_str(&format!("{line}   <{PREFIX}:{name}>{line}    <{prefix}:Seq>"));
+            for point in points {
+                added.push_str(&format!("{line}     <{prefix}:li>{}</{prefix}:li>", escape(point)));
+            }
+            added.push_str(&format!("{line}    </{prefix}:Seq>{line}   </{PREFIX}:{name}>"));
         }
-        added.push_str(&format!(
-            "{line}    </{prefix}:Seq>{line}   </{PREFIX}:{CURVE}>{line}  </{prefix}:Description>"
-        ));
+        added.push_str(&format!("{line}  </{prefix}:Description>"));
     }
 
     let range = rdf.range();
