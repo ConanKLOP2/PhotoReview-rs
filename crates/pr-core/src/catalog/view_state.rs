@@ -1,9 +1,9 @@
 //! Rust-only (no C# counterpart, docs/LIGHTROOM-PLAN.md L2): a filtered or sorted view inside [`ReviewCatalog`].
 //!
-//! `ReviewCatalog::entries` stays the visible list; filtered-out entries live in `hidden`. From the first `apply_view`
-//! or `take_out` until `reset` or `replace_order`, `base_order` remembers the unfiltered order, removed photos
-//! included, so an undo returns a photo to its place in that order and not to a visible index. Before that nothing here
-//! changes any behaviour.
+//! `ReviewCatalog::entries` stays the visible list; filtered-out entries live in `hidden`. From the first `apply_view`,
+//! `take_out` or `add_files` until `reset` or `replace_order`, `base_order` remembers the unfiltered order, removed
+//! photos included, so an undo returns a photo to its place in that order and not to a visible index. Before that
+//! nothing here changes any behaviour.
 
 use std::collections::{HashMap, HashSet};
 
@@ -41,7 +41,8 @@ pub(super) struct ViewState {
     dropped: bool,
     /// The image paths of the entries whose removal dropped the view.
     pub(super) dropped_paths: Vec<String>,
-    /// Shown entries put back that the applied view never ordered (see [`ReviewCatalog::place_in_view`]).
+    /// Entries the applied view never ordered: shown ones put back (see [`ReviewCatalog::place_in_view`]) and hidden
+    /// ones `add_files` brought.
     pub(super) unplaced: Vec<String>,
     /// The collapsed stacks of the applied view (see [`ReviewCatalog::set_stack_groups`]).
     stacks: Vec<StackGroup>,
@@ -96,6 +97,11 @@ impl ViewState {
             self.removed.clear();
         }
         self.removed.insert(ignore_case_key(entry.path()), entry.clone());
+    }
+
+    /// The remembered removed entries, in no particular order.
+    pub(super) fn removed_entries(&self) -> impl Iterator<Item = &CatalogEntry> {
+        self.removed.values()
     }
 
     /// [`record_removed`](Self::record_removed) for a batch: the limit never cuts one batch in two.
@@ -232,7 +238,7 @@ impl ReviewCatalog {
         &self.view.dropped_paths
     }
 
-    /// True while a photo put back has no place in the order of the applied view.
+    /// True while a photo put back or added has no place in the order of the applied view.
     pub fn has_unplaced(&self) -> bool {
         !self.view.unplaced.is_empty()
     }

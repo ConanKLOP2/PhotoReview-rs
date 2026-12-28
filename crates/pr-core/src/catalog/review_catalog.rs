@@ -2,19 +2,21 @@
 //! UI thread only: `ReviewCatalog` is `Send` but NOT `Sync` (interior `RefCell`/`Cell`); background consumers get an [`entries_snapshot`](ReviewCatalog::entries_snapshot).
 //! With `debug_assertions`, a mutator called from a thread other than the bound one panics with the C# message ([`bind_to_current_thread`](ReviewCatalog::bind_to_current_thread)).
 use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::thread::ThreadId;
 
+use crate::abstractions::FileStat;
 use crate::catalog::capture_groups;
 use crate::catalog::compare::numbered_stem_base;
 use crate::catalog::types::{
-    CaptureGroup, CatalogEntry, RAW_EXTENSIONS, SUPPORTED_EXTENSIONS, WEBP_HEIC_EXTENSIONS, extension_in,
-    get_extension, is_video_path,
+    CaptureGroup, CatalogEntry, JPEG_EXTENSIONS, RAW_EXTENSIONS, SUPPORTED_EXTENSIONS, WEBP_HEIC_EXTENSIONS,
+    extension_in, get_extension, is_video_path,
 };
-use crate::catalog::view_state::ViewState;
+use crate::catalog::view_state::{ViewState, entry_paths, expanded, rank_of, ranks};
 use crate::model::RawPairMode;
-use crate::text::dotnet_path::get_file_name_without_extension;
+use crate::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
 use crate::text::{eq_ignore_case, ignore_case_key, ordinal_upper};
 use crate::time::DateTimeUtc;
 
@@ -27,6 +29,36 @@ fn may_be_rejected(path: &str) -> bool {
         || path.contains('\0')
         // Far below the OS limit of 32 767 UTF-16 units: a longer path is left to `get_full_path`.
         || path.len() >= 4096
+}
+
+/// A file that arrived in the listed folder, for [`ReviewCatalog::add_files`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFile {
+    pub path: String,
+    pub stat: FileStat,
+}
+
+/// What [`ReviewCatalog::add_files`] did: every given path is in exactly one of the lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Added {
+    /// Files that got an entry of their own (for a capture that arrived whole, its representative).
+    pub added: Vec<String>,
+    /// Files that completed a capture: they share the entry of their partner.
+    pub joined: Vec<String>,
+    /// Blank, already listed, repeated in the call, or a video this list does not show.
+    pub skipped: Vec<String>,
+    /// The applied view listed and hid nothing any more, so it ended and the arrivals are shown unfiltered: a caller
+    /// that still holds its filter has to apply it again.
+    pub view_ended: bool,
+}
+
+/// One entry [`ReviewCatalog::add_files`] has to put into the list.
+struct Arrival {
+    entry: CatalogEntry,
+    /// The entry path of the listed entry it takes the place of.
+    replaces: Option<String>,
+    /// What is left of a capture that stopped being one: placed by order, not where the capture stood.
+    split: bool,
 }
 
 /// C# `ReviewCatalog`. Index-like values use `i32` with `-1` meaning "none" exactly like C# (`current_index`, `index_of`,
@@ -273,6 +305,298 @@ impl ReviewCatalog {
         self.view = ViewState::default();
         self.current_index = if self.entries.is_empty() { -1 } else { 0 };
         self.invalidate_index();
+    }
+
+    /// Rust-only: lists files that arrived, without a reload. Captures pair (or stop pairing) as a fresh load of all
+    /// the files would. `order` is the order of the folder listing; `sidecars` are all the sidecars the caller knows
+    /// for the files concerned, earlier ones included (the catalog keeps none): a listed capture they belong to takes
+    /// its sidecar from them, also when `files` is empty. Without a view an entry goes to its place in
+    /// the list; with one, a new entry is hidden and reported by [`take_unplaced`](Self::take_unplaced) so that the
+    /// caller decides by its metadata. The current photo stays current.
+    pub fn add_files(
+        &mut self,
+        files: &[NewFile],
+        sidecars: &[String],
+        order: impl Fn(&str, &str) -> Ordering,
+    ) -> Added {
+        self.assert_owner_thread("AddFiles");
+        let mut result = Added::default();
+        let mut known: HashSet<String> = self
+            .entries
+            .iter()
+            .chain(&self.view.hidden)
+            .flat_map(entry_paths)
+            .map(ignore_case_key)
+            .collect();
+        let mut arriving: Vec<CatalogEntry> = Vec::with_capacity(files.len());
+        for file in files {
+            let fresh = !self.is_hidden_video(&file.path) && known.insert(ignore_case_key(&file.path));
+            let Some(mut entry) = fresh.then(|| CatalogEntry::new(file.path.as_str()).ok()).flatten() else {
+                result.skipped.push(file.path.clone());
+                continue;
+            };
+            if let Ok(length) = i64::try_from(file.stat.length) {
+                entry = entry.with_metadata(length, file.stat.last_write_utc, None, None);
+            }
+            arriving.push(entry);
+        }
+        let sidecars_changed = self.refresh_sidecars(sidecars);
+        if arriving.is_empty() {
+            if sidecars_changed {
+                self.invalidate_index();
+            }
+            return result;
+        }
+
+        // A view that lists and hides nothing has nothing left to filter.
+        if self.entries.is_empty() && self.view.hidden.is_empty() {
+            result.view_ended = self.view.view_order.take().is_some();
+            self.view.unplaced.clear();
+        }
+        let current = self.current().map(|entry| entry.path().to_owned());
+        let arrivals = self.plan_arrivals(arriving, sidecars, &mut result);
+        let replaced: HashSet<String> = arrivals
+            .iter()
+            .filter_map(|arrival| arrival.replaces.as_deref())
+            .map(ignore_case_key)
+            .collect();
+        let base = match self.view.base_order.take() {
+            Some(base) => base,
+            None => self.base_with_removed(&order),
+        };
+        let unchanged = self
+            .entries
+            .iter()
+            .chain(&self.view.hidden)
+            .filter(|entry| !replaced.contains(&ignore_case_key(entry.path())));
+        // A removed photo still has a slot in the base order; a listed entry overrides what it says.
+        let base = merge_base_order(base, self.view.removed_entries().chain(unchanged), &arrivals, &order);
+
+        if self.view_active() {
+            for arrival in arrivals {
+                let slot = match arrival.replaces.as_deref() {
+                    Some(old) => self
+                        .entries
+                        .iter_mut()
+                        .chain(self.view.hidden.iter_mut())
+                        .find(|entry| entry.path() == old),
+                    None => None,
+                };
+                match slot {
+                    Some(slot) => {
+                        let path = arrival.entry.path().to_owned();
+                        let previous = std::mem::replace(slot, arrival.entry);
+                        if previous.path() != path {
+                            self.view.respell_stacks(&previous, &path);
+                        }
+                    }
+                    None => {
+                        self.view.unplaced.push(arrival.entry.path().to_owned());
+                        self.view.hidden.push(arrival.entry);
+                    }
+                }
+            }
+        } else {
+            self.entries
+                .retain(|entry| !replaced.contains(&ignore_case_key(entry.path())));
+            let map = ranks(&base);
+            let rank = |entry: &CatalogEntry| rank_of(&map, entry).unwrap_or(usize::MAX);
+            let mut pending: Vec<CatalogEntry> = arrivals.into_iter().map(|arrival| arrival.entry).collect();
+            pending.sort_by_cached_key(rank);
+            let mut merged = Vec::with_capacity(self.entries.len() + pending.len());
+            let mut pending = pending.into_iter().peekable();
+            for entry in std::mem::take(&mut self.entries) {
+                if let Some(here) = rank_of(&map, &entry) {
+                    while let Some(next) = pending.next_if(|next| rank(next) < here) {
+                        merged.push(next);
+                    }
+                }
+                merged.push(entry);
+            }
+            merged.extend(pending);
+            self.entries = merged;
+        }
+
+        self.view.base_order = Some(base);
+        self.invalidate_index();
+        self.current_index = match current {
+            Some(path) => self.index_of(&path),
+            None if self.entries.is_empty() => -1,
+            None => 0,
+        };
+        result
+    }
+
+    /// Gives the listed captures that `sidecars` speak of the sidecar a fresh load would choose. True when one changed.
+    fn refresh_sidecars(&mut self, sidecars: &[String]) -> bool {
+        let keys: HashSet<(String, String)> = sidecars
+            .iter()
+            .filter(|path| eq_ignore_case(get_extension(path), ".xmp"))
+            .map(|path| folder_key(path, get_file_name_without_extension(path)))
+            .collect();
+        if keys.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for entry in self.entries.iter_mut().chain(self.view.hidden.iter_mut()) {
+            let Some(group) = &entry.capture_group else {
+                continue;
+            };
+            // `<base>.xmp` or `<file>.<ext>.xmp`.
+            let concerned = group.image_paths().iter().any(|member| {
+                keys.contains(&folder_key(member, get_file_name_without_extension(member)))
+                    || keys.contains(&folder_key(member, get_file_name(member)))
+            });
+            if !concerned {
+                continue;
+            }
+            let rebuilt = capture_groups::build(group.image_paths(), Some(sidecars)).pop();
+            if let Some(rebuilt) = rebuilt.filter(|rebuilt| rebuilt != group) {
+                entry.capture_group = Some(rebuilt);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The first base order, made after removals: the listed paths, with the remembered removed photos at their place
+    /// by `order`, so that an undo finds it.
+    fn base_with_removed(&self, order: &impl Fn(&str, &str) -> Ordering) -> Vec<String> {
+        let listed = expanded(&self.entries);
+        let mut known: HashSet<String> = listed.iter().map(|path| ignore_case_key(path)).collect();
+        let mut removed: Vec<&CatalogEntry> = self.view.removed_entries().collect();
+        removed.sort_by(|a, b| order(a.path(), b.path()));
+        let gone: Vec<Arrival> = removed
+            .into_iter()
+            .filter(|entry| {
+                let unlisted = !entry_paths(entry).any(|path| known.contains(&ignore_case_key(path)));
+                if unlisted {
+                    known.extend(entry_paths(entry).map(ignore_case_key));
+                }
+                unlisted
+            })
+            .map(|entry| Arrival {
+                entry: entry.clone(),
+                replaces: None,
+                split: false,
+            })
+            .collect();
+        merge_base_order(listed, self.entries.iter(), &gone, order)
+    }
+
+    /// The entries that `arriving` adds or changes, by the pairing rule of [`capture_groups::build`].
+    fn plan_arrivals(&self, arriving: Vec<CatalogEntry>, sidecars: &[String], result: &mut Added) -> Vec<Arrival> {
+        let mut arrivals = Vec::with_capacity(arriving.len());
+        let keys: HashSet<(String, String)> = if self.raw_pair_mode == RawPairMode::Separate {
+            HashSet::new()
+        } else {
+            arriving.iter().filter_map(|entry| pairing_key(entry.path())).collect()
+        };
+        // The listed entries that share a folder and base name with an arriving JPEG or RAW.
+        let near: Vec<&CatalogEntry> = if keys.is_empty() {
+            Vec::new()
+        } else {
+            self.entries
+                .iter()
+                .chain(&self.view.hidden)
+                .filter(|entry| entry_paths(entry).any(|path| pairing_key(path).is_some_and(|key| keys.contains(&key))))
+                .collect()
+        };
+        let candidates: Vec<String> = if keys.is_empty() {
+            Vec::new()
+        } else {
+            near.iter()
+                .copied()
+                .flat_map(entry_paths)
+                .chain(arriving.iter().map(CatalogEntry::path))
+                .map(str::to_owned)
+                .collect()
+        };
+        let groups = capture_groups::build(&candidates, Some(sidecars));
+        let mut group_of: HashMap<String, usize> = HashMap::with_capacity(groups.len() * 2);
+        for (at, group) in groups.iter().enumerate() {
+            for member in group.image_paths() {
+                group_of.insert(ignore_case_key(member), at);
+            }
+        }
+
+        // A capture that now has a second JPEG or RAW is one no longer.
+        for old in near.iter().filter(|entry| entry.capture_group.is_some()) {
+            for member in entry_paths(old) {
+                if eq_ignore_case(member, old.path()) {
+                    let mut entry = (*old).clone();
+                    entry.capture_group = None;
+                    arrivals.push(Arrival {
+                        entry,
+                        replaces: Some(old.path().to_owned()),
+                        split: true,
+                    });
+                } else if let Ok(mut entry) = CatalogEntry::new(member) {
+                    self.view.fill_stats(&mut entry);
+                    arrivals.push(Arrival {
+                        entry,
+                        replaces: None,
+                        split: true,
+                    });
+                }
+            }
+        }
+
+        let arriving_at: HashMap<String, &CatalogEntry> = arriving
+            .iter()
+            .map(|entry| (ignore_case_key(entry.path()), entry))
+            .collect();
+        for group in &groups {
+            // Pairs only exist in a pairing mode, so the representative lookup cannot fail.
+            let Ok(representative) = group.get_representative_path(self.raw_pair_mode) else {
+                continue;
+            };
+            let old = near.iter().copied().find(|entry| {
+                entry.capture_group.is_none() && group.image_paths().iter().any(|m| eq_ignore_case(m, entry.path()))
+            });
+            let source = old
+                .filter(|entry| eq_ignore_case(entry.path(), representative))
+                .or_else(|| arriving_at.get(&ignore_case_key(representative)).copied());
+            if let Some(source) = source {
+                let mut entry = source.clone();
+                entry.capture_group = Some(group.clone());
+                arrivals.push(Arrival {
+                    entry,
+                    replaces: old.map(|old| old.path().to_owned()),
+                    split: false,
+                });
+            }
+        }
+        let paired_with_listed: HashSet<usize> = near
+            .iter()
+            .filter(|entry| entry.capture_group.is_none())
+            .filter_map(|entry| group_of.get(&ignore_case_key(entry.path())).copied())
+            .collect();
+
+        for entry in &arriving {
+            let path = entry.path();
+            match group_of.get(&ignore_case_key(path)) {
+                None => {
+                    result.added.push(path.to_owned());
+                    arrivals.push(Arrival {
+                        entry: entry.clone(),
+                        replaces: None,
+                        split: false,
+                    });
+                }
+                Some(&at) => {
+                    let is_representative = groups[at]
+                        .get_representative_path(self.raw_pair_mode)
+                        .is_ok_and(|representative| eq_ignore_case(representative, path));
+                    if is_representative && !paired_with_listed.contains(&at) {
+                        result.added.push(path.to_owned());
+                    } else {
+                        result.joined.push(path.to_owned());
+                    }
+                }
+            }
+        }
+        arrivals
     }
 
     /// `Find(path)`: the entry `index_of(path)` points to.
@@ -840,6 +1164,90 @@ impl ReviewCatalog {
     pub fn index_rebuild_count_for_tests(&self) -> u32 {
         self.index_rebuild_count.get()
     }
+}
+
+/// The folder and base name a JPEG or RAW pairs by (see [`capture_groups::build`]); `None` for other files.
+fn pairing_key(path: &str) -> Option<(String, String)> {
+    let extension = get_extension(path);
+    if !extension_in(JPEG_EXTENSIONS, extension) && !extension_in(RAW_EXTENSIONS, extension) {
+        return None;
+    }
+    Some(folder_key(path, get_file_name_without_extension(path)))
+}
+
+/// The folder of `path` and `name`, both compared OrdinalIgnoreCase.
+fn folder_key(path: &str, name: &str) -> (String, String) {
+    let directory = get_directory_name(path).unwrap_or_default();
+    (ignore_case_key(&directory), ignore_case_key(name))
+}
+
+/// `base` with the paths of `arrivals` in it, the paths of one entry adjacent. A path the order already has (a photo
+/// removed earlier) keeps its place. Others go before the first entry that `order` puts after them; an entry counts
+/// as its first file in that order, where a fresh load lists a capture.
+fn merge_base_order<'a>(
+    base: Vec<String>,
+    unchanged: impl Iterator<Item = &'a CatalogEntry>,
+    arrivals: &'a [Arrival],
+    order: &impl Fn(&str, &str) -> Ordering,
+) -> Vec<String> {
+    let first = |entry: &'a CatalogEntry| entry_paths(entry).min_by(|a, b| order(a, b)).unwrap_or(entry.path());
+    let mut anchors: HashMap<String, &str> = HashMap::new();
+    for entry in unchanged.chain(arrivals.iter().map(|arrival| &arrival.entry)) {
+        let anchor = first(entry);
+        for path in entry_paths(entry) {
+            anchors.insert(ignore_case_key(path), anchor);
+        }
+    }
+
+    let known = ranks(&base);
+    let is_known = |path: &str| known.contains_key(&ignore_case_key(path));
+    // Paths that leave their old slot; those that follow a path that stays; blocks still to be placed.
+    let mut moving: HashSet<String> = HashSet::new();
+    let mut followers: HashMap<String, Vec<String>> = HashMap::new();
+    let mut pending: Vec<(&str, Vec<String>)> = Vec::new();
+    for arrival in arrivals {
+        let anchor = first(&arrival.entry);
+        let stays = if arrival.split {
+            None
+        } else if is_known(anchor) {
+            Some(anchor)
+        } else if arrival.replaces.is_none() {
+            entry_paths(&arrival.entry).find(|path| is_known(path))
+        } else {
+            None
+        };
+        let others: Vec<String> = entry_paths(&arrival.entry)
+            .filter(|path| !stays.is_some_and(|stays| eq_ignore_case(stays, path)))
+            .map(str::to_owned)
+            .collect();
+        moving.extend(others.iter().map(|path| ignore_case_key(path)));
+        match stays {
+            Some(stays) => {
+                followers.insert(ignore_case_key(stays), others);
+            }
+            None => pending.push((anchor, others)),
+        }
+    }
+    pending.sort_by(|a, b| order(a.0, b.0));
+
+    let mut merged = Vec::with_capacity(base.len() + moving.len());
+    let mut pending = pending.into_iter().peekable();
+    for path in base {
+        let key = ignore_case_key(&path);
+        if moving.contains(&key) {
+            continue;
+        }
+        let here = anchors.get(&key).copied().unwrap_or(path.as_str());
+        while let Some((_, block)) = pending.next_if(|(anchor, _)| order(anchor, here) == Ordering::Less) {
+            merged.extend(block);
+        }
+        merged.push(path);
+        if let Some(block) = followers.remove(&key) {
+            merged.extend(block);
+        }
+    }
+    merged.extend(pending.flat_map(|(_, block)| block));
+    merged
 }
 
 /// The entry that stays after `RemovePaths`, or `None` when it goes; the removed paths are appended to `removed`.
