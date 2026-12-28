@@ -35,7 +35,7 @@ impl MainViewModel {
         self.set_failure_status(&text)
     }
 
-    /// Asks, then queues the tone values of the photo in edit mode for its sidecar.
+    /// Asks, then queues the develop values of the photo in edit mode for its sidecar.
     pub(super) fn save_settings_xmp(&mut self) -> ChangeSet {
         if !self.settings_xmp || self.is_closed || self.metadata.is_none() {
             return ChangeSet::default();

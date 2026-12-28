@@ -3,7 +3,7 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R1). Reading and patching are pure: bytes in,
 //! values or new bytes out. [`SidecarWriter`] (R2) puts them on disk. A change never re-serialises the document, so data written by other
 //! programs (`crs:` settings, history, padding, BOM, line endings) stays byte for byte.
-//! `crs.rs` writes the tone values of a RAW into its sidecar on command; the app never reads them back as an edit.
+//! `crs.rs` writes the develop values of a RAW into its sidecar on command; the app never reads them back as an edit.
 //! [`patch_jpeg`] (R7) changes the XMP inside a JPEG's bytes and [`SidecarWriter::write_jpeg_stamped`] puts it on
 //! disk; the app calls it only with its JPEG switch on.
 //! Nothing was checked against a real Lightroom Classic.
