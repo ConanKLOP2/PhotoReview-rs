@@ -45,6 +45,7 @@ mod edit_store;
 mod edit_versions;
 mod export_settings;
 mod external_editor_rules;
+mod faces_store;
 mod file_action_errors;
 mod file_action_types;
 mod file_actions_carry;
