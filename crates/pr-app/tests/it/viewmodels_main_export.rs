@@ -13,7 +13,7 @@ use pr_app::coordinators::develop::{
 };
 use pr_app::coordinators::export::{
     EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEdit, ExportFailure, ExportNote, ExportOptions, ExportRequest,
-    ExportStage, Exported, JpegExporter, fit_longest_side,
+    ExportStage, Exported, JpegExporter, Upscale, UpscaleFailure, fit_longest_side,
 };
 use pr_app::localization::export_texts;
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
@@ -674,6 +674,7 @@ fn chosen_quality_and_longest_side_reach_the_next_request() {
             quality: 75,
             longest_side: Some(2048),
             watermark: None,
+            upscale: None,
         }
     );
 }
@@ -805,6 +806,7 @@ fn a_quality_chosen_before_the_read_keeps_the_stored_format() {
         quality: 75,
         longest_side: None,
         watermark: None,
+        upscale: None,
     };
     assert_eq!(rig.options(), expected);
     let file = settings_file(&rig.env);
@@ -971,6 +973,7 @@ fn a_preset_becomes_the_options_by_its_name_and_an_unknown_name_does_nothing() {
             opacity: 60,
             margin: 3,
         })),
+        upscale: None,
     };
     let mut rig = Rig::with_settings(|file| {
         store_at(file).save_preset("Web", web.clone(), None).expect("save");
@@ -986,4 +989,65 @@ fn a_preset_becomes_the_options_by_its_name_and_an_unknown_name_does_nothing() {
     assert!(rig.exporter.requests().is_empty(), "nothing is exported");
     let file = settings_file(&rig.env);
     assert_eq!(store_at(&file).load().expect("load").last, web);
+}
+
+#[test]
+fn a_classic_export_does_not_enlarge_and_keeps_the_stored_choice() {
+    let seed = |file: &Path| {
+        let changes = ExportChanges {
+            upscale: Some(Some(Upscale::X4)),
+            ..ExportChanges::default()
+        };
+        store_at(file).remember(changes).expect("seed export.json");
+    };
+    // One export reads the file itself, the other one after the view model did.
+    for read_first in [false, true] {
+        let mut rig = Rig::with_settings(seed);
+        if read_first {
+            rig.env.settle();
+        } else {
+            rig.hold_settings();
+        }
+
+        rig.env.vm.export_current();
+        rig.env.settle();
+
+        let requests = rig.exporter.requests();
+        assert_eq!(requests.len(), 1, "{read_first}");
+        assert_eq!(requests[0].options.upscale, None, "{read_first}");
+        let stored = store_at(&settings_file(&rig.env)).load().expect("load");
+        assert_eq!(stored.last.upscale, Some(Upscale::X4), "{read_first}");
+    }
+}
+
+#[test]
+fn a_missing_model_is_told_in_the_status() {
+    let mut rig = Rig::new();
+    *lock(&rig.exporter.failure) = Some(ExportFailure::Upscale(UpscaleFailure::NotInstalled));
+
+    rig.env.vm.export_current();
+    rig.env.settle();
+
+    let reason = export_texts::upscale_not_installed("en");
+    assert_eq!(
+        rig.env.vm.status_text(),
+        sentence(ExportText::Failed {
+            file: "1.jpg",
+            reason: &reason
+        })
+    );
+}
+
+#[test]
+fn the_texts_of_the_enlargement_name_the_factor_in_both_languages() {
+    for code in ["en", "vi"] {
+        for upscale in Upscale::ALL {
+            let factor = format!("{}x", upscale.factor());
+            let running = export_texts::enlarging(code, "a.jpg", upscale, 40);
+            assert!(running.contains(&factor) && running.contains("40%"), "{running}");
+            let question = export_texts::enlarge_question(code, upscale);
+            assert!(question.contains(&factor), "{question}");
+        }
+    }
+    assert_ne!(export_texts::upscale_memory("en"), export_texts::upscale_memory("vi"));
 }

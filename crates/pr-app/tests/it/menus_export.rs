@@ -19,6 +19,7 @@ fn state(running: bool) -> ExportMenuState {
             quality: 85,
             longest_side: Some(2560),
             watermark: None,
+            upscale: None,
         },
         presets: Vec::new(),
         watermark_set_up: false,

@@ -1,8 +1,9 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6): the production [`JpegExporter`].
 //!
 //! Full-resolution pixels in sRGB (the `WicDirect` backend converts embedded profiles; a RAW goes through the full
-//! decoder when that is switched on), then tone and crop (E2/E7a), then the longest side, then the watermark, then
-//! encode and publish (E6a). The source photo is only read. A watermark that cannot be drawn refuses the export.
+//! decoder when that is switched on), then tone and crop (E2/E7a), then the longest side or the enlargement by a local
+//! model, then the watermark, then encode and publish (E6a). The source photo is only read. A watermark that cannot be
+//! drawn or an enlargement that cannot be made refuses the export.
 //!
 //! A 16-bit format keeps 16 bits from the sensor data to the file when the look holds nothing else than sensor values, a
 //! crop and quarter turns ([`sensor_values_only`]); any other look gives its 8-bit levels in the larger file.
@@ -24,7 +25,8 @@ use std::sync::Arc;
 
 use pr_app::coordinators::develop::CachedBytes;
 use pr_app::coordinators::export::{
-    ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, fit_longest_side,
+    ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, Upscale,
+    UpscaleFailure, fit_longest_side,
 };
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound, LensRefusal};
 use pr_app::misc::app_log::AppLog;
@@ -99,6 +101,21 @@ fn encode_photo(
 pub type ExportRenderer = Box<
     dyn Fn(Arc<PixelBuffer>, &Look, RenderScale, &CancelToken) -> Result<Arc<PixelBuffer>, LookError> + Send + Sync,
 >;
+
+/// The model that enlarges a picture. Call it on a worker only.
+pub trait Upscaler: Send + Sync {
+    /// Looks at files.
+    fn is_installed(&self) -> bool;
+
+    /// `picture` enlarged, in the same layout; `progress` is told the percent done.
+    fn enlarge(
+        &self,
+        picture: &PixelBuffer,
+        upscale: Upscale,
+        cancel: &CancelToken,
+        progress: &dyn Fn(u8),
+    ) -> Result<PixelBuffer, ExportFailure>;
+}
 
 /// The full RAW decode of the preview service: one at a time, and only when the setting and LibRaw allow it.
 pub fn full_raw_decode(previews: Arc<PreviewImageService>) -> FullRawDecode {
@@ -277,6 +294,7 @@ pub struct WicJpegExporter {
     renderer: ExportRenderer,
     encoder: PhotoEncoder,
     raster: Box<dyn WatermarkRaster>,
+    upscaler: Option<Arc<dyn Upscaler>>,
 }
 
 /// The pixels of a photo, its bytes when they were asked for, and the lens profile of its sensor data.
@@ -354,6 +372,7 @@ impl WicJpegExporter {
             linear: None,
             denoised: None,
             lens: None,
+            upscaler: None,
             renderer: Box::new(render_look_owned),
             encoder: Box::new(encode_photo),
         }
@@ -382,6 +401,15 @@ impl WicJpegExporter {
     pub fn with_lens(self, lens: Arc<LensAnswers>) -> Self {
         Self {
             lens: Some(lens),
+            ..self
+        }
+    }
+
+    /// The model that enlarges. Without one an export that asks for it is refused.
+    #[must_use]
+    pub fn with_upscaler(self, upscaler: Arc<dyn Upscaler>) -> Self {
+        Self {
+            upscaler: Some(upscaler),
             ..self
         }
     }
@@ -831,7 +859,29 @@ impl WicJpegExporter {
         Ok(Arc::new(picture))
     }
 
-    /// Resizes, marks, encodes and publishes what [`Self::render`] gave.
+    /// `picture` enlarged by the model.
+    fn enlarged(
+        &self,
+        picture: &PixelBuffer,
+        upscale: Upscale,
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Result<Arc<PixelBuffer>, ExportFailure> {
+        let upscaler = self
+            .upscaler
+            .as_ref()
+            .ok_or(ExportFailure::Upscale(UpscaleFailure::NotInstalled))?;
+        check(cancel)?;
+        stage(ExportStage::Enlarging { upscale, percent: 0 });
+        let enlarged = upscaler.enlarge(picture, upscale, cancel, &|percent| {
+            stage(ExportStage::Enlarging { upscale, percent });
+        });
+        // A cancel wins over whatever the model ended with.
+        check(cancel)?;
+        enlarged.map(Arc::new)
+    }
+
+    /// Resizes or enlarges, marks, encodes and publishes what [`Self::render`] gave.
     fn finish(
         &self,
         request: &ExportRequest,
@@ -842,6 +892,10 @@ impl WicJpegExporter {
     ) -> Result<Exported, ExportFailure> {
         let current = rendered.map_err(render_failure)?;
         let output = reduced(current, request.options.longest_side)?;
+        let output = match request.options.effective_upscale() {
+            Some(upscale) => self.enlarged(&output, upscale, cancel, stage)?,
+            None => output,
+        };
         let output = match &request.options.watermark {
             Some(mark) => self.watermarked(output, mark, with.overlay)?,
             None => output,
@@ -958,6 +1012,10 @@ impl WicJpegExporter {
 }
 
 impl JpegExporter for WicJpegExporter {
+    fn can_enlarge(&self) -> bool {
+        self.upscaler.as_ref().is_some_and(|upscaler| upscaler.is_installed())
+    }
+
     fn export(
         &self,
         request: &ExportRequest,
@@ -1031,7 +1089,8 @@ impl JpegExporter for WicJpegExporter {
             let mut rendered = self.render(&look, Arc::clone(&loaded.pixels), loaded.scale, cancel, stage);
             // A watermark is painted on a copy of a picture the renderer gave back as it was. It is made here, so that
             // no memory for it reads the photo again, like no memory for a render.
-            if request.options.watermark.is_some() {
+            // An enlarged picture is a new one.
+            if request.options.watermark.is_some() && request.options.effective_upscale().is_none() {
                 rendered = rendered.and_then(|picture| {
                     let side = request.options.longest_side;
                     if Arc::ptr_eq(&picture, &loaded.pixels)

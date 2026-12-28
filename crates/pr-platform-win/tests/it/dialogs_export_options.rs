@@ -225,8 +225,11 @@ fn every_text_fits_its_control() {
 
 #[test]
 fn the_window_fits_a_1366_by_768_screen_at_150_percent() {
-    for language in LANGUAGES {
-        let measure = Measure::new(144, language);
+    for (language, enlarge) in LANGUAGES.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+        let mut measure = Measure::new(144, language);
+        if enlarge {
+            measure.items = dialog::with_enlarge(measure.items.clone(), language);
+        }
         let (width, height) = dialog::layout_plan(&measure).client;
         let mut window = Rect {
             right: width,
@@ -244,6 +247,53 @@ fn the_window_fits_a_1366_by_768_screen_at_150_percent() {
         assert!(window.right - window.left <= 1366, "{language} {window:?}");
         // The taskbar takes 48 units, 72 pixels.
         assert!(window.bottom - window.top <= 768 - 72, "{language} {window:?}");
+    }
+}
+
+#[test]
+fn the_list_that_enlarges_fits_the_window_and_overlaps_nothing() {
+    for language in LANGUAGES {
+        for dpi in DPIS {
+            let mut measure = Measure::new(dpi, language);
+            measure.items = dialog::with_enlarge(measure.items.clone(), language);
+            let ((width, height), placements) = everything(&measure);
+            // The list takes no height: without it the window already nearly fills a 1366 x 768 screen at 150 %.
+            assert_eq!(height, dialog::layout_plan(&Measure::new(dpi, language)).client.1);
+            let label = placements
+                .iter()
+                .find(|p| p.id == dialog::UPSCALE_LABEL_ID)
+                .expect("the label");
+            assert!(
+                measure.width(&measure.item_text(dialog::UPSCALE_LABEL_ID)) <= label.width,
+                "{language} {dpi}"
+            );
+            let order: Vec<i32> = measure.items.iter().map(|item| item.id).collect();
+            let at = order.iter().position(|id| *id == dialog::UPSCALE_ID).expect("the list");
+            assert_eq!(
+                (order[at - 1], order[at + 1]),
+                (dialog::UPSCALE_LABEL_ID, dialog::EXPORT_ID)
+            );
+            for (at, p) in placements.iter().enumerate() {
+                assert!(p.x >= 0 && p.y >= 0, "{language} {dpi} {p:?}");
+                assert!(
+                    p.x + p.width <= width && p.y + p.height <= height,
+                    "{language} {dpi} {p:?}"
+                );
+                for other in &placements[at + 1..] {
+                    assert!(!overlap(p, other), "{language} {dpi} {p:?} {other:?}");
+                }
+            }
+            let list = placements
+                .iter()
+                .find(|p| p.id == dialog::UPSCALE_ID)
+                .expect("the list");
+            for row in dialog::choices(dialog::UPSCALE_ID, language) {
+                assert!(
+                    measure.width(&row) <= list.width - measure.dx(16),
+                    "{language} {dpi} {row}"
+                );
+            }
+        }
     }
 }
 
@@ -308,6 +358,7 @@ fn the_id_the_dialog_ends_with_picks_the_result() {
         ExportDialogRequest {
             options: ExportOptions::default(),
             mark: None,
+            upscale_offered: false,
             presets: Vec::new(),
             language: "en".to_owned(),
             scope: "2 photos".to_owned(),

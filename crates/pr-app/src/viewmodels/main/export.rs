@@ -38,7 +38,7 @@ use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::{
     ChosenOptions, EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEvent, ExportFailure, ExportNote, ExportOptions,
     ExportSettingsEvent, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES, PresetProblem, QUALITY_CHOICES,
-    VersionExport, VersionExportJob, may_read_later, run_export, run_version_export,
+    UpscaleFailure, VersionExport, VersionExportJob, may_read_later, run_export, run_version_export,
 };
 use crate::coordinators::zoom_detail::{BackgroundJob, catch_job};
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
@@ -147,6 +147,8 @@ struct Remembered {
     storing_presets: bool,
     /// Chosen before the read answered: applied over what it brings.
     early: ExportChanges,
+    /// The model that enlarges an export is installed, as last looked.
+    can_enlarge: bool,
     /// Not handed to a write yet.
     unwritten: ExportChanges,
     /// The write on its way.
@@ -225,25 +227,48 @@ impl MainViewModel {
             return;
         };
         self.export.remembered.asked = true;
+        let exporter = self.export.exporter.clone();
         let inbox = self.inbox.clone();
         self.runner.run(
             EXPORT_SETTINGS_THREAD,
             Box::new(move || {
+                // Before the settings: the dialog opens once they are read.
+                if exporter.is_some_and(|exporter| exporter.can_enlarge()) {
+                    inbox.send(MainEvent::ExportSettings(ExportSettingsEvent::CanEnlarge(true)));
+                }
                 let result = catch_job(|| store.load(), |text| Err(StoreError::Io(io::Error::other(text))));
                 inbox.send(MainEvent::ExportSettings(ExportSettingsEvent::Loaded(result)));
             }),
         );
     }
 
-    /// The options for a job that starts now.
+    /// The models were listed: whether one of them enlarges an export.
+    pub(super) fn note_upscale_model(&mut self, installed: bool) {
+        self.export.remembered.can_enlarge = installed;
+    }
+
+    /// The options for a job that starts now. The Classic layout never enlarges; the stored choice stays.
     pub(super) fn chosen_options(&self) -> ChosenOptions {
+        let classic = !self.workspace_layout_on();
         let remembered = &self.export.remembered;
         match &remembered.store {
-            Some(store) if !remembered.loaded || remembered.unread => ChosenOptions::Stored {
-                store: Arc::clone(store),
-                changes: remembered.early.clone(),
-            },
-            _ => ChosenOptions::Known(self.export.options.clone()),
+            Some(store) if !remembered.loaded || remembered.unread => {
+                let mut changes = remembered.early.clone();
+                if classic {
+                    changes.upscale = Some(None);
+                }
+                ChosenOptions::Stored {
+                    store: Arc::clone(store),
+                    changes,
+                }
+            }
+            _ => {
+                let mut options = self.export.options.clone();
+                if classic {
+                    options.upscale = None;
+                }
+                ChosenOptions::Known(options)
+            }
         }
     }
 
@@ -345,6 +370,10 @@ impl MainViewModel {
 
     pub(super) fn handle_export_settings_event(&mut self, event: ExportSettingsEvent) -> ChangeSet {
         match event {
+            ExportSettingsEvent::CanEnlarge(installed) => {
+                self.note_upscale_model(installed);
+                ChangeSet::default()
+            }
             ExportSettingsEvent::Loaded(result) => {
                 let remembered = &mut self.export.remembered;
                 remembered.loaded = true;
@@ -889,6 +918,9 @@ impl MainViewModel {
             request: ExportDialogRequest {
                 options: self.export.options.clone(),
                 mark: self.export.remembered.mark.clone(),
+                // Also without the model while an enlargement is chosen: it can then be switched off.
+                upscale_offered: self.workspace_layout_on()
+                    && (self.export.remembered.can_enlarge || self.export.options.upscale.is_some()),
                 presets: self.export.remembered.presets.clone(),
                 language,
                 scope: text,
@@ -1158,6 +1190,9 @@ impl MainViewModel {
                 ExportStage::Reading => ExportText::Reading { file },
                 ExportStage::Processing => ExportText::Processing { file },
                 ExportStage::Writing => ExportText::Writing { file },
+                ExportStage::Enlarging { upscale, percent } => {
+                    return self.with_ctx(|ctx| export_texts::enlarging(ctx.texts.code(), file, upscale, percent));
+                }
             })
         });
         self.batch_export_progress(line)
@@ -1271,6 +1306,14 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
         ExportFailure::LensDatabase(reason) => {
             let reason = text_for(language, FeatureText::LensDatabaseRefused(*reason));
             return export_texts::lens_database_refused(language, &reason);
+        }
+        ExportFailure::Upscale(failure) => {
+            return match failure {
+                UpscaleFailure::NotInstalled => export_texts::upscale_not_installed(language),
+                UpscaleFailure::TooLarge => export_texts::upscale_too_large(language),
+                UpscaleFailure::Memory => export_texts::upscale_memory(language),
+                UpscaleFailure::Model(detail) => export_texts::upscale_failed(language, detail),
+            };
         }
         ExportFailure::LensProfile(reason) => {
             let reason = reason.map(|reason| text_for(language, FeatureText::LensProfileRefused(reason)));

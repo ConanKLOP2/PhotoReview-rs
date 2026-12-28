@@ -1706,6 +1706,8 @@ impl MainViewModel {
                     return ChangeSet::default();
                 }
                 self.ai.listing = None;
+                let upscale = AiFeature::Upscale.model_feature();
+                self.note_upscale_model(installed.iter().any(|model| model.feature == upscale));
                 self.ai.installed = Some(installed);
                 self.ai.denoised = denoised;
                 self.crop_changed()

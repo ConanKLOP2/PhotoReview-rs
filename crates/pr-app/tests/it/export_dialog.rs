@@ -9,14 +9,15 @@ use pr_app::viewmodels::export_dialog::{
 };
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
-    ExportDialogRequest, ExportOptions, ExportPreset, ExportPresetChange, MAX_PRESETS, Watermark, WatermarkAnchor,
-    WatermarkSource,
+    ExportDialogRequest, ExportOptions, ExportPreset, ExportPresetChange, MAX_PRESETS, Upscale, Watermark,
+    WatermarkAnchor, WatermarkSource,
 };
 
 fn request(options: ExportOptions, presets: Vec<ExportPreset>) -> ExportDialogRequest {
     ExportDialogRequest {
         options,
         mark: None,
+        upscale_offered: false,
         presets,
         language: "en".to_owned(),
         scope: "1 photo: a.jpg".to_owned(),
@@ -60,6 +61,7 @@ fn the_options_of_the_request_come_back_unchanged() {
             quality: 70,
             longest_side: Some(2048),
             watermark: Some(Arc::new(text_mark())),
+            upscale: None,
         },
         ExportOptions {
             longest_side: Some(1234),
@@ -414,4 +416,55 @@ fn a_watermark_that_is_off_keeps_its_values_for_when_it_is_chosen_again() {
     model.form.mark = MarkKind::Text;
     let chosen = model.options().and_then(|options| options.watermark);
     assert_eq!(chosen.as_deref(), Some(&mark));
+}
+
+fn offering(options: ExportOptions) -> ExportDialogModel {
+    let mut request = request(options, Vec::new());
+    request.upscale_offered = true;
+    ExportDialogModel::new(&request)
+}
+
+#[test]
+fn enlarging_and_a_longest_side_clear_each_other() {
+    let mut model = offering(ExportOptions::default());
+    model.form.side = SIDE_OTHER;
+    model.form.side_other = "abc".to_owned();
+    model.form.upscale = Some(Upscale::X2);
+    model.upscale_chosen();
+    assert_eq!(model.form.side, SIDE_ORIGINAL);
+    assert_eq!(model.error(), None);
+    assert_eq!(model.options().and_then(|o| o.upscale), Some(Upscale::X2));
+
+    model.form.side = 1;
+    model.side_chosen();
+    assert_eq!(model.form.upscale, None);
+    let chosen = model.options().expect("options");
+    assert_eq!((chosen.longest_side, chosen.upscale), (Some(SIDE_CHOICES[0]), None));
+
+    // "Original" in one list and "Off" in the other clear nothing.
+    model.form.side = SIDE_ORIGINAL;
+    model.form.upscale = Some(Upscale::X4);
+    model.side_chosen();
+    assert_eq!(model.form.upscale, Some(Upscale::X4));
+    model.form.upscale = None;
+    model.form.side = 2;
+    model.upscale_chosen();
+    assert_eq!(model.form.side, 2);
+}
+
+#[test]
+fn the_enlargement_is_enabled_only_when_offered_and_for_8_bit_files() {
+    let not_offered = model();
+    assert!(!not_offered.enabled(ExportControl::Upscale));
+    let mut model = offering(ExportOptions {
+        upscale: Some(Upscale::X2),
+        ..ExportOptions::default()
+    });
+    for format in ExportFormat::ALL {
+        model.form.format = format;
+        let takes = matches!(format, ExportFormat::Jpeg | ExportFormat::Png8 | ExportFormat::Tiff8);
+        assert_eq!(model.enabled(ExportControl::Upscale), takes, "{format:?}");
+        // The choice is kept for the formats that take it.
+        assert_eq!(model.options().and_then(|o| o.upscale), Some(Upscale::X2));
+    }
 }

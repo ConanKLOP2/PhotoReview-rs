@@ -24,7 +24,7 @@ use crate::coordinators::export::{
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::ExportText;
-use crate::localization::{batch_export_texts, batch_texts, video_texts};
+use crate::localization::{batch_export_texts, batch_texts, export_texts, video_texts};
 
 /// One selected photo.
 struct Item {
@@ -217,7 +217,7 @@ impl MainViewModel {
         for (item, stat) in run.items.iter_mut().zip(stats) {
             item.seen = stat;
         }
-        let format = options.format;
+        let (format, upscale) = (options.format, options.effective_upscale());
         run.options = options;
         let all = run.items.len();
         run.items.retain(|item| item.seen.is_some());
@@ -230,7 +230,15 @@ impl MainViewModel {
             self.dialog_service.show_error(&title, &text);
             return self.set_failure_status(&text);
         }
-        let question = self.with_ctx(|ctx| batch_export_texts::confirm(ctx.texts.code(), photos, missing, format));
+        let question = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            let mut question = batch_export_texts::confirm(code, photos, missing, format);
+            if let Some(upscale) = upscale {
+                question.push_str("\n\n");
+                question.push_str(&export_texts::enlarge_question(code, upscale));
+            }
+            question
+        });
         let folder_before = self.clock.current_folder();
         if !self.dialog_service.show_confirmation(&title, &question) {
             self.export.batch = None;

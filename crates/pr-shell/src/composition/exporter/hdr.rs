@@ -135,6 +135,7 @@ impl WicJpegExporter {
                 quality: GAIN_QUALITY,
                 longest_side: None,
                 watermark: None,
+                upscale: None,
             };
             let gain = self.jpeg_of(Arc::new(grey_picture(&map)?), &options, &ExportExif::of(&[]), cancel)?;
             Box::new(GainMapContent::new(&primary, &gain, map.max_log2).map_err(export_failure)?)

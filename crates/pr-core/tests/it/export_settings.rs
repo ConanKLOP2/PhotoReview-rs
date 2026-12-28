@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
     ExportChanges, ExportOptions, ExportPreset, ExportSaveOutcome, ExportSettings, ExportStore, MAX_PRESETS,
-    MAX_WATERMARK_TEXT, Watermark, WatermarkAnchor, WatermarkSource,
+    MAX_WATERMARK_TEXT, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
 };
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -49,6 +49,7 @@ fn web() -> ExportOptions {
         quality: 85,
         longest_side: Some(2048),
         watermark: None,
+        upscale: None,
     }
 }
 
@@ -58,6 +59,7 @@ fn print() -> ExportOptions {
         quality: 100,
         longest_side: None,
         watermark: None,
+        upscale: None,
     }
 }
 
@@ -136,6 +138,7 @@ fn numbers_are_clamped_and_missing_values_are_the_defaults() {
         quality,
         longest_side,
         watermark: None,
+        upscale: None,
     };
     assert_eq!(loaded.last, ExportOptions::default());
     assert_eq!(
@@ -519,4 +522,89 @@ fn a_watermark_with_nothing_to_draw_is_not_set_up() {
     let fixture = Fixture::with(r#"{"version":1,"last":{"watermark":{"on":false,"kind":"text","text":""}}}"#);
 
     assert_eq!(fixture.store().load().expect("load").mark, None);
+}
+
+fn enlarged(upscale: Upscale) -> ExportOptions {
+    ExportOptions {
+        upscale: Some(upscale),
+        ..ExportOptions::default()
+    }
+}
+
+#[test]
+fn the_enlargement_is_stored_as_its_factor_and_removed_when_switched_off() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+
+    for (upscale, factor) in [(Upscale::X2, 2), (Upscale::X4, 4)] {
+        store.remember(ExportChanges::all(enlarged(upscale))).expect("remember");
+        assert_eq!(fixture.json()["last"]["upscale"], json!(factor));
+        assert_eq!(store.load().expect("load").last, enlarged(upscale));
+    }
+
+    store
+        .remember(ExportChanges::all(ExportOptions::default()))
+        .expect("off");
+    assert_eq!(fixture.json()["last"].get("upscale"), None);
+}
+
+#[test]
+fn choosing_a_longest_side_or_an_enlargement_clears_the_other() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let side = ExportChanges {
+        longest_side: Some(Some(2048)),
+        ..ExportChanges::default()
+    };
+    let upscale = ExportChanges {
+        upscale: Some(Some(Upscale::X2)),
+        ..ExportChanges::default()
+    };
+
+    assert_eq!(side.over(enlarged(Upscale::X4)).upscale, None);
+    assert_eq!(upscale.over(web()).longest_side, None);
+    assert_eq!(side.clone().then(upscale.clone()).longest_side, Some(None));
+    assert_eq!(upscale.clone().then(side.clone()).upscale, Some(None));
+
+    store.remember(upscale).expect("enlarge");
+    store.remember(side).expect("side");
+    let last = fixture.json()["last"].clone();
+    assert_eq!(last.get("upscale"), None);
+    assert_eq!(last["longest_side"], json!(2048));
+}
+
+#[test]
+fn a_stored_pair_prefers_the_longest_side() {
+    let fixture = Fixture::with(r#"{"version":1,"last":{"longest_side":1600,"upscale":2}}"#);
+
+    let last = fixture.store().load().expect("load").last;
+
+    assert_eq!((last.longest_side, last.upscale), (Some(1600), None));
+}
+
+#[test]
+fn an_unknown_enlargement_reads_as_an_unknown_format_does() {
+    let fixture = Fixture::with(
+        r#"{"version":1,"last":{"quality":50,"upscale":3},
+            "presets":[{"name":"Big","upscale":8},{"name":"Two","upscale":2}]}"#,
+    );
+
+    let loaded = fixture.store().load().expect("load");
+
+    assert_eq!(loaded.last, ExportOptions::default());
+    assert_eq!(loaded.presets, [preset("Two", enlarged(Upscale::X2))]);
+    assert!(matches!(fixture.store().delete_preset("Big"), Err(StoreError::Newer)));
+}
+
+#[test]
+fn a_format_that_is_never_enlarged_keeps_the_choice_without_using_it() {
+    for format in ExportFormat::ALL {
+        let options = ExportOptions {
+            format,
+            ..enlarged(Upscale::X2)
+        };
+        let used = matches!(format, ExportFormat::Jpeg | ExportFormat::Png8 | ExportFormat::Tiff8);
+        assert_eq!(options.effective_upscale(), used.then_some(Upscale::X2), "{format:?}");
+        assert_eq!(options.clone().clamped().upscale, Some(Upscale::X2), "{format:?}");
+    }
 }

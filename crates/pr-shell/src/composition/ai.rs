@@ -4,6 +4,7 @@
 //! here as well.
 
 mod faces;
+mod upscale;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,9 @@ use pr_platform_win::dark_title_bar::windows_build;
 use pr_platform_win::http::WindowsDiskSpace;
 use pr_platform_win::physical_memory::free_ram_and_commit;
 use pr_platform_win::wic::base_picture::{BaseWriter, needed_bytes};
+
+pub use upscale::memory_needed;
+pub(crate) use upscale::production_upscaler;
 
 /// What the runtime needs beside the worker.
 pub const RUNTIME_FILES: [&str; 2] = ["DirectML.dll", "onnxruntime.dll"];

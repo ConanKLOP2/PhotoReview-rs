@@ -14,7 +14,7 @@ use pr_app::viewmodels::export_dialog::{
     ExportControl, ExportDialogButton, ExportDialogModel, MarkKind, PresetStep, SIDE_CHOICES,
 };
 use pr_core::edit::export_format::ExportFormat;
-use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult, WatermarkAnchor};
+use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult, Upscale, WatermarkAnchor};
 
 use super::file_dialog::{FileDialogFilter, NativeShellFileDialog, ShellFileDialog};
 use super::native::chrome::{DialogColors, NativeDialogChrome};
@@ -45,6 +45,8 @@ pub const SIDE_ID: i32 = 121;
 pub const SIDE_OTHER_LABEL_ID: i32 = 122;
 pub const SIDE_OTHER_ID: i32 = 123;
 pub const NOTE_ID: i32 = 124;
+pub const UPSCALE_LABEL_ID: i32 = 125;
+pub const UPSCALE_ID: i32 = 126;
 pub const MARK_LABEL_ID: i32 = 130;
 pub const MARK_ID: i32 = 131;
 pub const TEXT_LABEL_ID: i32 = 132;
@@ -94,6 +96,13 @@ pub fn choices(id: i32, language: &str) -> Vec<String> {
         ANCHOR_ID => WatermarkAnchor::ALL
             .iter()
             .map(|anchor| texts::anchor(language, *anchor))
+            .collect(),
+        UPSCALE_ID => std::iter::once(texts::enlarge_off(language))
+            .chain(
+                Upscale::ALL
+                    .iter()
+                    .map(|upscale| texts::enlarge_row(language, upscale.factor())),
+            )
             .collect(),
         _ => Vec::new(),
     }
@@ -160,6 +169,33 @@ pub fn build_items(language: &str, scope: &str) -> Vec<DialogItem> {
     ]
 }
 
+/// `items` with the list that enlarges, at the left of the bottom row: neither column has room for one more row on a
+/// 1366 x 768 screen at 150 %.
+pub fn with_enlarge(mut items: Vec<DialogItem>, language: &str) -> Vec<DialogItem> {
+    let added = [
+        DialogItem::new(
+            DialogControlClass::Static,
+            UPSCALE_LABEL_ID,
+            texts::enlarge(language),
+            DIALOG_STYLE_CHILD | n::SS_NOPREFIX,
+        ),
+        DialogItem::new(
+            DialogControlClass::ComboBox,
+            UPSCALE_ID,
+            "",
+            DIALOG_STYLE_CHILD | ComboBoxControl::DEFAULT_STYLE,
+        ),
+    ];
+    let after = items
+        .iter()
+        .position(|item| item.id == ERROR_ID)
+        .map_or(items.len(), |at| at + 1);
+    for (offset, item) in added.into_iter().enumerate() {
+        items.insert(after + offset, item);
+    }
+    items
+}
+
 /// What [`layout_plan`] decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportLayoutPlan {
@@ -218,6 +254,8 @@ pub fn layout_plan(m: &dyn DialogMeasure) -> ExportLayoutPlan {
             .unwrap_or(0)
             + m.dx(2)
     };
+    // Empty without the list that enlarges.
+    let enlarges = !m.item_text(UPSCALE_LABEL_ID).is_empty();
     let left_label = label_width(&[
         PRESET_LABEL_ID,
         NAME_LABEL_ID,
@@ -245,7 +283,15 @@ pub fn layout_plan(m: &dyn DialogMeasure) -> ExportLayoutPlan {
     let left_width = left_label + gap + left_field;
     let right_width = right_label + gap + right_field;
     let buttons = [EXPORT_ID, SAVE_SETTINGS_ID, CANCEL_ID];
-    let width = (left_width + column_gap + right_width).max(m.button_row_width(&buttons)) + 2 * margin_x;
+    let enlarge_label = label_width(&[UPSCALE_LABEL_ID]);
+    let enlarge_field = m.dx(80);
+    let bottom_width = m.button_row_width(&buttons)
+        + if enlarges {
+            enlarge_label + gap + enlarge_field + column_gap
+        } else {
+            0
+        };
+    let width = (left_width + column_gap + right_width).max(bottom_width) + 2 * margin_x;
     let content = width - 2 * margin_x;
 
     let mut placements = vec![Placement::new(SCOPE_ID, margin_x, margin_y, content, m.line_height())];
@@ -308,6 +354,17 @@ pub fn layout_plan(m: &dyn DialogMeasure) -> ExportLayoutPlan {
     let mut y = left.y.max(right.y);
     placements.push(Placement::new(ERROR_ID, margin_x, y, content, m.line_height()));
     y += m.line_height() + m.dy(6);
+    if enlarges {
+        let mut bottom = Column {
+            m,
+            x: margin_x,
+            field_x: margin_x + enlarge_label + gap,
+            label_width: enlarge_label,
+            field_width: enlarge_field,
+            y,
+        };
+        bottom.row(&mut placements, UPSCALE_LABEL_ID, &[(UPSCALE_ID, 0, enlarge_field)]);
+    }
     ExportLayoutPlan {
         client: (width, y + row_height + margin_y),
         placements,
@@ -326,6 +383,8 @@ pub struct ExportOptionsContent {
     model: RefCell<ExportDialogModel>,
     language: String,
     scope: String,
+    /// The list that enlarges is shown.
+    enlarge: bool,
     files: Rc<dyn ShellFileDialog>,
     questions: Rc<dyn TaskDialogPort>,
     /// The controls are being filled: their change notifications say nothing.
@@ -362,6 +421,7 @@ impl ExportOptionsContent {
             model: RefCell::new(ExportDialogModel::new(&request)),
             language: request.language,
             scope: request.scope,
+            enlarge: request.upscale_offered,
             files,
             questions,
             loading: Cell::new(false),
@@ -386,6 +446,12 @@ impl ExportOptionsContent {
         let anchor = WatermarkAnchor::ALL.get(chosen(dialog, ANCHOR_ID)).copied();
         let side = chosen(dialog, SIDE_ID);
         let white = chosen(dialog, COLOUR_ID) == 0;
+        // The first row is "Off"; without the list the value stays.
+        let upscale = self.enlarge.then(|| {
+            chosen(dialog, UPSCALE_ID)
+                .checked_sub(1)
+                .and_then(|at| Upscale::ALL.get(at).copied())
+        });
         let shadow = ButtonStateControl::is_checked(dialog.item(SHADOW_ID));
         let [name, quality, side_other, text, picture, size, opacity, margin] = [
             NAME_ID,
@@ -403,6 +469,7 @@ impl ExportOptionsContent {
         form.format = format.unwrap_or(form.format);
         form.anchor = anchor.unwrap_or(form.anchor);
         form.side = side;
+        form.upscale = upscale.unwrap_or(form.upscale);
         form.white = white;
         form.shadow = shadow;
         form.name = name;
@@ -425,6 +492,10 @@ impl ExportOptionsContent {
             ExportFormat::ALL.iter().position(|f| *f == form.format),
         );
         select(dialog, SIDE_ID, Some(form.side));
+        if self.enlarge {
+            let row = Upscale::ALL.iter().position(|u| Some(*u) == form.upscale);
+            select(dialog, UPSCALE_ID, Some(row.map_or(0, |at| at + 1)));
+        }
         select(dialog, MARK_ID, MarkKind::ALL.iter().position(|k| *k == form.mark));
         select(dialog, COLOUR_ID, Some(usize::from(!form.white)));
         select(
@@ -562,6 +633,7 @@ pub fn control_id(control: ExportControl) -> i32 {
         ExportControl::Quality => QUALITY_ID,
         ExportControl::Side => SIDE_ID,
         ExportControl::SideOther => SIDE_OTHER_ID,
+        ExportControl::Upscale => UPSCALE_ID,
         ExportControl::Mark => MARK_ID,
         ExportControl::Text => TEXT_ID,
         ExportControl::Colour => COLOUR_ID,
@@ -585,7 +657,12 @@ impl DialogContent for ExportOptionsContent {
     }
 
     fn items(&self) -> Vec<DialogItem> {
-        build_items(&self.language, &self.scope)
+        let items = build_items(&self.language, &self.scope);
+        if self.enlarge {
+            with_enlarge(items, &self.language)
+        } else {
+            items
+        }
     }
 
     fn preferred_client_size(&self, dialog: &NativeDialog) -> (i32, i32) {
@@ -596,7 +673,7 @@ impl DialogContent for ExportOptionsContent {
         let mut plan = layout_plan(dialog);
         // The height of a drop-down list window is that of its open list.
         for placement in &mut plan.placements {
-            if COMBO_IDS.contains(&placement.id) {
+            if COMBO_IDS.contains(&placement.id) || placement.id == UPSCALE_ID {
                 placement.height += dialog.dy(100);
             }
         }
@@ -606,7 +683,7 @@ impl DialogContent for ExportOptionsContent {
 
     fn on_initialized(&self, dialog: &NativeDialog) {
         self.fill_presets(dialog);
-        for id in COMBO_IDS {
+        for id in COMBO_IDS.into_iter().chain(self.enlarge.then_some(UPSCALE_ID)) {
             for row in choices(id, &self.language) {
                 ComboBoxControl::add(dialog.item(id), &row);
             }
@@ -632,7 +709,7 @@ impl DialogContent for ExportOptionsContent {
                 id,
                 NAME_ID | QUALITY_ID | SIDE_OTHER_ID | TEXT_ID | PICTURE_ID | SIZE_ID | OPACITY_ID | MARGIN_ID
             );
-        let picked = notification == CBN_SELCHANGE && COMBO_IDS.contains(&id);
+        let picked = notification == CBN_SELCHANGE && (COMBO_IDS.contains(&id) || id == UPSCALE_ID);
         let pressed = clicked
             && matches!(
                 id,
@@ -650,6 +727,18 @@ impl DialogContent for ExportOptionsContent {
                 }
             }
             MARK_ID => self.change_mark(dialog),
+            SIDE_ID | UPSCALE_ID => {
+                self.read(dialog);
+                {
+                    let mut model = self.model.borrow_mut();
+                    if id == SIDE_ID {
+                        model.side_chosen();
+                    } else {
+                        model.upscale_chosen();
+                    }
+                }
+                self.load(dialog);
+            }
             SAVE_PRESET_ID => self.save_preset(dialog),
             DELETE_PRESET_ID => self.delete_preset(dialog),
             BROWSE_ID => self.browse(dialog),

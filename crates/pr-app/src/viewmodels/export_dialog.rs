@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
     ExportDialogRequest, ExportDialogResult, ExportOptions, ExportPreset, ExportPresetChange, MAX_PRESETS,
-    MAX_WATERMARK_TEXT, Watermark, WatermarkAnchor, WatermarkSource,
+    MAX_WATERMARK_TEXT, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
 };
 use pr_core::edit::preset::preset_name;
 use pr_core::text::ignore_case_key;
@@ -55,6 +55,7 @@ pub struct ExportForm {
     /// The index in the list of sides: [`SIDE_ORIGINAL`], then [`SIDE_CHOICES`], then [`SIDE_OTHER`].
     pub side: usize,
     pub side_other: String,
+    pub upscale: Option<Upscale>,
     pub mark: MarkKind,
     pub text: String,
     pub white: bool,
@@ -93,6 +94,7 @@ impl ExportForm {
             quality: String::new(),
             side: SIDE_ORIGINAL,
             side_other: String::new(),
+            upscale: None,
             mark: MarkKind::None,
             text: String::new(),
             white: true,
@@ -111,6 +113,7 @@ impl ExportForm {
     fn show(&mut self, options: &ExportOptions) {
         self.format = options.format;
         self.quality = options.quality.to_string();
+        self.upscale = options.upscale;
         self.side = match options.longest_side {
             None => SIDE_ORIGINAL,
             Some(side) => SIDE_CHOICES
@@ -170,6 +173,8 @@ pub enum ExportControl {
     /// The list of longest sides.
     Side,
     SideOther,
+    /// The list of enlargements.
+    Upscale,
     /// The list of watermark kinds.
     Mark,
     Text,
@@ -188,10 +193,11 @@ pub enum ExportControl {
 }
 
 impl ExportControl {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Quality,
         Self::Side,
         Self::SideOther,
+        Self::Upscale,
         Self::Mark,
         Self::Text,
         Self::Colour,
@@ -241,6 +247,7 @@ fn number(text: &str, range: RangeInclusive<i32>) -> Option<i32> {
 pub struct ExportDialogModel {
     pub form: ExportForm,
     original: ExportOptions,
+    upscale_offered: bool,
     presets: Vec<ExportPreset>,
     changes: Vec<ExportPresetChange>,
 }
@@ -257,8 +264,24 @@ impl ExportDialogModel {
         Self {
             form,
             original: request.options.clone(),
+            upscale_offered: request.upscale_offered,
             presets: request.presets.clone(),
             changes: Vec::new(),
+        }
+    }
+
+    /// A longest side was chosen in its list: it clears the enlargement.
+    pub fn side_chosen(&mut self) {
+        if self.form.side != SIDE_ORIGINAL {
+            self.form.upscale = None;
+        }
+    }
+
+    /// An enlargement was chosen in its list: it clears the longest side.
+    pub fn upscale_chosen(&mut self) {
+        if self.form.upscale.is_some() {
+            self.form.side = SIDE_ORIGINAL;
+            self.form.side_other.clear();
         }
     }
 
@@ -377,6 +400,7 @@ impl ExportDialogModel {
             quality: number(&form.quality, QUALITY_RANGE).unwrap_or_else(|| self.original.quality.clamp(1, 100)),
             longest_side,
             watermark,
+            upscale: form.upscale.filter(|_| longest_side.is_none()),
         })
     }
 
@@ -393,6 +417,7 @@ impl ExportDialogModel {
             ExportControl::Quality => format.uses_quality(),
             ExportControl::Side => format.takes_size(),
             ExportControl::SideOther => format.takes_size() && self.form.side == SIDE_OTHER,
+            ExportControl::Upscale => self.upscale_offered && Upscale::takes(format),
             ExportControl::Mark => format.takes_mark(),
             ExportControl::Text | ExportControl::Colour | ExportControl::Shadow => mark == MarkKind::Text,
             ExportControl::Picture | ExportControl::Browse => mark == MarkKind::Picture,
