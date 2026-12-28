@@ -55,6 +55,7 @@ mod develop_tone;
 mod develop_upright;
 mod develop_vignette;
 mod develop_wide;
+mod display_lut;
 mod embedded_thumbnail;
 mod exif_parser;
 mod exif_query;

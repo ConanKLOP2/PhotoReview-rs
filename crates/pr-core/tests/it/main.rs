@@ -25,6 +25,7 @@ mod catalog_stacks;
 mod catalog_types;
 mod catalog_view;
 mod catalog_view_f916_mutants;
+mod colour_settings;
 mod diagnostics_file_log;
 mod diagnostics_review_metrics;
 mod edit_ai_noise;
