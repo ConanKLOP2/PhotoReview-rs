@@ -94,6 +94,7 @@ mod shell_viewing_keep_warm;
 mod shell_viewing_pacer;
 mod shell_viewing_prefetcher;
 mod verify_w8_16a_diff;
+mod video_shell;
 mod w2_fs_flush_killers;
 mod w2_fsrerun_killers;
 mod w2_recyclesettings2_killers;
