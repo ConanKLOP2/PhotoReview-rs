@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use pr_core::catalog::review_catalog::ReviewCatalog;
+use pr_core::catalog::types::is_video_path;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
 use pr_imaging::decode_types::DecodedImage;
@@ -249,6 +250,8 @@ pub fn survey_paths(catalog: &ReviewCatalog, marks: &SurveyMarks, presented: Opt
         .paths()
         .iter()
         .filter_map(|path| usize::try_from(catalog.index_of(path)).ok())
+        // Rust-only: the survey never shows a video.
+        .filter(|&index| !is_video_path(catalog.path_at(index)))
         .collect();
     indexes.sort_unstable();
     indexes.dedup();
@@ -256,7 +259,10 @@ pub fn survey_paths(catalog: &ReviewCatalog, marks: &SurveyMarks, presented: Opt
     let current = usize::try_from(catalog.current_index()).ok();
     if indexes.len() < MIN_SURVEY_CELLS {
         indexes = current.map_or_else(Vec::new, |first| {
-            (first..catalog.count()).take(MAX_SURVEY_CELLS).collect()
+            (first..catalog.count())
+                .filter(|&index| !is_video_path(catalog.path_at(index)))
+                .take(MAX_SURVEY_CELLS)
+                .collect()
         });
     }
     indexes.truncate(MAX_SURVEY_CELLS);

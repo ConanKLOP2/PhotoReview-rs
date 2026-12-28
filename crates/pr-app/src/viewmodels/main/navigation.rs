@@ -16,7 +16,8 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use pr_core::catalog::drag_drop::parse;
+use pr_core::catalog::drag_drop::parse_with_videos;
+use pr_core::catalog::types::is_video_path;
 use pr_core::file_actions::journal_line::JournalDateTime;
 use pr_core::instance::ownership::{FolderOpenDecision, FolderOwnership, FolderOwnershipError};
 use pr_core::library::collections::QUICK_COLLECTION;
@@ -312,7 +313,13 @@ impl MainViewModel {
     /// and the ones after it.
     pub(super) fn survey_candidates(&self, presented: Option<&str>) -> Vec<String> {
         if (MIN_SURVEY_CELLS..=MAX_SURVEY_CELLS).contains(&self.selected_count()) {
-            self.selected_photos()
+            // Rust-only: the survey never shows a video.
+            let mut photos = self.selected_photos();
+            photos.retain(|path| !is_video_path(path));
+            if photos.len() < MIN_SURVEY_CELLS {
+                photos.clear();
+            }
+            photos
         } else {
             survey_paths(&self.catalog, &self.survey_marks, presented)
         }
@@ -737,6 +744,7 @@ impl MainViewModel {
         // Rust-only: the runs found belong to the folder being left.
         self.bursts.reset();
         self.features_source_left();
+        self.video_load_started(folder, initial_path);
         // Rust-only: a photo asked for by name opens the stack that folds it away.
         self.features.stacks.opened_by(initial_path);
         // Rust-only (L8): another window may have changed the collections.
@@ -1024,19 +1032,35 @@ impl MainViewModel {
     /// C# `OpenPathAsync(path)` (line 457): a blank path does nothing. `pr_core::catalog::drag_drop::parse(Some(&[path]), raw, webp_heic,
     /// file_system)` with the CURRENT settings; invalid input sets the event status to the localized warning
     /// (`warning.catalog_key()`) and stops; a valid result with a warning first sets the status to it; then
-    /// `open_folder(folder_path, initial_image_path)`. NOTE (C# quirk, kept): the open clears the event status when its load starts,
+    /// `open_folder(folder_path, initial_image_path)`. Rust-only: videos are accepted with "Show videos" on; off, a
+    /// video alone is opened and its folder lists videos until another one is loaded. NOTE (C# quirk, kept): the open clears the event status when its load starts,
     /// so a warning on a valid input is visible only when the load does not start (ownership forward / refusal).
     pub fn open_path(&mut self, path: &str) -> ChangeSet {
         if path.trim().is_empty() {
             return ChangeSet::default();
         }
         let settings = self.settings();
-        let input = parse(
-            Some(&[path.to_owned()]),
-            settings.raw_support_enabled,
-            settings.webp_heic_support_enabled,
-            self.file_system.as_ref(),
-        );
+        let paths = [path.to_owned()];
+        let parse = |videos: bool| {
+            parse_with_videos(
+                Some(&paths),
+                settings.raw_support_enabled,
+                settings.webp_heic_support_enabled,
+                videos,
+                self.file_system.as_ref(),
+            )
+        };
+        let listed = self.videos_shown();
+        let mut input = parse(listed);
+        // Rust-only: a video opened while "Show videos" is off is shown for its folder.
+        let mut video_folder = None;
+        if !listed && !input.is_valid() {
+            let with_videos = parse(true);
+            if with_videos.is_valid() && with_videos.initial_image_path.as_deref().is_some_and(is_video_path) {
+                video_folder = with_videos.folder_path.clone();
+                input = with_videos;
+            }
+        }
         let warning = input.warning.map(|warning| {
             let key = warning.catalog_key();
             self.with_ctx(|ctx| ctx.texts.get(key))
@@ -1051,6 +1075,9 @@ impl MainViewModel {
         };
         if let Some(text) = warning {
             result.merge(self.set_status_text(&text));
+        }
+        if let Some(folder) = video_folder {
+            self.video_show_in(&folder);
         }
         match self.open_folder(&folder_path, input.initial_image_path.as_deref()) {
             Ok(changes) => result.merge(changes),

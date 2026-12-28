@@ -11,6 +11,14 @@ pub fn show_videos(code: &str) -> String {
     fixed(code, "Show videos", "Hiện video")
 }
 
+pub fn shown_for_folder(code: &str) -> String {
+    fixed(
+        code,
+        "Videos are listed for this folder only. Turn on \"Show videos\" under More tools to always list them.",
+        "Video chỉ được liệt kê trong thư mục này. Bật \"Hiện video\" trong Công cụ thêm để luôn liệt kê.",
+    )
+}
+
 pub fn play(code: &str) -> String {
     fixed(code, "Play", "Phát")
 }

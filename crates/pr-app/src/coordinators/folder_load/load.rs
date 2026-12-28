@@ -12,7 +12,7 @@ use pr_core::catalog::explorer_types::{ExplorerGroupState, ExplorerOrderStatus, 
 use pr_core::catalog::snapshot_validator::try_validate;
 use pr_core::catalog::sorting::sort_entries;
 use pr_core::catalog::types::{
-    CatalogEntry, ExplorerQueryHandle, JPEG_EXTENSIONS, RAW_EXTENSIONS, extension_in, get_extension, is_supported_with,
+    CatalogEntry, ExplorerQueryHandle, JPEG_EXTENSIONS, RAW_EXTENSIONS, extension_in, get_extension, is_listed_media,
 };
 use pr_core::file_actions::errors::path_to_journal_string;
 use pr_core::model::{ImageSortMode, RawPairMode, uses_explorer_order};
@@ -39,6 +39,8 @@ pub(super) struct ScanJobInput {
     pub token: CancelToken,
     pub raw_enabled: bool,
     pub webp_heic_enabled: bool,
+    /// Rust-only: videos are entries too.
+    pub video_enabled: bool,
     /// `Separate` when `raw_enabled` is false (C# `rawEnabled ? RawPairMode : Separate`).
     pub raw_pair_mode: RawPairMode,
     pub sort_mode: ImageSortMode,
@@ -72,7 +74,7 @@ fn count_i32(count: usize) -> i32 {
 }
 
 /// The scan job body (runs on `WorkerLane::Scan`; C# `Task.Run(() => { .. })`).
-/// Listing predicate = supported image (`is_supported_with(path, raw, webp_heic)`) OR (RAW on and extension `.xmp`,
+/// Listing predicate = listed media (`is_listed_media(path, raw, webp_heic, video)`) OR (RAW on and extension `.xmp`,
 /// OrdinalIgnoreCase). Once the token is canceled the predicate rejects every entry (the Rust `FileSystem` listing cannot be
 /// aborted from the predicate) and the job returns `Canceled` after the listing. Sidecars are split from
 /// images; entries keep `length`/`last_write_utc` from the listing stat; sort with `sort_entries(&scanned, sort_mode, None)`;
@@ -84,6 +86,7 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
         token,
         raw_enabled,
         webp_heic_enabled,
+        video_enabled,
         raw_pair_mode,
         sort_mode,
         perf,
@@ -101,7 +104,7 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
                 return false;
             }
             let text = path.to_string_lossy();
-            is_supported_with(&text, raw_enabled, webp_heic_enabled) || (raw_enabled && is_xmp(&text))
+            is_listed_media(&text, raw_enabled, webp_heic_enabled, video_enabled) || (raw_enabled && is_xmp(&text))
         };
         file_system.enumerate_files_with_stat(Path::new(&folder), &include, &mut |entry| skipped.push(entry))
     };
@@ -124,7 +127,7 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
                 let path = PathBuf::from(raw);
                 let relevant = {
                     let lossy = path.to_string_lossy();
-                    is_xmp(&lossy) || is_supported_with(&lossy, raw_enabled, webp_heic_enabled)
+                    is_xmp(&lossy) || is_listed_media(&lossy, raw_enabled, webp_heic_enabled, video_enabled)
                 };
                 if relevant && let Err(error) = path_to_journal_string(&path) {
                     skipped.push(SkippedEntry {
@@ -141,7 +144,7 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
             sidecar_paths.push(text);
             continue;
         }
-        if !is_supported_with(&text, raw_enabled, webp_heic_enabled) {
+        if !is_listed_media(&text, raw_enabled, webp_heic_enabled, video_enabled) {
             continue;
         }
         let Ok(mut entry) = CatalogEntry::new(text) else {
@@ -199,6 +202,7 @@ struct ListScanInput {
     token: CancelToken,
     raw_enabled: bool,
     webp_heic_enabled: bool,
+    video_enabled: bool,
     raw_pair_mode: RawPairMode,
     sort_mode: ImageSortMode,
     perf: Option<Arc<dyn FolderPerf>>,
@@ -290,12 +294,13 @@ fn run_list_scan(input: ListScanInput) -> Result<ListScanOutput, ScanFailure> {
         token,
         raw_enabled,
         webp_heic_enabled,
+        video_enabled,
         raw_pair_mode,
         sort_mode,
         perf,
         load_generation,
     } = input;
-    let is_image = |path: &str| is_supported_with(path, raw_enabled, webp_heic_enabled);
+    let is_image = |path: &str| is_listed_media(path, raw_enabled, webp_heic_enabled, video_enabled);
 
     let mut report = ListReport::default();
     let mut folders: Vec<ListFolder> = Vec::new();
@@ -540,6 +545,15 @@ impl FolderLoadCoordinator {
             RawPairMode::Separate
         };
         let webp_heic_enabled = settings.webp_heic_support_enabled;
+        // Rust-only: a folder opened at a video keeps listing videos until another folder is loaded.
+        if self
+            .videos_folder
+            .as_deref()
+            .is_some_and(|shown| !eq_ignore_case(shown, &folder))
+        {
+            self.videos_folder = None;
+        }
+        let video_enabled = self.videos_listed || self.videos_folder.is_some();
 
         // perf(startup): the Explorer query needs only the folder, so it is submitted before the scan.
         let explorer = if uses_explorer_order(sort_mode) {
@@ -573,6 +587,7 @@ impl FolderLoadCoordinator {
             token: token.clone(),
             raw_enabled,
             webp_heic_enabled,
+            video_enabled,
             raw_pair_mode,
             sort_mode,
             perf: self.deps.perf.clone(),
@@ -606,6 +621,7 @@ impl FolderLoadCoordinator {
             presentation_generation: 0,
             owns_order_gate: false,
             probe: ProbeState::None,
+            videos_listed: video_enabled,
         });
         Ok(FolderLoadUpdate {
             step: FolderLoadStep::Pending,
@@ -661,6 +677,7 @@ impl FolderLoadCoordinator {
             token: token.clone(),
             raw_enabled,
             webp_heic_enabled: settings.webp_heic_support_enabled,
+            video_enabled: self.videos_listed,
             raw_pair_mode: if raw_enabled {
                 settings.raw_pair_mode
             } else {
@@ -697,6 +714,7 @@ impl FolderLoadCoordinator {
             presentation_generation: 0,
             owns_order_gate: false,
             probe: ProbeState::None,
+            videos_listed: self.videos_listed,
         });
         Ok(FolderLoadUpdate {
             step: FolderLoadStep::Pending,
@@ -725,6 +743,7 @@ impl FolderLoadCoordinator {
         let load_generation = active.load_generation;
         let title = active.folder.clone();
         let initial_path = active.initial_path.clone();
+        let videos_listed = active.videos_listed;
 
         let scan = match outcome {
             Ok(scan) => scan,
@@ -762,6 +781,7 @@ impl FolderLoadCoordinator {
             return self.finish_load(cx, load_id);
         }
         cx.sink.reset_caches();
+        cx.catalog.set_videos_listed(videos_listed);
         cx.catalog.reset(entries, raw_pair_mode, Some(&sidecar_paths));
         cx.sink.on_list_ready(&title, count_i32(cx.catalog.count()), &report);
         if !skipped.is_empty() {
@@ -884,6 +904,7 @@ impl FolderLoadCoordinator {
         let load_generation = active.load_generation;
         let folder = active.folder.clone();
         let initial_path = active.initial_path.clone();
+        let videos_listed = active.videos_listed;
 
         let scan = match outcome {
             Ok(scan) => scan,
@@ -928,6 +949,8 @@ impl FolderLoadCoordinator {
                 return self.finish_load(cx, load_id);
             }
         };
+        // Rust-only: an Undo puts a video back only into a list that shows videos.
+        cx.catalog.set_videos_listed(videos_listed);
         cx.catalog.reset(entries, raw_pair_mode, Some(&sidecar_paths));
         cx.sink
             .on_catalog_ready(&folder, count_i32(cx.catalog.count()), &session);

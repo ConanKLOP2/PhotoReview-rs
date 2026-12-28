@@ -30,6 +30,7 @@ const ALLOWED: &[&str] = &[
     "ntdll.dll",
     "ole32.dll",
     "oleaut32.dll",
+    "propsys.dll",
     "shell32.dll",
     "shlwapi.dll",
     "user32.dll",
