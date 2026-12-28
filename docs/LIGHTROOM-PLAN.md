@@ -361,7 +361,19 @@ Written 2026-12-26. "On `master`" means merged with that PR number. Decisions: t
 
 ## Not planned
 
-Batch "keep one, reject the rest", GPS filters, a 16-bit RAW editing pipeline (the sensor data is turned into an 8-bit base; E8 is only an export case), file watching.
+Batch "keep one, reject the rest", a 16-bit RAW editing pipeline (the sensor data is turned into an 8-bit base; E8 is only an export case).
+
+GPS filtering ("Only photos with a place") and watching the open folder for new photos were on this list; the round of 2026-12-28 has them, with stacks, second screen, slideshow, print, book, gallery, import, backup, video, people, upscale and colour (rows `D-*` at the end of [`PARITY.md`](PARITY.md), P-605..P-622).
+
+Left out of that round:
+
+- Tethered shooting over USB, import from a device without a drive letter (MTP/PTP), two-way cloud sync.
+- A map drawn in the app, place names, writing GPS into photos.
+- An HDR view, floating-point or mosaic DNG, JPEG XL, AVIF or HEIF HDR, ISO 21496-1.
+- App-managed colour in print, CMYK, a drag-and-drop book layout, selectable PDF text, PDF/X.
+- A Survey view or own 100 % zoom in the second window; keeping the locked photo over a restart.
+- Bundled Adobe profiles; video codecs, editing or trimming; video in library search or MCP.
+- Writing person names into photos or XMP, background face scans; slideshow export to video, music.
 
 Left out of the third round:
 

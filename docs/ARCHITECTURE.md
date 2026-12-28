@@ -19,6 +19,7 @@ graph LR
   win[pr-platform-win]
   shell[pr-shell]
   mcp[pr-mcp]
+  colour[pr-colour]
   imaging --> core
   raw --> core
   raw --> imaging
@@ -58,6 +59,9 @@ graph LR
   mcp --> imaging
   mcp --> win
   mcp --> shell
+  colour --> core
+  colour --> imaging
+  shell --> colour
 ```
 
 `pr-test-support` is a dev-dependency of test consumers, not a production edge. `pr-core` has no workspace-crate dependency in `[dependencies]`; `pr-app` and `pr-platform-win` both depend on `pr-bench`, which makes shared benchmark types available at both layers.
@@ -73,6 +77,7 @@ graph LR
 | `pr-platform-win` | Windows adapters, Win32, Shell, WIC, graphics and native hosting. |
 | `pr-shell` | Thin executable, startup and composition root. |
 | `pr-mcp` | Assistant (MCP) server over stdio (`PhotoReviewMcp.exe`): protocol, access gate, path guard and tools; on Windows it takes its adapters from `pr-platform-win` and `pr-shell`. |
+| `pr-colour` | Colour management with Little CMS: ICC profiles to display tables for the monitor and the soft proof. |
 | `pr-l10n` | Localizer over shared JSON language catalogs. |
 | `pr-perf` | Performance session CSV analysis and reporting. |
 | `pr-libraw` | Dynamically linked LibRaw sensor decoder. |
@@ -182,6 +187,14 @@ Each entry is based on that module's opening `//!` documentation or first module
 The concurrency mapping follows [R0003](adr/R0003-concurrency.md). There is one UI thread owned by `pr-app`; only that thread touches UI state. Other work returns through `UiScheduler::post` or `invoke`. `pr-imaging` sizes a Rayon pool for CPU-bound decode/resample work, not file I/O. Dedicated named threads and `crossbeam-channel` carry foreground reads, preload reads, journal/session writes and Explorer COM work.
 
 C# tasks map to blocking functions on the correct lane or queued work returning a receiver/completion handle; there is no async runtime or `block_on`. Cancellation uses `pr_core::sync::CancelToken`; generation-tagged stale results are discarded on arrival. Locks are not held across I/O, decode, COM or UI scheduler calls. Worker panics are reported as errors.
+
+## Feature seam, second window and video
+
+The features added after the Lightroom rounds (second screen, stacks, slideshow, print, photo book, web gallery, import, follow, app data backup, proof, places, people, video) each have one module in `pr_app::viewmodels::main` that owns its state, events and hooks; `features.rs` calls them, and `pr_shell::composition::features` connects each to the services. Their keys exist only while a feature takes them, and long jobs exclude each other through `MainViewModel::other_heavy_job`. Settings of these features are never in `config.json`; they are in JSON files of their own. Print, photo book and web gallery share `output-settings.json`; follow, places and app data backup have no settings file.
+
+The second window (`pr_platform_win::shell_second`) is an unowned window with its own surface and GPU cache. It draws from `MainViewModel::second_screen_view`; its keys go to the main view model, which decides what they may do. Windows are made, moved and destroyed only by posted jobs.
+
+Video (`pr_platform_win::video`) runs on its own `video-player` thread, which owns Media Foundation and a D3D11 device of its own; the photo renderer's device is never touched. `mfplat.dll` is loaded at run time, so the app starts on a Windows without it. Shell properties and thumbnails of videos are read on separate workers. A video is released before a file action touches it.
 
 ## Open-folder to presented-image path
 

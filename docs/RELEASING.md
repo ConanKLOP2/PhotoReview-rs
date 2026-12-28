@@ -146,3 +146,20 @@ machine and successful exit into `smoke_result` while selecting `run_smoke=false
 The script checks that evidence text is present; a maintainer remains responsible for
 its truth. The zip changes no registry/associations. Finish pending undo/recovery in
 the application that started it; Rust and C# retain separate data roots.
+
+## Owner checks of the second-screen, output, video and colour round
+
+Nobody tried any of these on hardware. Use copies of photos.
+
+- [ ] Second monitor: mixed DPI, unplug and replug, sleep and wake, another refresh rate, a 4K screen.
+- [ ] Print on paper: margins, colour, a contact sheet and a picture package; open a photo book and a web gallery.
+- [ ] Import from a real card reader; follow a folder while a camera maker's program saves into it.
+- [ ] Monitor colour management and soft proof on a wide-gamut screen, also with Windows automatic colour management on.
+- [ ] A DNG export and an HDR merge opened in Lightroom Classic, darktable and RawTherapee.
+- [ ] A JPEG HDR on an HDR screen.
+- [ ] Phone and camera clips: sound, 4K, HDR, vertical video, a missing codec, a Windows N edition without the Media Feature Pack.
+- [ ] Faces and upscaling with the real models: thresholds, quality, time, memory. The upscale file is made with [`tools/models`](../tools/models/README.md) and installed from file; publish it only after this check and a decision.
+- [ ] A DCP camera profile and the calibration sliders compared with Lightroom on real RAW files.
+- [ ] Every new panel and dialog at 100, 150 and 200 %, in English and Vietnamese.
+- [ ] Legal reading before selling: the Adobe Gain Map licence (no one has read its full text), face data law, training data of the face and upscale models.
+- [ ] Run the manual "Native decoders" workflow on the release commit; the ignored native unit tests under `src/` (among them the video player's) run in no CI job.

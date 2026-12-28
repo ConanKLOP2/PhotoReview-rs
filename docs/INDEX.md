@@ -13,7 +13,7 @@ One row per document (or per folder where a folder is one document set). Check t
 | [`../task_on_progress.md`](../task_on_progress.md) | Current state and next steps | Every session |
 | [`../README.md`](../README.md) | Project summary, status and links to the plan | First visit to the repo |
 | [`PLAN.md`](PLAN.md) | Phases, gates, stack (Vietnamese) | Planning / picking next work |
-| [`LIGHTROOM-PLAN.md`](LIGHTROOM-PLAN.md) | Lightroom-style features (rating, library, compare, edit): shared design, ordered PRs, open decisions; state of the second and third rounds (ADRs of 2026-12-26); what the AI tools ([ADR](adr/ADR-D-2026-12-26-local-ai.md)), Auto and the portrait tools ([ADR](adr/ADR-D-2026-12-27-portrait-and-auto.md)) leave out | Before working on any of these features |
+| [`LIGHTROOM-PLAN.md`](LIGHTROOM-PLAN.md) | Lightroom-style features (rating, library, compare, edit): shared design, ordered PRs, open decisions; state of the second and third rounds (ADRs of 2026-12-26); what the round of 2026-12-28 leaves out; what the AI tools ([ADR](adr/ADR-D-2026-12-26-local-ai.md)), Auto and the portrait tools ([ADR](adr/ADR-D-2026-12-27-portrait-and-auto.md)) leave out | Before working on any of these features |
 | [`WORKSPACE-PLAN.md`](WORKSPACE-PLAN.md) | Switchable workspace layout (panels, grid, filmstrip, sliders): decisions, ordered PRs W1 to W17, defaults | Before working on the workspace layout |
 | [`DEVELOP-PLAN.md`](DEVELOP-PLAN.md) | More Develop controls, curve, turn, straighten, History panel: formulas, file format, ordered PRs D1 to D16 | Before working on edits or their rendering |
 | [`MULTISELECT-PLAN.md`](MULTISELECT-PLAN.md) | Selecting several photos and batch actions: safety rules, types, ordered PRs S1 to S13 | Before working on selection or batch actions |
@@ -37,6 +37,7 @@ One row per document (or per folder where a folder is one document set). Check t
 |---|---|---|
 | [`ASSISTANT-ACCESS.md`](ASSISTANT-ACCESS.md) | Assistant access (MCP): the tools of `PhotoReviewMcp.exe`, turning it on, connecting Claude Code and Claude Desktop, what leaves the PC, limits | Before changing `pr-mcp` or its panel, or when connecting an AI app |
 | [`PHOTO-ANALYSIS.md`](PHOTO-ANALYSIS.md) | Photo analysis through the Claude API, for users: storing the key, what is sent, cost and limit, messages | Before changing `pr_core::analysis` or its panel |
+| [`../tools/models/README.md`](../tools/models/README.md) | Making the upscale model file (not published) | Before trying the enlargement or publishing the model |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Crates, dependency direction, how the pieces fit | Before touching crate boundaries |
 | [`DEVELOPING.md`](DEVELOPING.md) | Prerequisites, build, test and gate commands | Setting up a machine |
 | [`RELEASING.md`](RELEASING.md) | Manual release gates, pinned native inputs, selftests, outstanding reviews | Before a release |
