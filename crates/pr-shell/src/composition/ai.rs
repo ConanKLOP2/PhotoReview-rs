@@ -3,6 +3,8 @@
 //! (`pr_core::ai::models`). The worker checks the SHA-256 of a model before it opens it, so the files are not hashed
 //! here as well.
 
+mod faces;
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};

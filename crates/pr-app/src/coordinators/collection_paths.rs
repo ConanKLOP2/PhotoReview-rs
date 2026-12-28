@@ -10,7 +10,7 @@
 //!
 //! The stored versions of the edits follow the same way, and a Copy also gives the new file its own copy of them.
 //! The index of the library folders follows the moves too; it notes them here ([`LibraryFollow`]) and
-//! marks its folders on a job of its own.
+//! marks its folders on a job of its own. The stored faces follow on a job of their own as well ([`FaceFollow`]).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,6 +24,7 @@ use pr_core::library::json_store::StoreError;
 use pr_core::library::stacks::StackStore;
 use pr_core::model::FileOperationType;
 
+use crate::coordinators::faces::FaceFollow;
 use crate::coordinators::file_actions::recycle::ExecOutcome;
 use crate::coordinators::zoom_detail::BackgroundRunner;
 
@@ -112,6 +113,8 @@ pub(crate) struct CollectionFollower {
     pub versions: Option<Arc<EditStore>>,
     /// The index of the library folders, and where its folders are marked.
     pub library: Option<(Arc<LibraryFollow>, Arc<dyn BackgroundRunner>)>,
+    /// The stored faces, and where their moves are applied.
+    pub faces: Option<(Arc<FaceFollow>, Arc<dyn BackgroundRunner>)>,
     pub log: Arc<dyn Log>,
     pub failures: FollowFailures,
     pub version_failures: FollowFailures,
@@ -141,6 +144,7 @@ impl CollectionFollower {
         self.follow_stacks(moves);
         self.follow_versions(moves);
         self.follow_library(moves);
+        self.follow_faces(moves);
     }
 
     /// [`Self::follow`] for a result that may be the Undo of a Copy: that removes the copy, so its versions do not go
@@ -154,6 +158,7 @@ impl CollectionFollower {
         if operation != Some(FileOperationType::Copy) {
             self.follow_versions(moves);
             self.follow_library(moves);
+            self.follow_faces(moves);
         }
     }
 
@@ -162,6 +167,24 @@ impl CollectionFollower {
         if let Some((library, runner)) = self.library.as_ref().filter(|_| !moves.is_empty()) {
             library.moved(moves);
             mark_library_later(library, runner.as_ref());
+        }
+    }
+
+    /// Noted; whether the store is on is read on the other job.
+    fn follow_faces(&self, moves: &PathKeyMap) {
+        let Some((faces, runner)) = &self.faces else {
+            return;
+        };
+        if faces.note(moves) {
+            let (faces, log) = (Arc::clone(faces), Arc::clone(&self.log));
+            runner.run(
+                "face-follow",
+                Box::new(move || {
+                    if let Err(error) = faces.apply() {
+                        log.error(&format!("Faces did not follow a moved file: {error}"), None);
+                    }
+                }),
+            );
         }
     }
 

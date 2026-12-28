@@ -596,6 +596,11 @@ impl MainViewModel {
             self.hold_for_workspace(waiter);
             return false;
         }
+        // Rust-only: the stored faces follow the last moves before the window goes.
+        let waiter = match self.hold_for_faces(waiter) {
+            Ok(()) => return false,
+            Err(waiter) => waiter,
+        };
         // Rust-only: the index of the library folders is written before the window goes.
         match self.hold_for_library_follow(waiter) {
             Ok(()) => false,
@@ -1276,6 +1281,7 @@ impl MainViewModel {
                 // Rust-only (E4): the export options.
                 || self.export_settings_writing()
                 || self.library_follow().is_some_and(|follow| follow.is_outstanding())
+                || self.faces_outstanding()
         };
         let defer = defer || exporting || merging || heavy || library;
         self.close_deferred.set(self.close_deferred.get() || defer);

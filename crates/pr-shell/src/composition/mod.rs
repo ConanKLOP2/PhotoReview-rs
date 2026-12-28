@@ -3,6 +3,8 @@
 pub mod contracts;
 pub mod decoders;
 pub mod exporter;
+/// The pictures faces are searched in.
+pub mod face_pictures;
 pub mod factories;
 /// The connections of the features of the view model to the services.
 pub mod features;

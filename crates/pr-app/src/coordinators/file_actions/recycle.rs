@@ -33,6 +33,7 @@ use pr_l10n::template::{LocArg, NumberCulture};
 use super::actions::{AfterCore, InFlightAction, ParkedTail};
 use super::undo::{InFlightUndo, MovePosition};
 use crate::coordinators::collection_paths::{CollectionFollower, FollowFailures};
+use crate::coordinators::faces::FaceFollow;
 use crate::coordinators::folder_load::state::WorkerPort;
 use crate::coordinators::traits::{IFileActionExecutor, IFileActionSink, IPreloadController};
 use crate::coordinators::zoom_detail::BackgroundRunner;
@@ -214,6 +215,8 @@ pub struct FileActionController {
     version_failures: FollowFailures,
     /// Rust-only: `None` until [`FileActionController::set_library_follow`].
     library: Option<(Arc<LibraryFollow>, Arc<dyn BackgroundRunner>)>,
+    /// Rust-only: `None` until [`FileActionController::set_face_follow`].
+    faces: Option<(Arc<FaceFollow>, Arc<dyn BackgroundRunner>)>,
     pub(super) last_rename_undo_action: Option<pr_core::file_actions::undo::UndoActionIdentity>,
 }
 
@@ -259,6 +262,7 @@ impl FileActionController {
             versions: None,
             version_failures: FollowFailures::default(),
             library: None,
+            faces: None,
             last_rename_undo_action: None,
         }
     }
@@ -284,15 +288,24 @@ impl FileActionController {
         self.library = Some((follow, runner));
     }
 
+    /// Rust-only: the stored faces, which follow moves, renames and their undo. `runner` takes the jobs that write.
+    pub fn set_face_follow(&mut self, follow: Arc<FaceFollow>, runner: Arc<dyn BackgroundRunner>) {
+        self.faces = Some((follow, runner));
+    }
+
     /// For a file-action job: what follows the files it moves.
     pub(crate) fn collection_follower(&self) -> Option<CollectionFollower> {
-        let follows =
-            self.collections.is_some() || self.stacks.is_some() || self.versions.is_some() || self.library.is_some();
+        let follows = self.collections.is_some()
+            || self.stacks.is_some()
+            || self.versions.is_some()
+            || self.library.is_some()
+            || self.faces.is_some();
         follows.then(|| CollectionFollower {
             store: self.collections.clone(),
             stacks: self.stacks.clone(),
             versions: self.versions.clone(),
             library: self.library.clone(),
+            faces: self.faces.clone(),
             log: Arc::clone(&self.deps.log),
             failures: Arc::clone(&self.follow_failures),
             version_failures: Arc::clone(&self.version_failures),
