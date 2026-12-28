@@ -208,8 +208,10 @@ fn the_blend_entries_follow_their_state_and_options() {
         merge: Some(MergeMenuState {
             can_run: true,
             can_join: true,
+            can_hdr: true,
             running: false,
             joining: false,
+            merging_hdr: false,
             options: MergeOptions::default(),
         }),
         ..state("en", false)
@@ -224,6 +226,8 @@ fn the_blend_entries_follow_their_state_and_options() {
     assert!(checked("QuickEdit.Merge.Size.40"));
     assert!(!checked("QuickEdit.Merge.Size.16"));
     assert!(checked("QuickEdit.Merge.Quality.92"));
+    assert!(enabled("QuickEdit.Hdr.Run"));
+    assert!(!enabled("QuickEdit.Hdr.Cancel"));
     assert!(enabled("QuickEdit.Pano.Run"));
     assert!(!enabled("QuickEdit.Pano.Cancel"));
     assert!(checked("QuickEdit.Pano.Trim"));
@@ -236,6 +240,10 @@ fn the_blend_entries_follow_their_state_and_options() {
         ("QuickEdit.Merge.ReduceMoving", MergeAction::ReduceMoving),
         ("QuickEdit.Merge.Size.16", MergeAction::Size(OutputSize::Megapixels16)),
         ("QuickEdit.Merge.Quality.75", MergeAction::Quality(75)),
+        ("QuickEdit.Hdr.Run", MergeAction::Hdr),
+        ("QuickEdit.Hdr.Cancel", MergeAction::Cancel),
+        ("QuickEdit.Hdr.Align", MergeAction::Align),
+        ("QuickEdit.Hdr.ReduceMoving", MergeAction::ReduceMoving),
         ("QuickEdit.Pano.Run", MergeAction::Panorama),
         ("QuickEdit.Pano.Cancel", MergeAction::Cancel),
         ("QuickEdit.Pano.Trim", MergeAction::Trim),

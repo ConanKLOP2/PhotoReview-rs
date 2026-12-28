@@ -3,8 +3,8 @@
 //! An export goes to `Export` beside the photo as `<stem>.jpg`, then `<stem> (2).jpg`, `<stem> (3).jpg` and so on, with
 //! the extension of its format. A stored version of the edits is exported there as `<stem> v2.jpg` (the number is its
 //! id), numbered the same way.
-//! A merged picture goes to `Merged` beside its reference photo as `<stem>-blend.jpg` or `<stem>-pano.jpg`, numbered
-//! the same way.
+//! A merged picture goes to `Merged` beside its reference photo as `<stem>-blend.jpg`, `<stem>-pano.jpg` or
+//! `<stem>-hdr.dng`, numbered the same way.
 //! Never overwriting is the job of the publish step, which tries these names in order.
 
 use std::ffi::OsStr;
@@ -22,6 +22,8 @@ pub enum MergeKind {
     /// Exposure fusion of bracketed shots.
     Blend,
     Panorama,
+    /// Merge of a RAW bracket to a linear DNG.
+    Hdr,
 }
 
 /// How many names are tried before an export or a merge gives up.
@@ -63,14 +65,15 @@ pub fn export_version_file_name(source: &Path, version: u64, extension: &str, at
 }
 
 /// As [`export_file_name`], for the picture merged with `source` as its reference photo: `<stem>-blend.jpg`, then
-/// `<stem>-blend (n).jpg` (`-pano` for a panorama).
+/// `<stem>-blend (n).jpg` (`-pano` for a panorama, `-hdr` and `.dng` for an HDR merge).
 #[must_use]
 pub fn merged_file_name(source: &Path, kind: MergeKind, attempt: u32) -> Option<String> {
-    let tag = match kind {
-        MergeKind::Blend => "-blend",
-        MergeKind::Panorama => "-pano",
+    let (tag, extension) = match kind {
+        MergeKind::Blend => ("-blend", "jpg"),
+        MergeKind::Panorama => ("-pano", "jpg"),
+        MergeKind::Hdr => ("-hdr", "dng"),
     };
-    numbered_name(source, tag, "jpg", attempt)
+    numbered_name(source, tag, extension, attempt)
 }
 
 fn numbered_name(source: &Path, tag: &str, extension: &str, attempt: u32) -> Option<String> {
