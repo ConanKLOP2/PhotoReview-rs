@@ -1029,3 +1029,16 @@ fn an_index_that_another_window_writes_before_it_is_removed_stays() {
 
     assert!(fixture.indexed(SUB));
 }
+
+#[test]
+fn a_video_is_neither_listed_nor_read_by_the_folder_index() {
+    let fixture = Fixture::new("scan-video");
+    fixture.add("a.jpg", b"a");
+    fixture.add("clip.mp4", b"v");
+
+    let summary = fixture.scan();
+
+    assert_eq!((summary.photos, summary.read), (1, 1));
+    assert_eq!(fixture.source.take(), ["a.jpg"]);
+    assert_eq!(fixture.stored(), named(&[("a.jpg", false)]));
+}

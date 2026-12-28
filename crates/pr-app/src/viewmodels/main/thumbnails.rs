@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use pr_core::catalog::types::is_video_path;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::meta::FlagValue;
 use pr_core::metadata::{Flag, Label};
@@ -372,7 +373,9 @@ impl MainViewModel {
             }
             let look = self.cell_look(path);
             let thumb = loader.get(path).map(|pixels| pixels.id());
+            // Rust-only: a video has no edit, and looking one up would read the file.
             let ask = source.is_some()
+                && !is_video_path(path)
                 && self.presenter.window_look(path).is_none()
                 && self.presenter.edit_of(path).is_none()
                 && state.stored.get(&key).is_none_or(|cell| {

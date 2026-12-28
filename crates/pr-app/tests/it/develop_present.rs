@@ -345,6 +345,16 @@ fn the_edit_of_the_next_photo_is_prepared_ahead() {
 }
 
 #[test]
+fn a_video_is_stepped_over_and_its_edit_is_not_looked_up() {
+    let mut rig = Rig::new(&[A, "clip.mp4", B]);
+    rig.source.edit(B);
+    rig.show(0);
+
+    assert_eq!(rig.source.lookups("clip.mp4"), 0);
+    assert_eq!(rig.source.lookups(B), 1);
+}
+
+#[test]
 fn going_back_prepares_the_previous_neighbour() {
     let mut rig = Rig::new(&[A, B, C]);
     rig.source.edit(A);

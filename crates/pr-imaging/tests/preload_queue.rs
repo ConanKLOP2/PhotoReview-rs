@@ -1672,3 +1672,73 @@ fn the_window_is_not_cut_without_a_budget_or_with_a_huge_one() {
         );
     }
 }
+
+// ---- videos (Rust-only) ----------------------------------------------------------------------------------------------
+
+/// `count` entries of which those at `videos` are 20 GB videos.
+fn mixed_harness(count: usize, videos: &[usize], window: PreloadWindow, whole_folder: bool) -> Harness {
+    let written = DateTimeUtc::from_ticks(638_000_000_000_000_000).expect("valid ticks");
+    let entries: Arc<[CatalogEntry]> = (0..count)
+        .map(|index| {
+            let (path, length) = if videos.contains(&index) {
+                (format!(r"C:\queue-test\clip-{index:03}.mp4"), 20 << 30)
+            } else {
+                (path_of(index), 1000)
+            };
+            CatalogEntry::new(path)
+                .expect("valid path")
+                .with_metadata(length, written, None, None)
+        })
+        .collect::<Vec<_>>()
+        .into();
+    let mut harness = Harness::new(
+        count,
+        options(window, whole_folder, 2),
+        FakeProbe::new(Headroom::Fixed(true)),
+        KEY_BOX,
+    );
+    harness.target = FakeTarget::new(Arc::clone(&entries), KEY_BOX);
+    harness.entries = entries;
+    harness
+}
+
+/// One pass from `center`: the dispatched indices and whether all were examined on the caller's thread.
+fn video_pass(harness: &Harness, center: i32) -> (Vec<i32>, bool) {
+    let mut queue = harness.queue(2);
+    queue.refresh(&harness.ctx(), inputs(1, center)).expect("refresh");
+    let (seen, _) = harness.drain(&mut queue, true);
+    (indices(&seen), seen.iter().all(|one| one.on_caller))
+}
+
+#[test]
+fn the_window_steps_over_videos_and_never_keys_one() {
+    let videos = [2, 3, 6];
+    let harness = mixed_harness(10, &videos, PreloadWindow::new(4, 2), false);
+    assert_eq!(video_pass(&harness, 4).0, [5, 7, 8, 9, 1, 0]);
+    for video in videos {
+        assert_eq!(harness.target.key_calls(video), 0, "video {video}");
+    }
+}
+
+#[test]
+fn a_video_as_the_centre_preloads_its_neighbours_without_a_key_of_its_own() {
+    let videos = [2, 3, 6];
+    let harness = mixed_harness(10, &videos, PreloadWindow::new(4, 2), false);
+    assert_eq!(video_pass(&harness, 3).0, [4, 5, 7, 8, 1, 0]);
+    for video in videos {
+        assert_eq!(harness.target.key_calls(video), 0, "video {video}");
+    }
+}
+
+#[test]
+fn the_photos_behind_a_run_of_videos_are_still_inside_the_window() {
+    let harness = mixed_harness(8, &[1, 2, 3], PreloadWindow::new(2, 0), false);
+    assert_eq!(video_pass(&harness, 0), (vec![4, 5], true));
+}
+
+#[test]
+fn a_whole_folder_pass_leaves_videos_out() {
+    let harness = mixed_harness(6, &[0, 5], PreloadWindow::new(1, 1), true);
+    assert_eq!(video_pass(&harness, 2).0, [3, 1, 4]);
+    assert_eq!(harness.target.key_calls(0) + harness.target.key_calls(5), 0);
+}

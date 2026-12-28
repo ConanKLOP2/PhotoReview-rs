@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::thumbnail_loader::{Effort, Loaded, ThumbOrigin, ThumbRequest, ThumbnailSource};
+use pr_app::video::{VideoFailure, VideoFrame, VideoThumbnailSource};
 use pr_core::abstractions::{FileStat, FileSystem, ReadSeek, SourceReadPriority};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
@@ -126,7 +127,35 @@ fn image(width: i32, height: i32) -> Arc<dyn DecodedImageView> {
     )
 }
 
+/// Answers every video the same way and records `(path, max_side)`.
+struct Videos {
+    answer: Result<(u32, u32), VideoFailure>,
+    calls: Mutex<Vec<(String, u32)>>,
+}
+
+impl Videos {
+    fn new(answer: Result<(u32, u32), VideoFailure>) -> Arc<Self> {
+        Arc::new(Self {
+            answer,
+            calls: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl VideoThumbnailSource for Videos {
+    fn thumbnail(&self, path: &str, max_side: u32) -> Result<VideoFrame, VideoFailure> {
+        self.calls.lock().unwrap().push((path.to_owned(), max_side));
+        self.answer.map(|(width, height)| VideoFrame {
+            pixels: Arc::new(vec![255; (width * height * 4) as usize]),
+            width,
+            height,
+            generation: 0,
+        })
+    }
+}
+
 struct Setup {
+    videos: Arc<Videos>,
     preview: Option<PreviewImage>,
     has_thumbnail: bool,
     on_open: Option<OnOpen>,
@@ -138,6 +167,7 @@ struct Setup {
 impl Default for Setup {
     fn default() -> Self {
         Self {
+            videos: Videos::new(Ok((320, 180))),
             preview: None,
             has_thumbnail: true,
             on_open: None,
@@ -158,6 +188,7 @@ fn build(fs: Arc<dyn FileSystem>, setup: Setup) -> Built {
     let scaler = Arc::new(Scaler::default());
     let log = Arc::clone(&decodes);
     let Setup {
+        videos,
         preview,
         has_thumbnail,
         on_open,
@@ -180,6 +211,7 @@ fn build(fs: Arc<dyn FileSystem>, setup: Setup) -> Built {
             },
         ),
         scaler: Arc::clone(&scaler) as Arc<dyn FineScaler>,
+        video: videos,
     });
     Built {
         source,
@@ -205,6 +237,71 @@ fn load(built: &Built, path: &str, effort: Effort) -> Option<(i32, i32, ThumbOri
         Loaded::Thumb(thumb) => Some((thumb.pixels.width(), thumb.pixels.height(), thumb.origin)),
         Loaded::Nothing | Loaded::Later => None,
     }
+}
+
+#[test]
+fn a_video_is_asked_of_its_own_source_and_only_at_full_effort() {
+    let fs = files(&[r"C:\p\clip.mp4"]);
+    let videos = Videos::new(Ok((320, 180)));
+    let built = build(
+        fs.clone(),
+        Setup {
+            videos: Arc::clone(&videos),
+            preview: Some(image(300, 200)),
+            ..Setup::default()
+        },
+    );
+    assert_eq!(load(&built, r"C:\p\clip.mp4", Effort::Preview), None);
+    assert_eq!(load(&built, r"C:\p\clip.mp4", Effort::Cheap), None);
+    assert!(videos.calls.lock().unwrap().is_empty());
+    assert_eq!(
+        load(&built, r"C:\p\clip.mp4", Effort::Full),
+        Some((320, 180, ThumbOrigin::Decoded))
+    );
+    assert_eq!(*videos.calls.lock().unwrap(), [(r"C:\p\clip.mp4".to_owned(), 320)]);
+    assert_eq!(fs.count(FsOp::OpenRead), 0);
+    assert!(built.decodes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_video_without_a_thumbnail_shows_one_film_placeholder() {
+    let built = build(
+        files(&[r"C:\p\a.mp4", r"C:\p\b.mov"]),
+        Setup {
+            videos: Videos::new(Err(VideoFailure::Unsupported)),
+            ..Setup::default()
+        },
+    );
+    let placeholder = |path: &str| {
+        let request = ThumbRequest {
+            path: path.to_owned(),
+            stat: None,
+        };
+        match built.source.load(&request, Effort::Full, &CancelToken::new()) {
+            Loaded::Thumb(thumb) => thumb.pixels,
+            other => panic!("expected a picture, got {other:?}"),
+        }
+    };
+    let first = placeholder(r"C:\p\a.mp4");
+    assert_eq!((first.width(), first.height()), (320, 180));
+    assert!(Arc::ptr_eq(&first, &placeholder(r"C:\p\b.mov")));
+}
+
+#[test]
+fn a_video_that_cannot_be_read_now_is_asked_again() {
+    let built = build(
+        files(&[r"C:\p\a.mp4"]),
+        Setup {
+            videos: Videos::new(Err(VideoFailure::Io)),
+            ..Setup::default()
+        },
+    );
+    let request = ThumbRequest {
+        path: r"C:\p\a.mp4".to_owned(),
+        stat: None,
+    };
+    let loaded = built.source.load(&request, Effort::Full, &CancelToken::new());
+    assert!(matches!(loaded, Loaded::Later), "{loaded:?}");
 }
 
 #[test]

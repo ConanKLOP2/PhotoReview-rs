@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pr_core::abstractions::{BatchReviewItem, DialogService, FileStat, FileSystem, Log};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
+use pr_core::catalog::types::is_video_path;
 use pr_core::edit::store::EditStore;
 use pr_core::file_actions::companion_texts;
 use pr_core::file_actions::duplicates::{self, DuplicateGroup, HashFailure};
@@ -31,6 +32,7 @@ use crate::coordinators::file_actions::recycle::TextSource;
 use crate::coordinators::folder_load::state::{WorkerLane, WorkerPort};
 use crate::coordinators::traits::{IDuplicateCleanupSink, IFileActionExecutor, IPreloadController};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::video_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::misc::file_hash::{FileHashError, FileHasher};
 
@@ -434,7 +436,7 @@ impl DuplicateCleanupController {
 
     /// C# `RemoveDuplicatesAsync(removeNumbered)` up to the hash job: returns `Done` without any status when there is no
     /// executor, the executor is busy, or the catalog is empty. Else `pre_hash_generation = clock.current_folder()`,
-    /// `candidates = catalog.paths()`, a new token replaces (and cancels) a previous one, status `DuplicateCheckRunning`, and
+    /// `candidates` = `catalog.paths()` without videos, a new token replaces (and cancels) a previous one, status `DuplicateCheckRunning`, and
     /// the hash job (`pr_core::file_actions::duplicates::find_groups` with a prefix read and the hash, then `token.check()`)
     /// is submitted on `WorkerLane::Hashing`.
     pub fn remove_duplicates(
@@ -457,10 +459,13 @@ impl DuplicateCleanupController {
         }
 
         let pre_hash_generation = self.deps.clock.current_folder();
-        let candidates = cx.catalog.paths();
-        if candidates.is_empty() {
+        let listed = cx.catalog.paths();
+        if listed.is_empty() {
             return DuplicateCleanupStep::Done;
         }
+        // Rust-only: a video is never read in full, so it is neither compared nor recycled.
+        let candidates: Vec<String> = listed.iter().filter(|path| !is_video_path(path)).cloned().collect();
+        let videos = listed.len() - candidates.len();
 
         self.next_ticket += 1;
         let ticket = self.next_ticket;
@@ -485,14 +490,21 @@ impl DuplicateCleanupController {
         self.active_ticket = Some(ticket);
         // `candidates` are the shown photos only: a filter's hidden ones are never checked or recycled.
         let hidden = cx.catalog.hidden_count();
-        self.scope_notice = (hidden > 0).then(|| {
+        let localizer = self.deps.texts.localizer();
+        let code = localizer.code();
+        let mut notices = Vec::new();
+        if hidden > 0 {
             let shown = cx.catalog.count();
             let text = FeatureText::CleanupShownOnly {
                 shown,
                 total: shown.saturating_add(hidden),
             };
-            text_for(self.deps.texts.localizer().code(), text)
-        });
+            notices.push(text_for(code, text));
+        }
+        if videos > 0 {
+            notices.push(video_texts::skipped_in_duplicates(code, videos));
+        }
+        self.scope_notice = (!notices.is_empty()).then(|| notices.join(" "));
         self.status(cx, keys::STATUS_DUPLICATE_CHECK_RUNNING, &[]);
 
         let clock = self.deps.clock.clone();

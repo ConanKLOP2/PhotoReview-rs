@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use pr_core::abstractions::MemoryProbe;
-use pr_core::catalog::types::{CatalogEntry, is_raw_path};
+use pr_core::catalog::types::{CatalogEntry, is_raw_path, is_video_path};
 use pr_core::settings::perf_options::{MAX_IMAGE_CACHE_RAM_PERCENT, MIN_IMAGE_CACHE_RAM_PERCENT};
 
 use crate::decode_types::DecodeBox;
@@ -162,6 +162,7 @@ pub fn clamp_preview_to_physical_memory(requested_bytes: i64, physical_bytes: i6
 }
 
 /// C# `EstimateFolderPreviewBytes`. `i64::MAX` means "do not preload the whole folder".
+/// Rust-only: a video is never preloaded, so it counts no bytes and no picture.
 ///
 /// # Panics
 /// Where C# throws `OverflowException` (`checked(width * 2)` / `checked(height * 2)` for a RAW entry whose stored
@@ -205,12 +206,13 @@ fn estimate_folder_preview_bytes_checked(
         if bounded && measured <= box_bound {
             calibrated = calibrated.min(box_bound);
         }
-        let all = (entries.len() as f64 * calibrated).ceil();
+        let photos = entries.iter().filter(|entry| !is_video_path(entry.path())).count();
+        let all = (photos as f64 * calibrated).ceil();
         return Some(if all >= long_max { i64::MAX } else { all as i64 });
     }
 
     let mut total = 0.0_f64;
-    for entry in entries {
+    for entry in entries.iter().filter(|entry| !is_video_path(entry.path())) {
         let mut width = entry.width.unwrap_or(0);
         let mut height = entry.height.unwrap_or(0);
         let is_raw = is_raw_path(entry.path());

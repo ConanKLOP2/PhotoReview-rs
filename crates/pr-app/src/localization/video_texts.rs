@@ -55,6 +55,21 @@ pub fn open_externally(code: &str) -> String {
     fixed(code, "Open in another program", "Mở bằng chương trình khác")
 }
 
+pub fn skipped_in_duplicates(code: &str, videos: usize) -> String {
+    pick(
+        code,
+        || {
+            let (noun, verb) = if videos == 1 {
+                ("video", "was")
+            } else {
+                ("videos", "were")
+            };
+            format!("{videos} {noun} {verb} not compared.")
+        },
+        || format!("Không so sánh {videos} video."),
+    )
+}
+
 pub fn codec_line(code: &str, codec: &str) -> String {
     pick(code, || format!("Codec: {codec}"), || format!("Bộ mã hóa: {codec}"))
 }

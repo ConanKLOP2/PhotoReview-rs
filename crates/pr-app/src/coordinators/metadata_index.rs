@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
-use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
+use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path, is_video_path};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
 use pr_core::metadata::{
@@ -45,6 +45,7 @@ use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::preload::scheduler::PreloadScheduler;
 
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
+use crate::video::{VideoInfo, VideoInfoSource};
 use crate::viewmodels::format::exif::camera_text;
 
 /// How long one wait for the preload lasts before the worker looks at its cancel token again.
@@ -119,6 +120,14 @@ fn exif_meta(summary: &ExifSummary) -> ExifMeta {
     }
 }
 
+/// Rust-only: the EXIF part of a video is its capture time alone.
+fn video_meta(info: &VideoInfo) -> ExifMeta {
+    ExifMeta {
+        captured: info.captured_local,
+        ..ExifMeta::default()
+    }
+}
+
 /// What a decode or the cached bytes already say about the EXIF, without opening the photo. `None`: they cannot tell.
 pub type CachedExif = Box<dyn Fn(&str) -> Option<ExifRead> + Send + Sync>;
 
@@ -156,6 +165,10 @@ impl ExifReaders {
 /// Rust-only: the three readers as one, for a caller that reads any photo (the lens lookup).
 impl ExifReader for ExifReaders {
     fn read_exif(&self, path: &str, priority: SourceReadPriority) -> ExifRead {
+        // A video has no EXIF: no reader of pictures opens it.
+        if is_video_path(path) {
+            return ExifRead::Absent;
+        }
         self.for_photo(path).read_exif(path, priority)
     }
 }
@@ -166,6 +179,8 @@ pub struct PhotoMetadataSource {
     label_names: LabelNamesFn,
     cached: CachedExif,
     readers: ExifReaders,
+    /// Rust-only: reads videos; without one a video is unreadable.
+    videos: Option<Arc<dyn VideoInfoSource>>,
 }
 
 impl fmt::Debug for PhotoMetadataSource {
@@ -186,7 +201,20 @@ impl PhotoMetadataSource {
             label_names,
             cached,
             readers,
+            videos: None,
         }
+    }
+
+    /// Rust-only: where the capture time of a video comes from.
+    pub fn with_videos(mut self, videos: Arc<dyn VideoInfoSource>) -> Self {
+        self.videos = Some(videos);
+        self
+    }
+
+    /// `None` when the video could not be read.
+    fn video_exif(&self, video: &str) -> Option<ExifMeta> {
+        let info = self.videos.as_ref()?.info(video).ok()?;
+        Some(video_meta(&info))
     }
 }
 
@@ -196,6 +224,12 @@ impl CheckedMetadataSource for PhotoMetadataSource {
     }
 
     fn try_exif(&self, photo: &str) -> io::Result<Option<ExifMeta>> {
+        if is_video_path(photo) {
+            return match self.video_exif(photo) {
+                Some(meta) => Ok(Some(meta)),
+                None => Err(io::Error::other("the video could not be read")),
+            };
+        }
         match self.readers.read_exif(photo, SourceReadPriority::Preload) {
             ExifRead::Found(summary) => Ok(Some(exif_meta(&summary))),
             ExifRead::Absent => Ok(None),
@@ -217,6 +251,9 @@ impl CheckedMetadataSource for PhotoMetadataSource {
 
 impl MetadataSource for PhotoMetadataSource {
     fn exif(&self, photo: &str) -> Option<ExifMeta> {
+        if is_video_path(photo) {
+            return self.video_exif(photo);
+        }
         if let Some(known @ (ExifRead::Found(_) | ExifRead::Absent)) = (self.cached)(photo) {
             return known.summary().map(exif_meta);
         }

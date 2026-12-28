@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::catalog::natural_cmp::compare_natural;
-use pr_core::catalog::types::get_extension;
+use pr_core::catalog::types::{get_extension, is_video_path};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::{get_directory_name_raw, get_file_name};
@@ -204,6 +204,8 @@ pub fn read_bursts(
     cancel: &CancelToken,
     progress: &mut dyn FnMut(usize),
 ) -> Option<BurstsFound> {
+    // A video has a capture time but is no shot of a burst.
+    photos.retain(|photo| !is_video_path(&photo.path));
     let total = photos.len();
     let mut unreadable = Vec::new();
     for (index, photo) in photos.iter_mut().enumerate() {

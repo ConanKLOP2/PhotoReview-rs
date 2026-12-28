@@ -1,9 +1,10 @@
 //! Rust-only, no C# counterpart (workspace plan 1.8): the production source of the workspace thumbnails and the loader
 //! over it. Sources in order: a preview already in RAM, the embedded EXIF thumbnail (JPEG), a 320 px box decode.
+//! A video is only asked of its [`VideoThumbnailSource`], else drawn as a strip of film; it is never decoded here.
 
 use std::fmt;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pr_app::coordinators::metadata_index::PreloadGate;
 use pr_app::coordinators::thumbnail_loader::{
@@ -11,16 +12,19 @@ use pr_app::coordinators::thumbnail_loader::{
     ThumbnailSource, crop_pixels, thumbnail_budget, thumbnail_content_rect,
 };
 use pr_app::coordinators::zoom_detail::BackgroundRunner;
+use pr_app::video::{VideoFailure, VideoFrame, VideoInfo, VideoInfoSource, VideoThumbnailSource};
 use pr_core::abstractions::{FileStat, FileSystem, SourceReadPriority};
-use pr_core::catalog::types::{CatalogEntry, JPEG_EXTENSIONS, extension_in, get_extension};
+use pr_core::catalog::types::{CatalogEntry, JPEG_EXTENSIONS, extension_in, get_extension, is_video_path};
 use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, DecodedImageView, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, PlatformImageCodec};
 use pr_imaging::embedded_thumbnail::{EmbeddedThumbnailBackend, try_read};
-use pr_imaging::pixels::PixelBuffer;
+use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_imaging::preload::policy::is_permanent_failure;
 use pr_imaging::service::PreviewImage;
+use pr_platform_win::video::info::{ShellVideoInfo, ShellWorkers};
+use pr_platform_win::video::thumbnail::ShellVideoThumbnails;
 use pr_turbojpeg::decoder::FineScaler;
 
 use super::registry::{RegistryError, SharedServices};
@@ -42,11 +46,69 @@ pub struct ThumbnailDeps {
     pub source_bytes: SourceBytesPeek,
     pub decode: BoxDecode,
     pub scaler: Arc<dyn FineScaler>,
+    pub video: Arc<dyn VideoThumbnailSource>,
+}
+
+/// The shell's two video sources, over workers that are started at the first video and shared by both.
+struct ShellVideo;
+
+fn video_workers() -> Arc<ShellWorkers> {
+    static WORKERS: OnceLock<Arc<ShellWorkers>> = OnceLock::new();
+    Arc::clone(WORKERS.get_or_init(|| Arc::new(ShellWorkers::new())))
+}
+
+impl VideoThumbnailSource for ShellVideo {
+    fn thumbnail(&self, path: &str, max_side: u32) -> Result<VideoFrame, VideoFailure> {
+        ShellVideoThumbnails::new(video_workers()).thumbnail(path, max_side)
+    }
+}
+
+impl VideoInfoSource for ShellVideo {
+    fn info(&self, path: &str) -> Result<VideoInfo, VideoFailure> {
+        ShellVideoInfo::new(video_workers()).info(path)
+    }
+}
+
+/// The production [`VideoInfoSource`], for the metadata index.
+pub(crate) fn video_info_source() -> Arc<dyn VideoInfoSource> {
+    Arc::new(ShellVideo)
+}
+
+/// What stands for a video without a thumbnail: a dark 16:9 picture with the holes of a film strip.
+fn film_placeholder() -> Option<PixelBuffer> {
+    let mut picture = PixelBuffer::allocate(THUMB_SIDE, THUMB_SIDE * 9 / 16, PixelLayout::Bgr32).ok()?;
+    let height = picture.height();
+    for y in 0..height {
+        let holes = (10..26).contains(&y) || (height - 26..height - 10).contains(&y);
+        for (x, pixel) in picture.get_row_mut(y).ok()?.chunks_exact_mut(4).enumerate() {
+            let grey = if holes && (8..24).contains(&(x % 32)) {
+                0x90
+            } else {
+                0x28
+            };
+            pixel.copy_from_slice(&[grey, grey, grey, 255]);
+        }
+    }
+    Some(picture)
+}
+
+fn frame_pixels(frame: &VideoFrame) -> Option<PixelBuffer> {
+    let width = i32::try_from(frame.width).ok()?;
+    let height = i32::try_from(frame.height).ok()?;
+    let mut picture = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).ok()?;
+    let bytes = picture.bytes_mut().ok()?;
+    if bytes.len() != frame.pixels.len() {
+        return None;
+    }
+    bytes.copy_from_slice(&frame.pixels);
+    Some(picture)
 }
 
 /// The production [`ThumbnailSource`].
 pub struct WorkspaceThumbnailSource {
     deps: ThumbnailDeps,
+    /// Made once, at the first video that needs it.
+    placeholder: OnceLock<Option<Arc<PixelBuffer>>>,
 }
 
 impl fmt::Debug for ThumbnailDeps {
@@ -63,7 +125,26 @@ impl fmt::Debug for WorkspaceThumbnailSource {
 
 impl WorkspaceThumbnailSource {
     pub fn new(deps: ThumbnailDeps) -> Self {
-        Self { deps }
+        Self {
+            deps,
+            placeholder: OnceLock::new(),
+        }
+    }
+
+    /// The shell's picture of a video, else the placeholder. A file that could not be read is asked again.
+    fn video_thumb(&self, path: &str) -> Result<Arc<PixelBuffer>, Loaded> {
+        let picture = match self.deps.video.thumbnail(path, THUMB_SIDE.unsigned_abs()) {
+            Ok(frame) => frame_pixels(&frame).and_then(|pixels| self.fit(&Arc::new(pixels))),
+            Err(VideoFailure::Unsupported | VideoFailure::Decode) => None,
+            Err(VideoFailure::Io | VideoFailure::NoAudio | VideoFailure::NoDevice) => return Err(Loaded::Later),
+        };
+        picture
+            .or_else(|| {
+                self.placeholder
+                    .get_or_init(|| film_placeholder().map(Arc::new))
+                    .clone()
+            })
+            .ok_or(Loaded::Later)
     }
 
     /// At most [`THUMB_SIDE`] on the long side; a smaller image is shared, not copied.
@@ -145,6 +226,17 @@ impl ThumbnailSource for WorkspaceThumbnailSource {
                 origin,
             })
         };
+        // Rust-only: before any key, header or decode of the photo sources. The shell may read a lot of the file, so it
+        // counts as the full effort.
+        if is_video_path(path) {
+            if effort != Effort::Full {
+                return Loaded::Nothing;
+            }
+            return match self.video_thumb(path) {
+                Ok(pixels) => thumb(pixels, ThumbOrigin::Decoded),
+                Err(failure) => failure,
+            };
+        }
         if let Some(pixels) = self.preview_thumb(path, &stat) {
             return thumb(pixels, ThumbOrigin::Preview);
         }
@@ -202,6 +294,7 @@ pub fn create_thumbnail_loader(
         source_bytes,
         decode,
         scaler: deps.fine_scaler,
+        video: Arc::new(ShellVideo),
     });
     ThumbnailLoader::new(
         Arc::new(source),

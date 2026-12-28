@@ -1187,3 +1187,25 @@ fn argument_out_of_range_display_names_the_parameter() {
     .to_string();
     assert!(text.contains("physicalBytes"), "{text}");
 }
+
+#[test]
+fn a_video_of_20_gb_does_not_change_the_estimate() {
+    let photos = vec![
+        with_meta("a.jpg", 5_000_000, None, None),
+        with_meta("b.cr3", 30_000_000, Some(6000), Some(4000)),
+    ];
+    let mut mixed = photos.clone();
+    mixed.insert(1, with_meta("clip.mp4", 20 * GIB, Some(3840), Some(2160)));
+    mixed.push(with_meta("clip.MOV", 20 * GIB, None, None));
+    for (decode_box, measured) in [
+        (DecodeBox::UNBOUNDED, None),
+        (DecodeBox::new(1920, 1080), None),
+        (DecodeBox::new(1920, 1080), Some(1_000_000.0)),
+    ] {
+        assert_eq!(
+            estimate_folder_preview_bytes(&mixed, decode_box, measured),
+            estimate_folder_preview_bytes(&photos, decode_box, measured),
+            "{decode_box:?} {measured:?}"
+        );
+    }
+}

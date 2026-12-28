@@ -924,12 +924,10 @@ impl SharedServices {
                 .settings
                 .label_names
         });
-        Ok(Arc::new(PhotoMetadataSource::new(
-            file_system,
-            label_names,
-            cached,
-            readers,
-        )))
+        Ok(Arc::new(
+            PhotoMetadataSource::new(file_system, label_names, cached, readers)
+                .with_videos(super::workspace_thumbnails::video_info_source()),
+        ))
     }
 
     /// The scheduler factory (see [`PreloadSchedulerFactory`]). Each call builds `PreloadScheduler::with_thresholds(..)` from the preview service, metrics, memory probe and `s = settings_store().current()` read at THAT call
