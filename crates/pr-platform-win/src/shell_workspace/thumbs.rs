@@ -202,7 +202,7 @@ pub fn paint_selection(context: &mut dyn DrawContext, cell: RectD, current: bool
     context.draw_rectangle(cell, frame, 2.0);
 }
 
-fn paint_badges(
+pub(crate) fn paint_badges(
     context: &mut dyn DrawContext,
     cell: RectD,
     data: &Cell,

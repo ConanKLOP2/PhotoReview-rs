@@ -499,6 +499,28 @@ fn the_cache_stays_within_its_budget() {
 }
 
 #[test]
+fn a_screen_larger_than_the_budget_stops_loading() {
+    let mut h = Harness::paused(2 * THUMB_BYTES, |_, _| true);
+    h.loader.set_paused(false);
+    let screen = requests(&["a.jpg", "b.jpg", "c.jpg"]);
+    // As the window does: a stored thumbnail lists the cells again.
+    for _ in 0..4 {
+        h.loader.want(&screen, &[]);
+        h.settle();
+    }
+    assert_eq!(
+        h.source.log().len(),
+        3,
+        "the evicted cell is not loaded again beside the others"
+    );
+
+    // Alone on screen it fits.
+    h.loader.want(&requests(&["a.jpg"]), &[]);
+    assert_eq!(h.settle(), 1);
+    assert!(h.loader.get("a.jpg").is_some());
+}
+
+#[test]
 fn a_changed_file_is_loaded_again() {
     let stat = |length| {
         Some(FileStat {

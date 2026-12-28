@@ -11,11 +11,12 @@ use std::sync::Arc;
 use pr_app::input::mouse_gestures::{WheelGestureInterpreter, WheelOutcomeKind};
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::services::render::text::TextRenderer;
-use pr_app::viewmodels::main::{ChangeSet, MainViewModel, SecondScreenContent, SecondScreenView};
+use pr_app::viewmodels::main::{ChangeSet, MainViewModel, SecondScreenContent, SecondScreenView, second_grid_hit};
 use pr_app::windowing::monitor_layout::ScreenRect;
 use pr_app::windowing::second_screen::{MonitorDesc, Placement, next_monitor, plan};
+use pr_app::workspace::panels::grid;
 use pr_core::abstractions::{UiDispatcher, UiPriority};
-use pr_core::settings::second_screen::SecondScreenSettings;
+use pr_core::settings::second_screen::{SecondScreenMode, SecondScreenSettings};
 use pr_imaging::decode_types::{DecodeBox, PlatformImage};
 use pr_imaging::pixels::PixelBuffer;
 
@@ -163,6 +164,12 @@ pub const fn input_allowed(main_enabled: bool, view_model_free: bool) -> bool {
     main_enabled && view_model_free
 }
 
+/// Whether the grid is laid out again after a change. Never for a change set with nothing in it, unless a layout was
+/// missed: laying it out asks the loader again, and after a failed thumbnail load that would run without end.
+fn grid_due(changed: bool, missed: bool, grid_shown: bool) -> bool {
+    (changed || missed) && grid_shown
+}
+
 /// The scale (device pixels per source pixel) at which the whole photo fills a client of `client` pixels; 0 when unknown.
 pub fn fit_zoom_in(source: (i32, i32), client: (i32, i32)) -> f64 {
     if source.0 <= 0 || source.1 <= 0 || client.0 <= 0 || client.1 <= 0 {
@@ -262,6 +269,16 @@ pub struct SecondScreenFeature {
     snapshot: Cell<Option<MainPictureSnapshot>>,
     wheel_notches: RefCell<WheelGestureInterpreter>,
     decode_box: Cell<Option<DecodeBox>>,
+    /// The window is in Grid mode.
+    grid_mode: Cell<bool>,
+    /// The cells of the grid as the view model last gave them, and those of the last frame, which a press is for.
+    grid: RefCell<Rc<grid::Snapshot>>,
+    painted_grid: RefCell<Rc<grid::Snapshot>>,
+    grid_posted: Cell<bool>,
+    /// The view model was busy when the grid was to be laid out.
+    grid_missed: Cell<bool>,
+    /// The last press of the left button was on a cell: a double click there is not one of the window.
+    pressed_cell: Cell<bool>,
     fell_back: Cell<bool>,
     /// The monitors changed while the window was minimised.
     replan_due: Cell<bool>,
@@ -295,6 +312,12 @@ pub fn register(main: &MainWindow, deps: SecondScreenDeps) {
         snapshot: Cell::new(None),
         wheel_notches: RefCell::new(WheelGestureInterpreter::new()),
         decode_box: Cell::new(None),
+        grid_mode: Cell::new(false),
+        grid: RefCell::default(),
+        painted_grid: RefCell::default(),
+        grid_posted: Cell::new(false),
+        grid_missed: Cell::new(false),
+        pressed_cell: Cell::new(false),
         fell_back: Cell::new(false),
         replan_due: Cell::new(false),
         hub_subscription: Cell::new(None),
@@ -413,7 +436,8 @@ impl SecondScreenFeature {
         if next {
             self.post(UiPriority::Normal, SecondScreenFeature::move_to_next_monitor);
         }
-        let live = matches!(view.content, SecondScreenContent::MainCells | SecondScreenContent::Grid);
+        // The grid repaints when its cells change (`refresh_grid`).
+        let live = matches!(view.content, SecondScreenContent::MainCells);
         if changed || live {
             window.invalidate();
         }
@@ -448,7 +472,42 @@ impl SecondScreenFeature {
             caption,
             follow_zoom: view.follow_zoom,
         };
+        let grid_mode = view.mode == SecondScreenMode::Grid;
+        if self.grid_mode.replace(grid_mode) != grid_mode {
+            // The grid needs no sharp photo.
+            self.post(UiPriority::Render, SecondScreenFeature::update_sharpness);
+            self.schedule_grid();
+        }
         changed
+    }
+
+    /// Posts one [`Self::refresh_grid`] however often it is asked for: thumbnails arrive one by one.
+    fn schedule_grid(&self) {
+        if !self.grid_posted.replace(true) {
+            self.post(UiPriority::Render, SecondScreenFeature::refresh_grid);
+        }
+    }
+
+    fn refresh_grid(&self) {
+        self.grid_posted.set(false);
+        let (Some(main), Some(window)) = (self.main(), self.window()) else {
+            return;
+        };
+        let area = window.client_size_dip();
+        let snapshot = main
+            .view_model()
+            .try_borrow_mut()
+            .ok()
+            .map(|mut view_model| view_model.second_grid_layout(area));
+        // A busy view model: the next change set asks again, also an empty one.
+        let Some(snapshot) = snapshot else {
+            self.grid_missed.set(true);
+            return;
+        };
+        if **self.grid.borrow() != snapshot {
+            *self.grid.borrow_mut() = Rc::new(snapshot);
+            window.invalidate();
+        }
     }
 
     /// The hub calls this while the view model is borrowed: only queue.
@@ -634,6 +693,11 @@ impl SecondScreenFeature {
         self.fell_back.set(false);
         self.replan_due.set(false);
         self.decode_box.set(None);
+        self.grid_mode.set(false);
+        self.grid_missed.set(false);
+        *self.grid.borrow_mut() = Rc::default();
+        *self.painted_grid.borrow_mut() = Rc::default();
+        self.pressed_cell.set(false);
         if let Some(window) = window {
             window.dispose();
             if let Some(main) = self.main.upgrade() {
@@ -679,7 +743,10 @@ impl SecondScreenFeature {
             }
             window.refit();
         }
-        let after = window.as_ref().and_then(|window| window.decode_box());
+        let after = window
+            .as_ref()
+            .filter(|_| !self.grid_mode.get())
+            .and_then(|window| window.decode_box());
         let before = self.decode_box.replace(after);
         if before == after {
             return;
@@ -786,7 +853,11 @@ impl SecondScreenFeature {
         let Some(main) = self.main() else {
             return;
         };
-        if !self.gate(&main) || matches!(self.scene.borrow().content, SecondFrameContent::Grid) {
+        if !self.gate(&main) {
+            return;
+        }
+        if matches!(self.scene.borrow().content, SecondFrameContent::Grid) {
+            main.update_view_model(|view_model| view_model.second_grid_wheel(delta));
             return;
         }
         let Ok(mode) = main
@@ -842,7 +913,11 @@ impl SecondWindowEvents for SecondScreenFeature {
         let (Some(main), Some(window)) = (self.main(), self.window()) else {
             return;
         };
-        let lost = window.present(|client: SizeD, dpi: f64| {
+        let shown_grid = matches!(self.scene.borrow().content, SecondFrameContent::Grid)
+            .then(|| Rc::clone(&self.grid.borrow()))
+            .unwrap_or_default();
+        *self.painted_grid.borrow_mut() = Rc::clone(&shown_grid);
+        let scene_of = |client: SizeD, dpi: f64| {
             let scene = self.scene.borrow();
             // `None` tells the painter to fit the photo.
             let snapshot = scene
@@ -861,7 +936,8 @@ impl SecondWindowEvents for SecondScreenFeature {
                 main: snapshot,
                 cells,
             }
-        });
+        };
+        let lost = window.present(scene_of, &shown_grid.cells);
         if lost {
             // Posted: the window is not torn down inside its own frame.
             let generation = self.generation.get();
@@ -879,7 +955,32 @@ impl SecondWindowEvents for SecondScreenFeature {
         self.post(UiPriority::Normal, move |feature| feature.navigate(delta));
     }
 
+    fn pressed(&self, x: i32, y: i32, ctrl: bool, shift: bool) {
+        self.pressed_cell.set(false);
+        let Some(window) = self.window().filter(|_| self.grid_mode.get()) else {
+            return;
+        };
+        let scale = window.dpi_scale();
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let at = PointD {
+            x: f64::from(x) / scale,
+            y: f64::from(y) / scale,
+        };
+        let painted = Rc::clone(&self.painted_grid.borrow());
+        let Some(cell) = second_grid_hit(&painted, at) else {
+            return;
+        };
+        self.pressed_cell.set(true);
+        let (path, folder) = (cell.path.clone(), painted.folder);
+        self.post(UiPriority::Normal, move |feature| {
+            feature.command(|view_model| view_model.second_grid_click(&path, folder, ctrl, shift));
+        });
+    }
+
     fn double_click(&self) {
+        if self.grid_mode.get() && self.pressed_cell.get() {
+            return;
+        }
         self.post(UiPriority::Normal, |feature| {
             feature.command(MainViewModel::second_screen_toggle_full_screen);
         });
@@ -899,6 +1000,9 @@ impl SecondWindowEvents for SecondScreenFeature {
 
     fn size_changed(&self) {
         self.post(UiPriority::Render, SecondScreenFeature::update_sharpness);
+        if self.grid_mode.get() {
+            self.schedule_grid();
+        }
     }
 }
 
@@ -925,12 +1029,18 @@ impl MainWindowFeature for SecondScreenFeature {
         self.release_renderer();
     }
 
-    fn on_changes(&self, _changes: &ChangeSet) {
+    fn on_changes(&self, changes: &ChangeSet) {
         self.reconcile();
+        let shown = self.grid_mode.get() || !self.grid.borrow().cells.is_empty();
+        if grid_due(!changes.is_empty(), self.grid_missed.take(), shown) {
+            self.schedule_grid();
+        }
     }
 
     fn extra_decode_box(&self) -> Option<DecodeBox> {
-        self.window().and_then(|window| window.decode_box())
+        self.window()
+            .filter(|_| !self.grid_mode.get())
+            .and_then(|window| window.decode_box())
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1018,6 +1128,14 @@ mod tests {
         assert_eq!(life.reconcile(true, true), Step::Nothing);
         assert!(!life.begin_create(true));
         assert!(!life.destroy_due(false));
+    }
+
+    #[test]
+    fn an_empty_change_set_lays_the_grid_out_only_after_a_missed_layout() {
+        assert!(grid_due(true, false, true));
+        assert!(!grid_due(false, false, true));
+        assert!(grid_due(false, true, true));
+        assert!(!grid_due(true, true, false));
     }
 
     #[test]

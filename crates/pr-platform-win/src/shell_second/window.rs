@@ -11,11 +11,12 @@ use pr_app::services::render::text::TextRenderer;
 use pr_app::services::render::{GpuImageCache, PresentResult};
 use pr_app::windowing::fullscreen::FullscreenController;
 use pr_app::windowing::monitor_layout::ScreenRect;
+use pr_app::workspace::panels::filmstrip::Cell as GridCell;
 use pr_core::abstractions::{Log, UiPriority};
 use pr_imaging::decode_types::DecodeBox;
 use pr_imaging::pixels::PixelBuffer;
 
-use super::{SecondFrame, SecondPainter, paint};
+use super::{SecondFrame, SecondPainter, grid, paint};
 use crate::host::contracts::{CancelEventArgs, ShellWindowApi, ShellWindowEvent, WindowMessage, WindowMessageHandler};
 use crate::host::frame_clock::base::HostFrameClock;
 use crate::host::main_window::core::{MainWindowError, UiLocalPoster, WindowImageCache};
@@ -30,7 +31,7 @@ use crate::render::image_cache::upload::{D2dGpuImageCache, DEFAULT_GUTTER, Resou
 use crate::render::surface::{D2dRenderSurface, SurfaceOptions};
 use crate::shell_input::click_counter::ClickCounter;
 use crate::shell_input::handlers::{KeyInputPort, KeyboardMessageHandler};
-use crate::shell_input::native::{self, MK_CONTROL, signed_high_word, signed_low_word};
+use crate::shell_input::native::{self, MK_CONTROL, MK_SHIFT, signed_high_word, signed_low_word};
 use crate::shell_viewing::composer::ScheduleOnUi;
 use crate::shell_viewing::pacer::FramePacer;
 use crate::win32::api::user32;
@@ -93,6 +94,10 @@ pub trait SecondWindowEvents {
     fn paint(&self);
     fn close_requested(&self);
     fn wheel(&self, delta: i32);
+    /// The left button went down at this client pixel.
+    fn pressed(&self, x: i32, y: i32, ctrl: bool, shift: bool);
+    /// The second press of a double click. It comes instead of [`Self::pressed`]: what is under the pointer may have
+    /// moved since the first press.
     fn double_click(&self);
     fn menu_requested(&self);
     /// A move or size loop that moved or resized the window ended.
@@ -154,6 +159,15 @@ impl PointerMessages {
     }
 }
 
+/// A press of the left button with the key state `keys`: a click, or the end of a double click.
+fn deliver_press(events: &dyn SecondWindowEvents, double: bool, (x, y): (i32, i32), keys: i32) {
+    if double {
+        events.double_click();
+    } else {
+        events.pressed(x, y, keys & MK_CONTROL != 0, keys & MK_SHIFT != 0);
+    }
+}
+
 impl WindowMessageHandler for PointerMessages {
     fn try_handle(&self, message: &WindowMessage) -> Option<Lresult> {
         let events = self.events.upgrade()?;
@@ -163,9 +177,9 @@ impl WindowMessageHandler for PointerMessages {
                 Some(0)
             }
             WM_LBUTTONDOWN => {
-                if self.double_click(signed_low_word(message.lparam), signed_high_word(message.lparam)) {
-                    events.double_click();
-                }
+                let (x, y) = (signed_low_word(message.lparam), signed_high_word(message.lparam));
+                let double = self.double_click(x, y);
+                deliver_press(events.as_ref(), double, (x, y), message.wparam as i32);
                 None
             }
             WM_RBUTTONUP => {
@@ -198,6 +212,9 @@ pub struct SecondWindow {
     surface: RefCell<Option<D2dRenderSurface>>,
     cache: RefCell<Option<Rc<WindowImageCache>>>,
     painter: RefCell<Option<Rc<dyn SecondPainter>>>,
+    /// The GPU thumbnails of the grid; `None` leaves its cells without pictures.
+    thumbnails: RefCell<Option<Rc<WindowImageCache>>>,
+    text: Rc<dyn TextRenderer>,
     pacer: RefCell<FramePacer>,
     log: Arc<dyn Log>,
     failed_frames: FailedFrames,
@@ -253,6 +270,13 @@ impl SecondWindow {
                 message: "The GPU image cache could not be created.",
             })
         })?;
+        let thumbnails = grid::thumbnail_cache(Rc::clone(&device));
+        if thumbnails.is_none() {
+            deps.log.error(
+                "The GPU thumbnail cache of the second screen could not be created",
+                None,
+            );
+        }
         device.attach_to_surface(&mut surface);
         let cache = Rc::new(cache);
 
@@ -266,6 +290,7 @@ impl SecondWindow {
         let schedule_on_ui: ScheduleOnUi = Rc::new(move |delay, job| {
             poster.post_after(delay, UiPriority::Background, job);
         });
+        let text = Rc::clone(&deps.text);
         let painter = paint::create(Rc::clone(&cache), deps.clock, invalidate, schedule_on_ui, deps.text);
 
         if let Some(keys) = deps.keys {
@@ -314,6 +339,8 @@ impl SecondWindow {
             surface: RefCell::new(Some(surface)),
             cache: RefCell::new(Some(cache)),
             painter: RefCell::new(Some(painter)),
+            thumbnails: RefCell::new(thumbnails),
+            text,
             pacer: RefCell::new(FramePacer::new()),
             log: deps.log,
             failed_frames: FailedFrames::default(),
@@ -331,6 +358,10 @@ impl SecondWindow {
 
     pub fn client_size_pixels(&self) -> (i32, i32) {
         self.window.client_size_pixels()
+    }
+
+    pub fn client_size_dip(&self) -> SizeD {
+        self.window.client_size_dip()
     }
 
     /// Shows the window without taking the focus.
@@ -402,9 +433,10 @@ impl SecondWindow {
         }
     }
 
-    /// Draws one frame of what `scene` gives for the client size and the scale. Never waits for the monitor: a swap
-    /// chain that is not ready is asked again at the next tick. True, once, when the window cannot draw any more.
-    pub fn present(&self, scene: impl FnOnce(SizeD, f64) -> SecondFrame) -> bool {
+    /// Draws one frame of what `scene` gives for the client size and the scale, then the `cells` of the grid (none
+    /// outside Grid). Never waits for the monitor: a swap chain that is not ready is asked again at the next tick.
+    /// True, once, when the window cannot draw any more.
+    pub fn present(&self, scene: impl FnOnce(SizeD, f64) -> SecondFrame, cells: &[GridCell]) -> bool {
         if self.disposed.get() || self.window.is_destroyed() || self.is_minimised() {
             return false;
         }
@@ -451,7 +483,17 @@ impl SecondWindow {
             }
             surface.set_immediate_present(true);
             match surface.begin_draw_context() {
-                Ok(context) => painter.draw(context, &frame),
+                Ok(context) => {
+                    painter.draw(context, &frame);
+                    let thumbnails = self.thumbnails.borrow().clone();
+                    let waiting = thumbnails.filter(|_| !cells.is_empty()).is_some_and(|thumbnails| {
+                        grid::draw(context, frame.client, cells, thumbnails.as_ref(), self.text.as_ref())
+                    });
+                    if waiting {
+                        // The rest is uploaded by the next frame.
+                        self.window.invalidate();
+                    }
+                }
                 Err(fault) => break 'frame Err(fault),
             }
             surface.end_draw_and_present()
@@ -498,6 +540,8 @@ impl SecondWindow {
             painter.clear();
             painter.dispose();
         }
+        let thumbnails = self.thumbnails.borrow_mut().take();
+        drop(thumbnails);
         let cache = self.cache.borrow_mut().take();
         drop(cache);
         let surface = self
@@ -553,6 +597,34 @@ mod tests {
         assert_eq!(frames.failed(), 1);
         assert_eq!(frames.failed(), 2);
         assert_eq!(frames.failed(), MAX_FAILED_FRAMES);
+    }
+
+    /// Notes the presses it gets; the rest is not used.
+    #[derive(Default)]
+    struct Presses(RefCell<Vec<&'static str>>);
+
+    impl SecondWindowEvents for Presses {
+        fn paint(&self) {}
+        fn close_requested(&self) {}
+        fn wheel(&self, _delta: i32) {}
+        fn pressed(&self, _x: i32, _y: i32, _ctrl: bool, _shift: bool) {
+            self.0.borrow_mut().push("pressed");
+        }
+        fn double_click(&self) {
+            self.0.borrow_mut().push("double");
+        }
+        fn menu_requested(&self) {}
+        fn moved(&self) {}
+        fn displays_changed(&self) {}
+        fn size_changed(&self) {}
+    }
+
+    #[test]
+    fn the_second_press_of_a_double_click_is_not_a_click_of_its_own() {
+        let presses = Presses::default();
+        deliver_press(&presses, false, (10, 20), 0);
+        deliver_press(&presses, true, (10, 20), 0);
+        assert_eq!(*presses.0.borrow(), ["pressed", "double"]);
     }
 
     #[test]

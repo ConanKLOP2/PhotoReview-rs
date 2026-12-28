@@ -140,6 +140,9 @@ struct State {
     missed: HashSet<String>,
     /// Every source had [`Loaded::Nothing`]: not tried again while the photo stays listed.
     failed: HashSet<String>,
+    /// Bytes of each listed thumbnail stored: one that was evicted is loaded again only when it fits beside the
+    /// cells on screen.
+    sizes: HashMap<String, i64>,
     next_ticket: u64,
     jobs: usize,
     full_running: bool,
@@ -219,6 +222,7 @@ impl ThumbnailLoader {
                     busy: HashMap::new(),
                     missed: HashSet::new(),
                     failed: HashSet::new(),
+                    sizes: HashMap::new(),
                     next_ticket: 0,
                     jobs: 0,
                     full_running: false,
@@ -242,6 +246,20 @@ impl ThumbnailLoader {
             state.clear_queues();
             state.wanted_visible.clear();
             let mut seen = HashSet::new();
+            // RAM left beside the cells on screen that are in it or loading. Reloads of evicted cells come out of it:
+            // without the bound, a screen larger than the budget would evict and load for ever.
+            let mut counted = HashSet::new();
+            let mut room = self.budget_bytes;
+            for request in visible {
+                let key = ignore_case_key(&request.path);
+                let bytes = match self.ram.peek(&key) {
+                    Some(thumb) => Some(thumb.pixels.byte_count()),
+                    None => state.sizes.get(&key).copied().filter(|_| state.busy.contains_key(&key)),
+                };
+                if let Some(bytes) = bytes.filter(|_| counted.insert(key)) {
+                    room = room.saturating_sub(bytes);
+                }
+            }
             let cells = visible
                 .iter()
                 .map(|request| (request, true))
@@ -278,9 +296,16 @@ impl ThumbnailLoader {
                     self.ram.remove(&key);
                     state.missed.remove(&key);
                     state.failed.remove(&key);
+                    state.sizes.remove(&key);
                 }
                 if state.failed.contains(&key) || state.busy.contains_key(&key) {
                     continue;
+                }
+                if let Some(&bytes) = state.sizes.get(&key).filter(|_| on_screen) {
+                    if bytes > room {
+                        continue;
+                    }
+                    room -= bytes;
                 }
                 let missed = state.missed.contains(&key);
                 let queue = match (on_screen, missed) {
@@ -297,6 +322,7 @@ impl ThumbnailLoader {
             }
             state.failed.retain(|key| seen.contains(key));
             state.missed.retain(|key| seen.contains(key));
+            state.sizes.retain(|key, _| seen.contains(key));
             state.listed = seen;
         }
         self.kick();
@@ -350,6 +376,7 @@ impl ThumbnailLoader {
                         return false;
                     }
                 }
+                state.sizes.insert(key.clone(), thumb.pixels.byte_count());
                 self.ram.set(key, thumb);
                 true
             }
@@ -373,6 +400,7 @@ impl ThumbnailLoader {
         state.busy.remove(&key);
         state.missed.remove(&key);
         state.failed.remove(&key);
+        state.sizes.remove(&key);
         state.wanted_visible.remove(&key);
         state.listed.remove(&key);
         state.asked.remove(&key);
@@ -394,6 +422,7 @@ impl ThumbnailLoader {
             state.busy.clear();
             state.missed.clear();
             state.failed.clear();
+            state.sizes.clear();
             state.asked.clear();
         }
         self.ram.clear();
