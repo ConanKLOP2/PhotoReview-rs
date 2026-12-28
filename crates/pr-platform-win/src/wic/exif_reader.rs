@@ -20,6 +20,7 @@ use std::ffi::{CStr, c_char};
 use pr_core::catalog::explorer_types::Guid;
 use pr_imaging::exif_query::{self, JPEG_IFD_ROOT, QueryValue, TIFF_IFD_ROOT};
 use pr_imaging::exif_summary::ExifSummary;
+use pr_imaging::gps::{GpsTags, LocationRead};
 use pr_imaging::metadata_reader::ExifRead;
 use pr_imaging::orientation::{self, QueryFailed};
 
@@ -31,6 +32,21 @@ pub const CONTAINER_FORMAT_JPEG: Guid = Guid([
 /// `GUID_ContainerFormatTiff` (wincodec.h) `163bcc30-e2e9-4f0b-961d-a3e9fdb788a3`, in .NET `Guid.ToByteArray()` order.
 pub const CONTAINER_FORMAT_TIFF: Guid = Guid([
     0x30, 0xcc, 0x3b, 0x16, 0xe9, 0xe2, 0x0b, 0x4f, 0x96, 0x1d, 0xa3, 0xe9, 0xfd, 0xb7, 0x88, 0xa3,
+]);
+
+/// `GUID_ContainerFormatHeif` (wincodec.h) `e1e62521-6787-405b-a339-500715b5763f`, in .NET `Guid.ToByteArray()` order.
+pub const CONTAINER_FORMAT_HEIF: Guid = Guid([
+    0x21, 0x25, 0xe6, 0xe1, 0x87, 0x67, 0x5b, 0x40, 0xa3, 0x39, 0x50, 0x07, 0x15, 0xb5, 0x76, 0x3f,
+]);
+
+/// `GUID_ContainerFormatBmp` (wincodec.h) `0af1d87e-fcfe-4188-bdeb-a7906471cbe3`, in .NET `Guid.ToByteArray()` order.
+pub const CONTAINER_FORMAT_BMP: Guid = Guid([
+    0x7e, 0xd8, 0xf1, 0x0a, 0xfe, 0xfc, 0x88, 0x41, 0xbd, 0xeb, 0xa7, 0x90, 0x64, 0x71, 0xcb, 0xe3,
+]);
+
+/// `GUID_ContainerFormatGif` (wincodec.h) `1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5`, in .NET `Guid.ToByteArray()` order.
+pub const CONTAINER_FORMAT_GIF: Guid = Guid([
+    0x01, 0x56, 0x8a, 0x1f, 0x4d, 0x7d, 0xbd, 0x4c, 0x9c, 0x82, 0x1b, 0xc8, 0xd4, 0xee, 0xb9, 0xa5,
 ]);
 
 /// `sizeof(PROPVARIANT)` on x64 (C# `PropVariantSize`).
@@ -472,4 +488,108 @@ pub fn read_frame_exif<F: FrameMetadata>(frame: &F, exif_ifd_root: Option<&str>)
     } else {
         ExifRead::from_summary(read.exif)
     }
+}
+
+// The place of a photo (Rust-only, `pr_imaging::gps`).
+
+/// The EXIF directory of a TIFF frame. Unverified for HEIC: no real HEIC file was tried, so a frame where this path
+/// is missing is [`LocationRead::Failed`], not "no position".
+const LOCATION_IFD_ROOT: &str = "/ifd";
+
+/// `WINCODEC_ERR_PROPERTYNOTFOUND`: the item is not there.
+const PROPERTY_NOT_FOUND: u32 = 0x8898_2F40;
+
+/// The RATIONAL values `(numerator, denominator)` of a `VT_UI8`, or of a `VT_VECTOR | VT_UI8` with at most three
+/// elements (all of them, unlike [`decode_variant`]); empty for anything else.
+pub fn decode_rationals(raw: &[u8; PROP_VARIANT_SIZE], memory: &dyn VariantMemory) -> Vec<(u32, u32)> {
+    const POINTER_WIDTH: usize = std::mem::size_of::<usize>();
+    let at = PROP_VARIANT_DATA_OFFSET;
+    // The masks and shifts make both casts exact: numerator in the low 32 bits, denominator in the high ones.
+    let split = |packed: u64| ((packed & 0xFFFF_FFFF) as u32, (packed >> 32) as u32);
+    let vt = u16::from_le_bytes([raw[0], raw[1]]);
+    if vt == VT_UI8 {
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&raw[at..at + 8]);
+        return vec![split(u64::from_le_bytes(bytes))];
+    }
+    if vt != VT_VECTOR | VT_UI8 {
+        return Vec::new();
+    }
+    let count = i32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]);
+    let mut pointer = [0u8; POINTER_WIDTH];
+    pointer.copy_from_slice(&raw[at + POINTER_WIDTH..at + 2 * POINTER_WIDTH]);
+    let addr = usize::from_le_bytes(pointer);
+    let Ok(count @ 1..=3) = usize::try_from(count) else {
+        return Vec::new();
+    };
+    if addr == 0 {
+        return Vec::new();
+    }
+    (0..count)
+        .map(|index| split(memory.u64_at(addr.wrapping_add(index * 8))))
+        .collect()
+}
+
+/// One query: `Ok(None)` for a missing item, `Err` for any other failure.
+fn query_location<R: MetadataQueryReader, T>(
+    reader: &R,
+    name: &str,
+    decode: impl FnOnce(&[u8; PROP_VARIANT_SIZE], &dyn VariantMemory) -> T,
+) -> Result<Option<T>, &'static str> {
+    let mut variant = PropVariant::zeroed();
+    let hr = reader.get_metadata_by_name(name, &mut variant);
+    let value = if hr >= 0 {
+        // SAFETY: the addresses inside `variant` come only from the query that just succeeded and are decoded BEFORE
+        // `clear` below; `decode` cannot return a borrow of the memory, so nothing outlives the buffer.
+        let memory = unsafe { RawMemory::new() };
+        Ok(Some(decode(variant.as_bytes(), &memory)))
+    } else if hr as u32 == PROPERTY_NOT_FOUND {
+        // intentional `as u32` above: the HRESULT bit pattern.
+        Ok(None)
+    } else {
+        Err("metadata query failed")
+    };
+    variant.clear();
+    value
+}
+
+fn gps_location<R: MetadataQueryReader>(reader: &R) -> Result<LocationRead, &'static str> {
+    if query_location(reader, LOCATION_IFD_ROOT, |_, _| ())?.is_none() {
+        return Err("no EXIF directory at the expected path");
+    }
+    let letter = |raw: &[u8; PROP_VARIANT_SIZE], memory: &dyn VariantMemory| match decode_variant(raw, memory) {
+        Some(QueryValue::Text(text)) => text.bytes().next().unwrap_or(0),
+        _ => 0,
+    };
+    let byte = |raw: &[u8; PROP_VARIANT_SIZE], memory: &dyn VariantMemory| match decode_variant(raw, memory) {
+        Some(QueryValue::U8(value)) => value,
+        _ => u8::MAX,
+    };
+    let tags = GpsTags {
+        latitude_ref: query_location(reader, "/ifd/gps/{ushort=1}", letter)?,
+        latitude: query_location(reader, "/ifd/gps/{ushort=2}", decode_rationals)?,
+        longitude_ref: query_location(reader, "/ifd/gps/{ushort=3}", letter)?,
+        longitude: query_location(reader, "/ifd/gps/{ushort=4}", decode_rationals)?,
+        altitude_ref: query_location(reader, "/ifd/gps/{ushort=5}", byte)?,
+        altitude: query_location(reader, "/ifd/gps/{ushort=6}", decode_rationals)?,
+    };
+    Ok(tags.location())
+}
+
+/// The position in the metadata of a TIFF or HEIC frame. BMP and GIF carry none ([`LocationRead::Absent`]); any other
+/// container may hold one that is not read here ([`LocationRead::Failed`]).
+pub fn read_frame_location<F: FrameMetadata, D: DecoderContainer>(frame: &F, decoder: &D) -> LocationRead {
+    let Ok(container) = decoder.container_format() else {
+        return LocationRead::Failed("unknown container");
+    };
+    if container == CONTAINER_FORMAT_BMP || container == CONTAINER_FORMAT_GIF {
+        return LocationRead::Absent;
+    }
+    if container != CONTAINER_FORMAT_TIFF && container != CONTAINER_FORMAT_HEIF {
+        return LocationRead::Failed("format not read");
+    }
+    let Ok(reader) = frame.metadata_query_reader() else {
+        return LocationRead::Failed("no metadata reader");
+    };
+    gps_location(&reader).unwrap_or_else(LocationRead::Failed)
 }

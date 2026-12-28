@@ -111,6 +111,7 @@ mod m5_checker_skip_ws_killers;
 mod m5_perf_sha256_killers;
 mod metadata_crs;
 mod metadata_folder_sidecars;
+mod metadata_gps;
 mod metadata_jpeg_writer;
 mod metadata_keyword_writer;
 mod metadata_keywords;

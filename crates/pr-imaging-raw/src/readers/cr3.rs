@@ -132,6 +132,31 @@ impl RawContainerReader for Cr3ContainerReader {
     }
 }
 
+/// Rust only: the payload of `moov/uuid/CMT4` as `(offset, length)`, a standalone TIFF whose IFD0 is the GPS IFD.
+/// `Ok(None)` when the Canon box has no `CMT4`. Not part of [`RawContainerInfo`], which C# pins.
+///
+/// # Errors
+/// The source refused a read, or no Canon metadata box was found.
+pub fn find_gps_block(source: &mut dyn RawHeaderSource) -> Result<Option<(i64, i64)>, RawHeaderError> {
+    let mut offset: i64 = 0;
+    while offset <= source.length() - 8 {
+        let Some(b) = bmff::try_read_box(source, offset, None)? else {
+            break;
+        };
+        if b.box_type == "moov" {
+            for child in bmff::read_child_boxes(source, &b, 0)? {
+                if child.uuid != Some(CANON_MOOV_UUID) {
+                    continue;
+                }
+                let boxes = bmff::read_child_boxes(source, &child, 0)?;
+                return Ok(first_child_of_type(&boxes, "CMT4").map(|cmt4| (cmt4.payload_offset, cmt4.payload_size)));
+            }
+        }
+        offset += b.total_size;
+    }
+    Err(RawHeaderError::invalid_data("CR3 has no Canon metadata box."))
+}
+
 /// The C# `ref` parameters (`orientation`, `sensorWidth`, `sensorHeight`) plus the two collections the parse helpers fill.
 #[derive(Debug)]
 struct ReadState {
