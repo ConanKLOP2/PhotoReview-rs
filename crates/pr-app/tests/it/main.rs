@@ -100,6 +100,7 @@ mod glide_frame_clock;
 mod golden_gestures;
 mod golden_info_overlay;
 mod histogram;
+mod import_vm;
 mod import_warnings;
 mod input_frame_clock;
 mod input_key_mapping;

@@ -941,6 +941,8 @@ pub struct EnvOptions {
     pub raw_full_decoder: Option<Arc<dyn ImageDecoder>>,
     /// Replaces the sibling navigator's "RAW support enabled" getter (a getter that panics makes the sibling search jobs panic).
     pub sibling_raw_getter: Option<pr_app::coordinators::sibling_navigator::SettingGetter>,
+    /// The log drops everything, as with the default settings.
+    pub log_disabled: bool,
 }
 
 impl Default for EnvOptions {
@@ -961,6 +963,7 @@ impl Default for EnvOptions {
             vietnamese: false,
             raw_full_decoder: None,
             sibling_raw_getter: None,
+            log_disabled: false,
         }
     }
 }
@@ -1085,7 +1088,7 @@ impl MainEnv {
         std::fs::create_dir_all(&photos).unwrap_or_else(|error| panic!("create photos: {error}"));
         let paths = AppPaths::new(&root.join("appdata"), None, false);
         let fs: Arc<dyn FileSystem> = Arc::new(PhysicalFileSystem);
-        let log = Arc::new(RecordingLog::new());
+        let log = Arc::new(RecordingLog::with_enabled(!options.log_disabled));
         let log_dyn: Arc<dyn Log> = log.clone();
 
         let store = Arc::new(SettingsStore::new(
