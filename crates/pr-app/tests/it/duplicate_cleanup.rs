@@ -1993,3 +1993,31 @@ fn a_repeated_check_reads_the_prefix_of_changed_files_only() {
     assert_eq!(*rig.hasher.calls.lock().unwrap(), vec!["b (1).jpg", "c (1).jpg"]);
     assert_eq!(rig.recycled_paths(), vec![p("c (1).jpg")]);
 }
+
+#[test]
+fn videos_are_not_hashed_or_recycled_and_the_status_says_how_many() {
+    let mut rig = Rig::new(Options::default());
+    rig.load(&["a.jpg", "a (1).jpg", "clip.mp4", "clip (1).mp4"]);
+
+    assert_eq!(rig.run_batch(true), DuplicateCleanupStep::Pending);
+    assert_eq!(rig.reload_finished(true), DuplicateCleanupStep::Done);
+
+    assert_eq!(rig.recycled_paths(), [p("a (1).jpg")]);
+    let hashed = rig.hasher.calls.lock().unwrap().clone();
+    assert_eq!(hashed, ["a.jpg", "a (1).jpg"]);
+    let status = rig.sink.last().expect("a status");
+    assert!(status.ends_with("2 videos were not compared."), "{status}");
+}
+
+#[test]
+fn a_list_of_videos_only_reads_nothing() {
+    let mut rig = Rig::new(Options::default());
+    rig.load(&["clip.mp4", "clip (1).mp4"]);
+
+    assert_eq!(rig.run_batch(true), DuplicateCleanupStep::Done);
+
+    assert_eq!(rig.hasher.calls(), 0);
+    assert_eq!(rig.fs.count(FsOp::OpenRead), 0);
+    let status = rig.sink.last().expect("a status");
+    assert!(status.ends_with("2 videos were not compared."), "{status}");
+}

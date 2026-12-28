@@ -866,17 +866,25 @@ impl ImagePresenter {
             return;
         }
         let backwards = previous.is_some_and(|previous| catalog.index_of(previous) > index);
-        let next = if backwards {
-            index.checked_sub(1)
-        } else {
-            index.checked_add(1)
+        let step = |at: i32| {
+            if backwards {
+                at.checked_sub(1)
+            } else {
+                at.checked_add(1)
+            }
         };
-        let slot = next
+        let mut next = step(index);
+        while let Some(slot) = next
             .and_then(|next| usize::try_from(next).ok())
-            .filter(|slot| *slot < catalog.count());
-        // Rust-only: a video has no edit, and looking one up would read it.
-        if let Some(slot) = slot.filter(|slot| !is_video_path(catalog.path_at(*slot))) {
-            self.develop.prefetch(catalog.path_at(slot));
+            .filter(|slot| *slot < catalog.count())
+        {
+            // A video has no edit, and looking one up would read the file.
+            let path = catalog.path_at(slot);
+            if !is_video_path(path) {
+                self.develop.prefetch(path);
+                break;
+            }
+            next = next.and_then(step);
         }
     }
 }

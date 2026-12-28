@@ -713,6 +713,26 @@ fn present_compare_with_different_hashes_shows_the_different_hash_text() {
     );
 }
 
+// Rust-only: Compare never shows a video, so two videos of the same length are never read for a hash.
+#[test]
+fn present_compare_of_two_videos_hashes_nothing() {
+    let hasher = ScriptHasher::new(|_| Ok("SAME".to_owned()));
+    let mut f = PresenterFixture::with_options(
+        SizedDecoder::new(),
+        &["clip.mp4", "clip (1).mp4"],
+        FixtureOptions {
+            hasher: Some(Arc::clone(&hasher) as _),
+            ..FixtureOptions::default()
+        },
+    );
+    f.settings.compare_hash_enabled = true;
+
+    present(&mut f, 0);
+
+    assert_eq!(hasher.calls(), 0);
+    assert!(!f.presenter.is_compare_visible());
+}
+
 // New test (contract note 2, T3): exactly one RAW member (a JPEG+RAW capture) never hashes: the hash text is "different" without reading any file.
 #[test]
 fn present_compare_with_exactly_one_raw_member_skips_both_hashes() {

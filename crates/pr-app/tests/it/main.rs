@@ -264,6 +264,7 @@ mod verify_w8_01c_zero;
 mod verify_w8_05f;
 mod verify_w8_06b;
 mod verify_w8_16a_scaling;
+mod video_caches;
 mod video_contract;
 mod video_controller;
 mod video_controls;

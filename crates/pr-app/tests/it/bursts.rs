@@ -296,6 +296,25 @@ fn the_read_reports_progress_counts_failures_and_stops_when_cancelled() {
     );
 }
 
+#[test]
+fn videos_are_not_read_and_make_no_run() {
+    let source = Source::default();
+    lock(&source.shots)
+        .extend([("a.mp4", 0), ("b.MOV", 1), ("c.jpg", 100)].map(|(name, seconds)| (name.to_owned(), ("X", seconds))));
+    let photos: Vec<BurstPhoto> = ["a.mp4", "b.MOV", "c.jpg"]
+        .map(|path| BurstPhoto {
+            path: path.to_owned(),
+            ..BurstPhoto::default()
+        })
+        .into();
+    let renames = Mutex::default();
+    let found = read_bursts(&source, &Idle, photos, &renames, &CancelToken::new(), &mut |_| {}).expect("not cancelled");
+    assert!(found.grouped.runs.is_empty());
+    assert_eq!(found.grouped.without_time, 0);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 1);
+    assert_eq!(found.photos.len(), 1);
+}
+
 struct Rig {
     env: MainEnv,
     source: Arc<Source>,

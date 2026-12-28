@@ -11,7 +11,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pr_core::abstractions::{Log, MemoryProbe};
-use pr_core::catalog::types::CatalogEntry;
+use pr_core::catalog::types::{CatalogEntry, is_video_path};
 use pr_core::diagnostics::perf::PhotoReviewPerf;
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
@@ -252,6 +252,8 @@ pub struct RunQueue {
     /// The entries snapshot this run iterates (C# `CatalogEntry[] entries`, taken when the run started). Identity
     /// (`Arc::ptr_eq`) feeds [`FolderEstimateCache`].
     entries: Arc<[CatalogEntry]>,
+    /// Rust-only: the indices of the videos in `entries`, ascending. They are never preloaded.
+    videos: Vec<i32>,
     /// C# `workers = _workerCount` (the batch-yield size; NOT the per-pass limit).
     workers: i32,
     /// Paths in flight plus paths whose preload failed, by `pr_core::text::ignore_case_key` (C# `HashSet<string>` with
@@ -296,8 +298,15 @@ impl RunQueue {
     /// `seen_calibrated = false`, `seen_whole_folder = false`, `order_center = 0`, no order, nothing queued, headroom
     /// never probed, not paused.
     pub fn new(entries: Arc<[CatalogEntry]>, workers: i32) -> Self {
+        let videos = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| is_video_path(entry.path()))
+            .filter_map(|(index, _)| i32::try_from(index).ok())
+            .collect();
         Self {
             entries,
+            videos,
             workers,
             queued: HashSet::new(),
             seen_version: -1,
@@ -389,6 +398,24 @@ impl RunQueue {
             ));
         }
         let count = i32::try_from(self.entries.len()).unwrap_or(i32::MAX);
+        // Rust-only: with videos, the window and the order are counted over the photos (and the current entry), so that
+        // they step over the videos. `position` and `places` stand for `center` and `count` there.
+        let listed: Option<Vec<i32>> = (!self.videos.is_empty()).then(|| {
+            (0..count)
+                .filter(|index| *index == center || self.videos.binary_search(index).is_err())
+                .collect()
+        });
+        let (position, places) = match &listed {
+            Some(listed) => (
+                listed
+                    .binary_search(&center)
+                    .ok()
+                    .and_then(|position| i32::try_from(position).ok())
+                    .unwrap_or(-1),
+                i32::try_from(listed.len()).unwrap_or(i32::MAX),
+            ),
+            None => (center, count),
+        };
         let (window, lead, ahead_limit) = match self.low_resource_budget {
             None => {
                 let window = ctx.options.window;
@@ -402,16 +429,17 @@ impl RunQueue {
                             && window.forward >= 0
                             && window.backward >= 0 =>
                     {
-                        let (fitted, ahead_limit) = fit_to_cache(window, shape, center, count, mean, capacity);
+                        let (fitted, ahead_limit) = fit_to_cache(window, shape, position, places, mean, capacity);
                         (fitted, shape.lead, ahead_limit)
                     }
                     _ => (window, shape.lead, i32::MAX),
                 }
             }
             Some(budget) => {
-                let mean = measured
-                    .filter(|value| *value > 0.0)
-                    .unwrap_or_else(|| estimated as f64 / self.entries.len().max(1) as f64);
+                let mean = measured.filter(|value| *value > 0.0).unwrap_or_else(|| {
+                    let photos = self.entries.len().saturating_sub(self.videos.len());
+                    estimated as f64 / photos.max(1) as f64
+                });
                 let window = PreloadWindow::new(
                     ctx.options.window.forward.min(LOW_RESOURCE_WINDOW.forward),
                     ctx.options.window.backward.min(LOW_RESOURCE_WINDOW.backward),
@@ -425,8 +453,14 @@ impl RunQueue {
                 (window, lead, i32::MAX)
             }
         };
-        let mut order = build_preload_order(center, count, whole_folder, shape.direction, lead, window);
-        keep_ahead(&mut order, center, shape.direction, ahead_limit);
+        let mut order = build_preload_order(position, places, whole_folder, shape.direction, lead, window);
+        keep_ahead(&mut order, position, shape.direction, ahead_limit);
+        if let Some(listed) = &listed {
+            order = order
+                .iter()
+                .filter_map(|&position| listed.get(usize::try_from(position).ok()?).copied())
+                .collect();
+        }
         self.order = Some(order.into_iter());
         self.seen_version = inputs.version;
         self.seen_shape = shape;
@@ -477,7 +511,7 @@ impl RunQueue {
                 return Ok(QueueStep::Canceled);
             }
             // 3. Only the window is examined on the caller's thread.
-            if on_caller_thread && !in_preload_window(index, self.order_center, self.seen_shape, window) {
+            if on_caller_thread && !self.in_window(index, window) {
                 self.pending = Some(index);
                 return Ok(QueueStep::LeaveCallerThread);
             }
@@ -498,7 +532,7 @@ impl RunQueue {
         // 5. Whole folder: beyond the window, stop once the cache is nearly full.
         if self.seen_whole_folder
             && fill_limit_reached(ctx.target.cache_bytes(), options.full_folder_threshold_bytes)
-            && !in_preload_window(index, self.order_center, self.seen_shape, window)
+            && !self.in_window(index, window)
         {
             return Ok(QueueStep::FillLimitStop);
         }
@@ -551,6 +585,18 @@ impl RunQueue {
             key,
             batch_yield,
         }))
+    }
+
+    /// [`in_preload_window`] around the order's centre, counted like the order: without the videos.
+    fn in_window(&self, index: i32, window: PreloadWindow) -> bool {
+        let center = self.order_center;
+        let position = |of: i32| {
+            let before = self.videos.partition_point(|&video| video < of);
+            let kept = center < of && self.videos.binary_search(&center).is_ok();
+            of.wrapping_sub(i32::try_from(before).unwrap_or(i32::MAX))
+                .wrapping_add(i32::from(kept))
+        };
+        in_preload_window(position(index), position(center), self.seen_shape, window)
     }
 
     /// The pause line and the perf event of step 4. The memory snapshot is a syscall in production: taken only when
@@ -621,7 +667,16 @@ impl RunQueue {
     /// `target_box()` of `target.get_current_cache_key(&entries[center])` (no stat: the scan's metadata); `Err(Io)` =>
     /// `UNBOUNDED` (no log); `Err(Other)` => `Err(QueueError)`.
     fn current_box(&self, ctx: &QueueContext<'_>, center: i32) -> Result<DecodeBox, QueueError> {
-        let Some(entry) = usize::try_from(center).ok().and_then(|i| self.entries.get(i)) else {
+        let Some(at) = usize::try_from(center).ok().filter(|&i| i < self.entries.len()) else {
+            return Ok(DecodeBox::UNBOUNDED);
+        };
+        // Rust-only: no key is made for a video; the nearest photo gives the box.
+        let (before, from) = self.entries.split_at(at);
+        let Some(entry) = from
+            .iter()
+            .chain(before.iter().rev())
+            .find(|entry| !is_video_path(entry.path()))
+        else {
             return Ok(DecodeBox::UNBOUNDED);
         };
         match ctx.target.get_current_cache_key(entry) {
