@@ -26,7 +26,10 @@ The models run in `PhotoReviewAi.exe` with ONNX Runtime and DirectML, not in the
 - The process is born inside a kill-on-close job object, inherits three pipe handles only, gets a minimal environment with
   `ORT_DISABLE_TELEMETRY=1`, runs below normal priority without a window, and every wait on it is bounded. It opens a
   model only after its SHA-256 matches, and writes no picture data.
-- Only noise reduction uses the graphics card; the other models are refused by it or crash on it. A lost device or
+- Export enlarge (2x or 4x) also tries the graphics card and redoes the whole picture on the processor if that fails
+  (measured 2026-12-28, one 320 pixel tile: 0.054 s on an RTX 2080, 1.25 s on the processor); it never writes
+  `ai-state.json` and remembers a lost card only until the program ends.
+- Of the other tools, only noise reduction uses the graphics card; the other models are refused by it or crash on it. A lost device or
   timeout on the card is first asked again in a fresh worker. If the card still fails (lost device, crash, timeout,
   unusable answer), the job is run once on the processor and the card with its driver is noted in `ai-state.json` until
   the driver changes.
