@@ -142,7 +142,9 @@ pub(crate) use range_map::HeldRangeMap;
 pub use rating::NamedApply;
 pub use removal::{FillInput, RemovalValue, removal_raw_moved};
 pub use searches::{DraftView, FoundRow, RuleField, SearchAction, SearchDone, SearchRow, SearchesEvent, SearchesView};
-pub use second_screen::{SecondKeyPolicy, SecondScreenContent, SecondScreenEvent, SecondScreenStore, SecondScreenView};
+pub use second_screen::{
+    SecondKeyPolicy, SecondScreenContent, SecondScreenEvent, SecondScreenStore, SecondScreenView, second_grid_hit,
+};
 pub use selection::SelectKind;
 pub use slideshow::{KeepAwake, SlideTimer, SlideshowEvent, SlideshowSettings, SlideshowStore};
 pub use stacks::StacksEvent;

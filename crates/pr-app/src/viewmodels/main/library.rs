@@ -767,6 +767,8 @@ impl MainViewModel {
         }
         // The cells show what was read; label names colour all of them.
         result.workspace |= (shown || new_names) && self.workspace_cells_shown();
+        // The grid of the second window shows badges in Classic too.
+        result.features |= (shown || new_names) && self.second_cells_shown();
         result
     }
 

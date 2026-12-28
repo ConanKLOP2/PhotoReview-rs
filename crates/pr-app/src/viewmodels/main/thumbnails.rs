@@ -17,6 +17,8 @@
 //!   The copied photos a job finds get their entries in one write after its lookups.
 //! - A RAW developed from its sensor data is drawn from the developed picture made in this session. Without one its
 //!   cell keeps the preview and says "RAW pending": decoding for every thumbnail costs too much.
+//! - The grid of the second window wants cells of its own ([`MainViewModel::want_second_thumbnails`]); everything above
+//!   works on the union of both lists, the main window's first.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -178,6 +180,11 @@ pub(super) struct ThumbnailState {
     delay: Option<CellDelay>,
     /// The folder load the loader holds pictures of.
     folder: Option<i64>,
+    /// The cells of the main window, and of the next screen.
+    main: (Vec<ThumbRequest>, Vec<ThumbRequest>),
+    /// The same of the grid of the second window.
+    second: (Vec<ThumbRequest>, Vec<ThumbRequest>),
+    /// The union of `main` and `second`, which the loader, the badges and the edits work on.
     visible: Vec<ThumbRequest>,
     ahead: Vec<ThumbRequest>,
     /// Counts the changes of `visible`.
@@ -227,6 +234,36 @@ impl MainViewModel {
         if self.is_closed {
             return;
         }
+        self.workspace.thumbnails.main = (visible, ahead);
+        self.apply_thumbnail_wants();
+    }
+
+    /// The same for the grid of the second window; both empty when it is not shown. Its cells are kept beside those of
+    /// [`Self::want_thumbnails`], in every layout.
+    pub fn want_second_thumbnails(&mut self, visible: Vec<ThumbRequest>, ahead: Vec<ThumbRequest>) {
+        if self.is_closed {
+            return;
+        }
+        self.workspace.thumbnails.second = (visible, ahead);
+        self.apply_thumbnail_wants();
+    }
+
+    /// The grid of the second window is gone: only the cells of the main window are wanted.
+    pub(super) fn clear_second_thumbnails(&mut self) {
+        let second = &self.workspace.thumbnails.second;
+        if !second.0.is_empty() || !second.1.is_empty() {
+            self.want_second_thumbnails(Vec::new(), Vec::new());
+        }
+    }
+
+    /// The grid of the second window has cells.
+    pub(super) fn second_cells_shown(&self) -> bool {
+        !self.workspace.thumbnails.second.0.is_empty()
+    }
+
+    fn apply_thumbnail_wants(&mut self) {
+        let state = &self.workspace.thumbnails;
+        let (visible, ahead) = union_requests(&state.main, &state.second);
         let none = visible.is_empty() && ahead.is_empty();
         if self.workspace.thumbnails.loader.is_none() {
             if none {
@@ -652,7 +689,8 @@ impl MainViewModel {
 
     /// Cells are on screen.
     pub(super) fn workspace_cells_shown(&self) -> bool {
-        self.workspace_layout_on() && !self.workspace.thumbnails.visible.is_empty()
+        let state = &self.workspace.thumbnails;
+        self.workspace_layout_on() && !state.visible.is_empty() && !state.main.0.is_empty()
     }
 
     /// One of the cells on screen shows `photo`.
@@ -797,5 +835,58 @@ impl MainViewModel {
             }
         }
         ChangeSet::default()
+    }
+}
+
+/// Both lists, `main` first: each photo once and nothing ahead that is on screen. Without second cells `main` stays as
+/// it is.
+fn union_requests(
+    main: &(Vec<ThumbRequest>, Vec<ThumbRequest>),
+    second: &(Vec<ThumbRequest>, Vec<ThumbRequest>),
+) -> (Vec<ThumbRequest>, Vec<ThumbRequest>) {
+    if second.0.is_empty() && second.1.is_empty() {
+        return main.clone();
+    }
+    let mut seen = HashSet::new();
+    let mut once = |first: &[ThumbRequest], then: &[ThumbRequest]| -> Vec<ThumbRequest> {
+        first
+            .iter()
+            .chain(then)
+            .filter(|request| seen.insert(ignore_case_key(&request.path)))
+            .cloned()
+            .collect()
+    };
+    let visible = once(&main.0, &second.0);
+    let ahead = once(&main.1, &second.1);
+    (visible, ahead)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn requests(paths: &[&str]) -> Vec<ThumbRequest> {
+        paths
+            .iter()
+            .map(|path| ThumbRequest {
+                path: (*path).to_owned(),
+                stat: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_union_lists_each_photo_once_with_the_main_cells_first() {
+        let main = (requests(&["b", "a"]), requests(&["c", "d"]));
+        let second = (requests(&["A", "c", "e"]), requests(&["d", "B", "f"]));
+        let (visible, ahead) = union_requests(&main, &second);
+        assert_eq!(visible, requests(&["b", "a", "c", "e"]));
+        assert_eq!(ahead, requests(&["d", "f"]));
+    }
+
+    #[test]
+    fn without_second_cells_the_main_requests_stay_as_they_are() {
+        let main = (requests(&["a", "a"]), requests(&["a"]));
+        assert_eq!(union_requests(&main, &(Vec::new(), Vec::new())), main);
     }
 }

@@ -14,17 +14,22 @@ use pr_core::text::eq_ignore_case;
 use pr_imaging::decode_types::PlatformImage;
 
 use super::features::FeatureEvent;
+use super::selection::SelectKind;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::feature_keys::{FeatureKey, FeatureKeySet};
 use crate::input::key_id::KeyId;
-use crate::input::primitives::KeyModifiers;
+use crate::input::primitives::{KeyModifiers, PointD, RectD, SizeD};
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::input::shortcut_router::{RouteState, ShortcutRouter};
 use crate::localization::second_screen_texts as texts;
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 use crate::overlay::metadata_badge::badge_text;
 use crate::windowing::monitor_layout::ScreenRect;
+use crate::workspace::interact::{WHEEL_NOTCH, WHEEL_SCROLL_DIP};
+use crate::workspace::panels::ShellSnapshot;
+use crate::workspace::panels::filmstrip::Cell;
+use crate::workspace::panels::grid;
 
 /// Start of every menu id of this feature.
 const MENU_ID: &str = "Feature.SecondScreen";
@@ -46,6 +51,37 @@ struct LockedPicture {
     marks: String,
 }
 
+/// The scroll of the grid of the second window.
+#[derive(Debug, Default)]
+struct SecondGrid {
+    scroll: f64,
+    /// What the current photo was last scrolled to for; a scroll by the user stays until that changes.
+    followed: Option<grid::Followed>,
+}
+
+impl SecondGrid {
+    /// The scroll offset for the grid of `count` photos as `key` says, with the current photo revealed when due.
+    fn arrange(&mut self, area: RectD, count: usize, key: grid::Followed, current: Option<usize>) -> f64 {
+        let geometry = grid::geometry(area, count, key.cell_dip());
+        if self.followed != Some(key) {
+            self.followed = Some(key);
+            if let Some(current) = current {
+                self.scroll = geometry.reveal(current, self.scroll);
+            }
+        }
+        self.scroll = self.scroll.clamp(0.0, geometry.max_scroll());
+        self.scroll
+    }
+}
+
+/// The cell of the painted grid under `at` (DIP of the second window).
+pub fn second_grid_hit(painted: &grid::Snapshot, at: PointD) -> Option<&Cell> {
+    painted.cells.iter().find(|cell| {
+        let rect = cell.rect;
+        at.x >= rect.x && at.x < rect.right() && at.y >= rect.y && at.y < rect.bottom()
+    })
+}
+
 #[derive(Default)]
 pub(super) struct SecondScreenState {
     store: Option<Arc<dyn SecondScreenStore>>,
@@ -57,6 +93,7 @@ pub(super) struct SecondScreenState {
     saved: SecondScreenSettings,
     saving: bool,
     lock: Option<LockedPicture>,
+    grid: SecondGrid,
     /// What the shell did with the open window, when that is not the preference. Never stored.
     shown_full: Option<bool>,
     /// The catalog version at which the locked photo was last seen in the list.
@@ -296,6 +333,7 @@ impl MainViewModel {
         ) {
             state.settings.mode = SecondScreenMode::Loupe;
         }
+        self.leave_second_grid();
         self.save_second_screen();
         repaint()
     }
@@ -369,6 +407,63 @@ impl MainViewModel {
             .into_iter()
             .next()
             .map_or_else(Vec::new, |menu| menu.children)
+    }
+
+    /// The grid over a client of `area` DIP: only the cells on screen, whose thumbnails and badges are asked for. Empty,
+    /// and nothing asked, unless the open window is in Grid mode with photos.
+    pub fn second_grid_layout(&mut self, area: SizeD) -> grid::Snapshot {
+        let settings = &self.features.second_screen.settings;
+        let shown = settings.open && settings.mode == SecondScreenMode::Grid;
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: area.width,
+            height: area.height,
+        };
+        if !(shown && self.has_images() && area.width > 0.0 && area.height > 0.0) {
+            self.leave_second_grid();
+            return grid::Snapshot::default();
+        }
+        let key = grid::followed(self, area);
+        let count = self.catalog.count();
+        let current = usize::try_from(self.catalog.current_index()).ok();
+        let scroll = self.features.second_screen.grid.arrange(area, count, key, current);
+        let shell = ShellSnapshot {
+            grid_area: area,
+            grid_scroll: scroll,
+            ..ShellSnapshot::default()
+        };
+        let snapshot = grid::read(self, &shell);
+        let (visible, ahead) = snapshot.requests();
+        self.want_second_thumbnails(visible, ahead);
+        snapshot
+    }
+
+    /// The wheel over the grid: `delta` as Windows gives it, positive away from the user.
+    pub fn second_grid_wheel(&mut self, delta: i32) -> ChangeSet {
+        let grid = &mut self.features.second_screen.grid;
+        // The next layout stops it at the end.
+        grid.scroll = (grid.scroll - f64::from(delta) / f64::from(WHEEL_NOTCH) * WHEEL_SCROLL_DIP).max(0.0);
+        repaint()
+    }
+
+    /// A click on the cell of `path` of folder load `folder_epoch`: the photo is shown, in every layout. With Ctrl or
+    /// Shift it is selected where the main window selects.
+    pub fn second_grid_click(&mut self, path: &str, folder_epoch: i64, ctrl: bool, shift: bool) -> ChangeSet {
+        let kind = if shift {
+            Some(SelectKind::Range)
+        } else {
+            ctrl.then_some(SelectKind::Toggle)
+        };
+        match kind {
+            Some(kind) if self.can_select() => self.select_photo(path, folder_epoch, kind),
+            _ => self.show_photo(path, folder_epoch),
+        }
+    }
+
+    fn leave_second_grid(&mut self) {
+        self.features.second_screen.grid = SecondGrid::default();
+        self.clear_second_thumbnails();
     }
 
     /// What the second window does with `command`.
@@ -504,6 +599,9 @@ impl MainViewModel {
             }
         }
         self.features.second_screen.settings.mode = mode;
+        if mode != SecondScreenMode::Grid {
+            self.leave_second_grid();
+        }
         self.save_second_screen();
         repaint()
     }
@@ -766,6 +864,7 @@ impl MainViewModel {
     pub(super) fn second_screen_close(&mut self) {
         self.features.second_screen.lock = None;
         self.features.second_screen.shown_full = None;
+        self.leave_second_grid();
     }
 
     /// Esc: true when this call stopped something.

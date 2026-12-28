@@ -78,6 +78,13 @@ pub struct Followed {
     cell: u16,
 }
 
+impl Followed {
+    /// The cell size it was made with, DIP.
+    pub fn cell_dip(self) -> u16 {
+        self.cell
+    }
+}
+
 /// The grid of `count` photos in `area`.
 pub fn geometry(area: RectD, count: usize, cell_dip: u16) -> GridGeometry {
     GridGeometry::new(
