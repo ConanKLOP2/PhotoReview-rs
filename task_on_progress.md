@@ -10,7 +10,7 @@ Keep this file under about 10 KB; cut old status lines (git history keeps them).
 4. Some workflow agents are refused `gh pr merge`, branch deletion or publish commands by the permission classifier; the main session then pushes and opens the PR (rules: `tools/autopilot/README.md`).
 5. Before planning a unit run `git fetch` and `git log origin/master`: a unit already there is done.
 
-## Current state (2026-12-27)
+## Current state (2026-12-28)
 
 - C# spec baseline: see the first line of [`docs/SYNC-LEDGER.md`](docs/SYNC-LEDGER.md). Last merged work: C# sync #795, #797..#801; tests and CI #802..#807; P-467 item 2 #808; `codex-sched.sh` locks #809.
 - `tools/autopilot/test/pipeline-selftest.sh` (Windows only, not in CI): 127 ok, 2 FAIL (`W8-90j` red-test fixup scenario) on `master` f2260ea9, 2026-12-04. Not diagnosed.
@@ -29,6 +29,12 @@ Keep this file under about 10 KB; cut old status lines (git history keeps them).
 - 2026-12-27 assistant access (MCP, [guide](docs/ASSISTANT-ACCESS.md), P-573..P-577, P-584, P-586, P-587): in the release workflow, staging and packing; the real exe was driven over stdio by a small test client on temporary photos. Panel looked at only in Vietnamese at 1400x860, 100 %. Not verified: no Claude client connected, release workflow not run ([owner check](docs/RELEASING.md#assistant-server)).
 - 2026-12-27 photo analysis through the Claude API ([guide](docs/PHOTO-ANALYSIS.md), P-578..P-583, P-585, P-588, P-589). Panel looked at only in Vietnamese at 1400x860, 100 %. Not verified: no request with a valid key, cost estimates never compared with a bill ([owner checks](docs/RELEASING.md#photo-analysis)).
 - 2026-12-27 assistant and analysis round: conditional text writes, suggested titles and captions, month limit, bursts ([ADR](docs/adr/ADR-D-2026-12-27-bursts.md)), stored descriptions, titles and captions, change log and Undo, MCP prompts. Written without a local build (CI compiles and tests). Not verified: no valid API key used, no Claude client connected, new panels not looked at ([owner checks](docs/RELEASING.md#assistant-server)).
+- 2026-12-28 round of the second screen, stacks, slideshow, print, book, gallery, import, follow, backup, video, people, upscale, proof, calibration, DCP, DNG, HDR and places: #1223..#1277, then the camera profile (DCP) choice and the upscale model listing; fixes before it #1218..#1222. Rows `D-*` at the end of `docs/PARITY.md`, P-605..P-622. Nothing tried on hardware or looked at by eye ([owner checks](docs/RELEASING.md#owner-checks-of-the-second-screen-output-video-and-colour-round)). The upscale model is not published (the owner decides after trying it). Ignored native unit tests under `src/` (video player) run in no CI job.
+- Audit of that round (four findings from reading code): fixed by the change of branch `fix/round-audit`, none left open:
+  - fixed: closing the window did not wait for pending writes of `stacks.json` and of people renames, merges or rejects.
+  - fixed: import wrote full photo paths to the log.
+  - fixed: the web gallery and proof profile dialogs opened over a running slideshow.
+  - fixed: paste undo could run beside a heavy job.
 - Never verified by a person, for all of it: real camera RAW and DNG files, any result opened in Lightroom Classic, 150 % and 200 % scaling, network drives, real photos for the slider strengths.
 - Owner: check US patent 8,340,461 before a commercial release (haze removal; Google Patents says expired, not checked at the USPTO).
 

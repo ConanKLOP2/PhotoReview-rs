@@ -59,6 +59,24 @@ The release holds the AI runtime, not the models. The app never downloads a mode
 
 The sources of the files are in [third-party notices](THIRD-PARTY-NOTICES.md); part of the data these models learned from is for non-commercial use ([ADR](docs/adr/ADR-D-2026-12-26-local-ai.md)). They are kept in `%LOCALAPPDATA%\PhotoReviewRs\ai-models`; the "AI models" panel lists and removes them. You need Windows 10 1903 or newer, the Microsoft Visual C++ 2015-2022 x64 runtime, and free memory: "Select subject" needs about 5 GB. Noise reduction uses the graphics card (a 24 MP RAW took 17 s on an RTX 2080 laptop card and about 120 MB of disk); the other tools run on the processor, in some seconds. Keep `edit-blobs` and `edit-locals` in any backup of your settings.
 
+## Screens, output, video and people (Rust only)
+
+Many of these commands are in the submenu "More tools" at the end of the right-click menu; others are workspace panels or export and merge entries. None of this was tried on real hardware (second monitor, printer, card reader, HDR or wide-gamut screen, camera clips, the face and upscale models); see the [owner checks](docs/RELEASING.md#owner-checks-of-the-second-screen-output-video-and-colour-round).
+
+- **Second screen**: a second window with the current photo, a locked photo, both side by side, or a grid. F12 opens and closes it, Shift+F12 changes the mode, Ctrl+F12 locks a photo.
+- **Stacks** (workspace): group photos, also from bursts; a command acts on the shown photo only. Ctrl+G, Ctrl+Shift+G, Shift+G, Shift+S.
+- **Slideshow** of the shown or selected photos; Space pauses, Esc stops.
+- **Print, photo book, web gallery**: print photos, contact sheets and picture packages to a printer or a PDF, make a PDF book, or write a static web page into a new folder. Nothing is uploaded and no file is overwritten.
+- **Import** copies a card or folder into dated folders; the source is only read. **Follow** shows new photos of the open folder as they arrive (videos are not followed).
+- **Backup of the app data**: write it to a folder and merge it on another PC (not a live sync).
+- **Videos** (off by default, "Show videos"): listed with the photos and played with the codecs of Windows.
+- **Places** (workspace Library): where photos were taken, groups and a filter; a button opens OpenStreetMap and so sends the coordinates.
+- **People** (workspace Library; off until you agree): finds and names faces on this PC only; the data can be deleted.
+- **Colour** (workspace Develop): soft proof with an ICC profile, monitor colour management (off by default), calibration sliders, and experimental camera profiles (`.dcp`) for RAW developed from sensor data.
+- **Export and merge**: a RAW as linear 16-bit DNG, a JPEG HDR (gain map), a RAW bracket merged to an HDR DNG, and 2x or 4x enlargement. The enlargement model is not published: it has to be [made and installed from file](tools/models/README.md).
+
+This product includes Gain Map technology under license by Adobe.
+
 ## Survey view (Rust only)
 
 Two to four photos side by side. A shortcut or action you bound to one of these keys keeps its own meaning.
