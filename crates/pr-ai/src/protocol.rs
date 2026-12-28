@@ -5,6 +5,7 @@
 //! is checked against a cap and against the bytes present before anything is allocated for it.
 
 use std::io::Read;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -177,6 +178,69 @@ fn element_count(shape: &[u32]) -> Option<usize> {
         .try_fold(1usize, |n, &d| n.checked_mul(usize::try_from(d).ok()?))
 }
 
+/// Starts the last line of the text of an `Output` frame; the lines before it are the names of the tensors.
+const TIMING_MARK: &str = "#timing ";
+
+/// What the stages of one run took in the worker, in milliseconds. A stage that did not run is zero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkerTimes {
+    /// SHA-256 of the model file.
+    pub hash: u64,
+    /// Loading the runtime libraries.
+    pub runtime: u64,
+    /// Creating the session, which is the load of the model.
+    pub session: u64,
+    /// The model itself.
+    pub run: u64,
+}
+
+impl WorkerTimes {
+    #[must_use]
+    pub fn millis(duration: Duration) -> u64 {
+        u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+    }
+
+    pub fn add(&mut self, other: Self) {
+        self.hash = self.hash.saturating_add(other.hash);
+        self.runtime = self.runtime.saturating_add(other.runtime);
+        self.session = self.session.saturating_add(other.session);
+        self.run = self.run.saturating_add(other.run);
+    }
+
+    #[must_use]
+    pub fn line(&self) -> String {
+        let Self {
+            hash,
+            runtime,
+            session,
+            run,
+        } = self;
+        format!("{TIMING_MARK}hash={hash} runtime={runtime} session={session} run={run}")
+    }
+
+    /// The times in the text of an `Output` frame; zero for what it does not tell.
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let mut times = Self::default();
+        let line = text.lines().last().and_then(|line| line.strip_prefix(TIMING_MARK));
+        for (name, value) in line
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|word| word.split_once('='))
+        {
+            let Ok(value) = value.parse() else { continue };
+            match name {
+                "hash" => times.hash = value,
+                "runtime" => times.runtime = value,
+                "session" => times.session = value,
+                "run" => times.run = value,
+                _ => {}
+            }
+        }
+        times
+    }
+}
+
 /// The whole frame, header included.
 pub fn encode(frame: &Frame) -> Result<Vec<u8>, ProtocolError> {
     if frame.text.len() > MAX_TEXT || frame.tensors.len() > MAX_TENSORS {
@@ -322,4 +386,22 @@ pub fn read_frame(reader: &mut impl Read) -> std::io::Result<Frame> {
         return Err(invalid(ProtocolError::Truncated));
     }
     parse_body(kind, &body).map_err(invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkerTimes;
+
+    #[test]
+    fn worker_times_are_read_back_from_the_last_line() {
+        let times = WorkerTimes {
+            hash: 1,
+            runtime: 2,
+            session: 3,
+            run: 4,
+        };
+        let text = format!("out\nother\n{}", times.line());
+        assert_eq!(WorkerTimes::parse(&text), times);
+        assert_eq!(WorkerTimes::parse("out"), WorkerTimes::default());
+    }
 }

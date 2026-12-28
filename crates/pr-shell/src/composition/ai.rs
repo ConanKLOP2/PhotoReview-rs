@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use pr_ai::manifest::ModelInput;
-use pr_ai::protocol::{Frame, Kind, RunRequest, Tensor, TensorData};
+use pr_ai::protocol::{Frame, Kind, RunRequest, Tensor, TensorData, WorkerTimes};
 use pr_app::coordinators::ai::{
     AiAdapter, AiDevice, AiEngine, AiError, AiFeature, AiMemory, AiNoiseRequest, AiStage, AiUnavailable, MIN_AI_BUILD,
 };
@@ -25,7 +25,7 @@ use pr_imaging::ai::StepError;
 use pr_imaging::ai::base_file::{BaseInfo, SourceMark};
 use pr_imaging::ai::holes::{self, MODEL_SIDE};
 use pr_imaging::ai::input::{Fit, Normalisation, TensorInput, prepare};
-use pr_imaging::ai::noise::{self, DenoiseError};
+use pr_imaging::ai::noise::{self, DenoiseError, DenoiseTimes};
 use pr_imaging::ai::refine::{Mask, ProbMap, SKY, SKY_CLASS, SUBJECT, refine, sky_map};
 use pr_imaging::pixels::PixelBuffer;
 use pr_platform_win::ai_process::{AiProcess, Outcome, WORKER_EXE};
@@ -139,6 +139,39 @@ struct Question<'a> {
     lean: bool,
     /// The first request of its job: a worker found running is then left from an earlier job.
     opening: bool,
+}
+
+/// What the requests of one job took, for the diagnostic log: numbers only, never a path or a file name.
+#[derive(Debug, Default)]
+struct AskTimes {
+    requests: u32,
+    /// Starting worker processes.
+    start: Duration,
+    /// The whole of the answered requests, the starts included.
+    whole: Duration,
+    worker: WorkerTimes,
+}
+
+impl std::fmt::Display for AskTimes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (whole, start) = (WorkerTimes::millis(self.whole), WorkerTimes::millis(self.start));
+        let WorkerTimes {
+            hash,
+            runtime,
+            session,
+            run,
+        } = self.worker;
+        let told = [start, hash, runtime, session, run]
+            .into_iter()
+            .fold(0, u64::saturating_add);
+        write!(
+            f,
+            "{} requests {whole} ms (worker start {start} ms, model hash {hash} ms, runtime load {runtime} ms, \
+             session {session} ms, model run {run} ms, pipe and rest {} ms)",
+            self.requests,
+            whole.saturating_sub(told)
+        )
+    }
 }
 
 fn failed(error: impl std::fmt::Display) -> AiError {
@@ -286,6 +319,17 @@ impl WorkerAiEngine {
 
     /// One request to the worker, which is started when none runs.
     fn ask(&self, question: Question<'_>, device: AiDevice, cancel: &CancelToken) -> Result<Frame, AiError> {
+        self.ask_timed(question, device, cancel, &mut AskTimes::default())
+    }
+
+    /// [`Self::ask`], which adds what an answered request took to `times`.
+    fn ask_timed(
+        &self,
+        question: Question<'_>,
+        device: AiDevice,
+        cancel: &CancelToken,
+        times: &mut AskTimes,
+    ) -> Result<Frame, AiError> {
         check(cancel)?;
         let (inputs, tensors): (Vec<_>, Vec<_>) = question
             .tensors
@@ -317,6 +361,7 @@ impl WorkerAiEngine {
             AiDevice::Cpu => CPU_LIMIT,
         };
 
+        let asked = Instant::now();
         let mut slot = self.slot();
         // An idle worker can have died, by a driver reset for one. That is no failure of this request.
         let mut kept = slot.take().filter(|worker| worker.is_alive());
@@ -327,7 +372,12 @@ impl WorkerAiEngine {
             let left_over = question.opening && kept.is_some();
             let mut worker = match kept.take() {
                 Some(worker) => worker,
-                None => (self.system.start)().map_err(failed)?,
+                None => {
+                    let starting = Instant::now();
+                    let worker = (self.system.start)().map_err(failed)?;
+                    times.start += starting.elapsed();
+                    worker
+                }
             };
             let kill = worker.canceller();
             let done = CancelToken::new();
@@ -369,6 +419,9 @@ impl WorkerAiEngine {
                 }
                 Outcome::Done(reply) => {
                     *slot = Some(worker);
+                    times.requests = times.requests.saturating_add(1);
+                    times.whole += asked.elapsed();
+                    times.worker.add(WorkerTimes::parse(&reply.text));
                     Ok(reply)
                 }
                 Outcome::Canceled => Err(AiError::Canceled),
@@ -403,8 +456,9 @@ impl WorkerAiEngine {
         };
         let input = prepare(picture, fit, &IMAGENET, cancel).map_err(step)?;
         let mapping = input.mapping;
+        let model = self.model(AiFeature::Subject)?;
         let question = Question {
-            model: self.model(AiFeature::Subject)?,
+            model,
             tensors: vec![("input_image", picture_tensor(input))],
             ones: Vec::new(),
             optimized: false,
@@ -412,7 +466,12 @@ impl WorkerAiEngine {
             opening: true,
         };
         stage(AiStage::Working { done: 0, total: 1 });
-        let reply = self.ask(question, device, cancel)?;
+        let mut times = AskTimes::default();
+        let reply = self.ask_timed(question, device, cancel, &mut times)?;
+        AppLog::global().info(&format!(
+            "AI timing, subject mask, model {}, {device:?}: {times}",
+            model.id
+        ));
         let (shape, data) = output(&reply, |shape| matches!(shape, [1, 1, _, _]))?;
         // The export answers logits.
         let logits = data.iter().any(|&v| !(0.0..=1.0).contains(&v));
@@ -443,8 +502,9 @@ impl WorkerAiEngine {
         };
         let input = prepare(picture, fit, &IMAGENET, cancel).map_err(step)?;
         let mapping = input.mapping;
+        let model = self.model(AiFeature::Sky)?;
         let question = Question {
-            model: self.model(AiFeature::Sky)?,
+            model,
             tensors: vec![("pixel_values", picture_tensor(input))],
             ones: vec![ModelInput {
                 name: "pixel_mask".to_owned(),
@@ -455,7 +515,9 @@ impl WorkerAiEngine {
             opening: true,
         };
         stage(AiStage::Working { done: 0, total: 1 });
-        let reply = self.ask(question, device, cancel)?;
+        let mut times = AskTimes::default();
+        let reply = self.ask_timed(question, device, cancel, &mut times)?;
+        AppLog::global().info(&format!("AI timing, sky mask, model {}, {device:?}: {times}", model.id));
         let (logit_shape, logits) = output(
             &reply,
             |shape| matches!(shape, &[1, _, classes] if classes as usize > SKY_CLASS + 1),
@@ -528,6 +590,7 @@ impl WorkerAiEngine {
         cancel: &CancelToken,
         stage: &dyn Fn(AiStage),
     ) -> Result<BlobKey, AiError> {
+        let began = Instant::now();
         let image = &*request.image;
         let width = u32::try_from(image.width).map_err(failed)?;
         let height = u32::try_from(image.height).map_err(failed)?;
@@ -540,6 +603,8 @@ impl WorkerAiEngine {
         let temp = folder.join(format!("{}.tmp", new_guid_n()));
         let mut writer = BaseWriter::create(temp, width, height).map_err(storage)?;
         let mut done = 0;
+        let mut times = AskTimes::default();
+        let mut tile_times = DenoiseTimes::default();
         let mut run_tile = |data: Vec<f32>, total: usize| -> Result<Vec<f32>, AiError> {
             stage(AiStage::Working { done, total });
             let side = noise::TILE;
@@ -551,14 +616,18 @@ impl WorkerAiEngine {
                 lean: false,
                 opening: done == 0,
             };
-            let reply = self.ask(question, device, cancel)?;
+            let reply = self.ask_timed(question, device, cancel, &mut times)?;
             let (_, answer) = output(&reply, |shape| shape == [1, 3, side, side])?;
             done += 1;
             Ok(answer.to_vec())
         };
-        let scale = noise::denoise(image, cancel, &mut run_tile, &mut |rows: &[u16]| {
-            writer.write_rows(rows).map_err(storage)
-        })
+        let scale = noise::denoise_timed(
+            image,
+            cancel,
+            &mut run_tile,
+            &mut |rows: &[u16]| writer.write_rows(rows).map_err(storage),
+            &mut tile_times,
+        )
         .map_err(|error| match error {
             DenoiseError::Step(error) => step(error),
             DenoiseError::Outside(error) => error,
@@ -571,7 +640,19 @@ impl WorkerAiEngine {
             source: SourceMark::of(image),
         };
         check(cancel)?;
-        writer.finish(&blobs, info).map_err(storage)
+        let storing = Instant::now();
+        let key = writer.finish(&blobs, info).map_err(storage)?;
+        AppLog::global().info(&format!(
+            "AI timing, noise reduction, model {}, {device:?}, {width}x{height}: {times}; tile prepare {} ms, \
+             tile join {} ms, PNG rows {} ms, PNG end and store {} ms, total {} ms",
+            model.id,
+            tile_times.prepare.as_millis(),
+            tile_times.join.as_millis(),
+            tile_times.rows.as_millis(),
+            storing.elapsed().as_millis(),
+            began.elapsed().as_millis()
+        ));
+        Ok(key)
     }
 }
 
@@ -597,7 +678,12 @@ impl AiEngine for WorkerAiEngine {
     fn adapter(&self, cancel: &CancelToken) -> Option<AiAdapter> {
         let mut known = self.adapter.lock().unwrap_or_else(PoisonError::into_inner);
         if known.is_none() {
+            let asking = Instant::now();
             *known = (self.system.adapter)(cancel);
+            AppLog::global().info(&format!(
+                "AI timing, graphics card query: {} ms",
+                asking.elapsed().as_millis()
+            ));
         }
         known.clone()
     }

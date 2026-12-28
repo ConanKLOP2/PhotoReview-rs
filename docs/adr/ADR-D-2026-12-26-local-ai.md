@@ -94,6 +94,9 @@ of 20, partly right on 3 and wrong on 1, and nothing marked on 8 photos without 
 app's own sliders on five pictures with made-up noise: +0.2 dB on light noise, +1.1 dB on middle noise, +4.9 dB on heavy
 noise.
 
+With logging on, each noise reduction and each subject or sky mask writes an `AI timing` line with the duration of its
+stages (numbers, model id, device and picture size only; no path or file name).
+
 ## Limits
 
 - Select subject needs about 5 GB of free memory. The check cannot cover every case.
