@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::time::Duration;
 
+use pr_app::services::render::surface::ImageTable;
 use pr_app::services::render::{DrawContext, PresentResult};
 use pr_core::diagnostics::perf::{STOPWATCH_FREQUENCY, ShellPerfMarks, timestamp};
 
@@ -249,6 +250,9 @@ impl MainWindowInner {
                 }
                 Ok(context) => {
                     context.clear(self.canvas_override.get().unwrap_or_else(canvas_color));
+                    // Every picture of the frame goes to the monitor profile; the composer picks the proof for photos.
+                    // A refused table draws plainly here; the composer reports it.
+                    let _ = context.set_image_table(ImageTable::Screen);
                     // WP-23: the HUD over the bars, same frame.
                     draw_layers(
                         context,

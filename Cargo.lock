@@ -420,6 +420,7 @@ version = "0.1.0"
 dependencies = [
  "pr-ai",
  "pr-app",
+ "pr-colour",
  "pr-core",
  "pr-imaging",
  "pr-imaging-raw",

@@ -1394,7 +1394,7 @@ impl MainViewModel {
     /// Intentional divergence from C#: while `journal_warning` is set, `status.actionJournalNotSaved` follows
     /// that line (alone when the line is empty, not twice when the line already ends with it or contains it).
     pub fn status_text(&self) -> String {
-        let line = self.status_line_without_warning();
+        let line = self.proof_badged(self.status_line_without_warning());
         if !self.journal_warning {
             return line;
         }

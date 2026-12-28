@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use pr_app::input::primitives::{RectD, SizeD};
 use pr_app::services::render::gpu_image::PrefetchStatus;
+use pr_app::services::render::surface::ImageTable;
 use pr_app::services::render::{DrawContext, RenderError};
 use pr_app::viewing::image_layer::try_draw;
 use pr_app::viewing::scaling_policy::{self, SETTLE_MS};
@@ -135,6 +136,10 @@ struct Inner {
     next_handler_id: Cell<u64>,
     promotion_count: Cell<i32>,
     disposed: Cell<bool>,
+    /// Rust-only: the photos go through the proof table.
+    proof: Cell<bool>,
+    /// Rust-only: a table was refused since the last [`PresentationComposer::take_table_failure`].
+    table_failed: Cell<bool>,
 }
 
 impl Inner {
@@ -310,6 +315,8 @@ impl PresentationComposer {
             next_handler_id: Cell::new(0),
             promotion_count: Cell::new(0),
             disposed: Cell::new(false),
+            proof: Cell::new(false),
+            table_failed: Cell::new(false),
         });
         let weak = Rc::downgrade(&inner);
         let subscription = inner.cache.subscribe_upload_completed(Rc::new(move |pixel_buffer_id| {
@@ -483,6 +490,19 @@ impl PresentationComposer {
         input: &PresentationInputs<'_>,
         grid: Option<&compare::GridFrame<'_>>,
     ) -> Result<ComposedFrame, RenderError> {
+        self.select_photo_table(context);
+        let frame = self.draw_photos(context, input, grid);
+        // What is drawn after the photos (thumbnails, the navigator) is never proofed.
+        let _ = context.set_image_table(ImageTable::Screen);
+        frame
+    }
+
+    fn draw_photos(
+        &self,
+        context: &mut dyn DrawContext,
+        input: &PresentationInputs<'_>,
+        grid: Option<&compare::GridFrame<'_>>,
+    ) -> Result<ComposedFrame, RenderError> {
         let state = &self.inner;
         let mut main_drawn = false;
         let mut interpolation = image_interpolation_from_scaling_quality(input.effective_quality);
@@ -558,6 +578,29 @@ impl PresentationComposer {
             interpolation,
             degraded,
         })
+    }
+
+    /// Rust-only (C3): the photos of the next frames go through the proof table, or else through the screen table.
+    pub fn set_proof(&self, on: bool) {
+        self.inner.proof.set(on);
+    }
+
+    /// Rust-only (C3): selects the table of the photos. A refused one is remembered and the screen table stays.
+    pub fn select_photo_table(&self, context: &mut dyn DrawContext) {
+        let table = if self.inner.proof.get() {
+            ImageTable::Proof
+        } else {
+            ImageTable::Screen
+        };
+        if context.set_image_table(table).is_err() {
+            self.inner.table_failed.set(true);
+            let _ = context.set_image_table(ImageTable::Screen);
+        }
+    }
+
+    /// Rust-only (C3): true once after a table was refused.
+    pub fn take_table_failure(&self) -> bool {
+        self.inner.table_failed.replace(false)
     }
 
     /// Rust-only: the DIP left below the compare panel of the next frames (`compare::layout::reserve_below`).

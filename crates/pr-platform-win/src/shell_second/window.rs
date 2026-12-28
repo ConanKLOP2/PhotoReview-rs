@@ -6,6 +6,7 @@ use std::fmt;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use pr_app::coordinators::proof::ColourTables;
 use pr_app::input::primitives::{PointerButton, SizeD};
 use pr_app::services::render::text::TextRenderer;
 use pr_app::services::render::{GpuImageCache, PresentResult};
@@ -37,7 +38,7 @@ use crate::shell_viewing::pacer::FramePacer;
 use crate::win32::api::user32;
 use crate::win32::messages::{
     SWP_NOACTIVATE, SWP_NOZORDER, WM_DISPLAYCHANGE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_LBUTTONDOWN, WM_MOUSEWHEEL,
-    WM_RBUTTONUP,
+    WM_RBUTTONUP, WM_WINDOWPOSCHANGED,
 };
 use crate::win32::startup::is_iconic;
 use crate::win32::structs::{Hwnd, Lresult};
@@ -102,6 +103,8 @@ pub trait SecondWindowEvents {
     fn menu_requested(&self);
     /// A move or size loop that moved or resized the window ended.
     fn moved(&self);
+    /// Any change of place or size, also without a move loop (Win+Shift+arrow).
+    fn position_changed(&self);
     fn displays_changed(&self);
     fn size_changed(&self);
 }
@@ -194,6 +197,10 @@ impl WindowMessageHandler for PointerMessages {
                 if loop_changed_the_window(self.loop_start.take(), window_rect(message.hwnd)) {
                     events.moved();
                 }
+                None
+            }
+            WM_WINDOWPOSCHANGED => {
+                events.position_changed();
                 None
             }
             WM_DISPLAYCHANGE => {
@@ -423,6 +430,32 @@ impl SecondWindow {
         }
     }
 
+    /// The colour tables of this window. False while a frame holds the surface.
+    pub fn set_colour(&self, tables: &ColourTables) -> bool {
+        {
+            let Ok(mut guard) = self.surface.try_borrow_mut() else {
+                return false;
+            };
+            let Some(surface) = guard.as_mut() else {
+                return false;
+            };
+            surface.set_tables(tables.screen.clone(), tables.proof.clone());
+        }
+        // After the surface: a proof without its table would read as a device failure.
+        let painter = self.painter.borrow().clone();
+        if let Some(painter) = painter {
+            painter.set_proof(tables.proof.is_some());
+        }
+        self.invalidate();
+        true
+    }
+
+    /// True once after a frame was refused a colour table.
+    pub fn take_table_failure(&self) -> bool {
+        let painter = self.painter.borrow().clone();
+        painter.is_some_and(|painter| painter.take_table_failure())
+    }
+
     /// Runs one prefetch stripe of the second window's cache.
     pub fn run_stripe(&self, token: StripeToken) {
         let cache = self.cache.borrow().clone();
@@ -615,6 +648,9 @@ mod tests {
         }
         fn menu_requested(&self) {}
         fn moved(&self) {}
+        fn position_changed(&self) {
+            self.0.borrow_mut().push("position");
+        }
         fn displays_changed(&self) {}
         fn size_changed(&self) {}
     }
@@ -625,6 +661,26 @@ mod tests {
         deliver_press(&presses, false, (10, 20), 0);
         deliver_press(&presses, true, (10, 20), 0);
         assert_eq!(*presses.0.borrow(), ["pressed", "double"]);
+    }
+
+    #[test]
+    fn a_change_of_place_without_a_move_loop_is_reported_and_left_to_windows() {
+        let presses = Rc::new(Presses::default());
+        let events: Weak<dyn SecondWindowEvents> = Rc::<Presses>::downgrade(&presses);
+        let messages = PointerMessages {
+            events,
+            window: Weak::new(),
+            clicks: RefCell::new(ClickCounter::new()),
+            loop_start: Cell::new(None),
+        };
+        let message = WindowMessage {
+            hwnd: 1,
+            msg: WM_WINDOWPOSCHANGED,
+            wparam: 0,
+            lparam: 0,
+        };
+        assert_eq!(messages.try_handle(&message), None);
+        assert_eq!(*presses.0.borrow(), ["position"]);
     }
 
     #[test]
