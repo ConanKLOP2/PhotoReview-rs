@@ -98,7 +98,7 @@ Credit (checked at the sources on 2026-12-27):
 This product includes DNG technology under license by Adobe.
 
 - **License:** "Digital Negative (DNG) Specification patent license", https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html
-- **Use:** reading the lens profile inside DNG files (`crates/pr-imaging-raw/src/dng_opcodes.rs`), written from the published specification; no Adobe code is used.
+- **Use:** reading the lens profile inside DNG files (`crates/pr-imaging-raw/src/dng_opcodes.rs`) and writing linear DNG files (`crates/pr-platform-win/src/wic/export_dng.rs`), written from the published specification; no Adobe code is used.
 
 ---
 
