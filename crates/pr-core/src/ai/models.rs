@@ -17,8 +17,9 @@ use crate::updates::checker::{HttpBody, HttpError, HttpResponse};
 pub const FOLDER_NAME: &str = "ai-models";
 
 /// The only hosts a download asks, for the listed address and for every redirect.
-pub const ALLOWED_HOSTS: [&str; 3] = [
+pub const ALLOWED_HOSTS: [&str; 4] = [
     "github.com",
+    "media.githubusercontent.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 ];
