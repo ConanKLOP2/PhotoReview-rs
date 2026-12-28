@@ -70,6 +70,9 @@ pub struct ShellStartupOptions {
     /// Rust-only (W4): read `workspace.json` next to `config.json` and write it back on changes. Default `true`;
     /// in-process tests turn it off.
     pub load_workspace: bool,
+    /// Rust-only: offer the second screen and reopen it when it was left open. Default `true`; off for in-process tests
+    /// (a smoke run never does).
+    pub load_second_screen: bool,
     /// The number format published as the ambient culture (`pr_l10n::localizer::set_number_culture`), the twin of C# `CultureInfo.CurrentCulture`; `None` = the
     /// Windows user locale (`shell_startup::locale::user_number_culture`). Tests pin one so their texts do not depend on the machine.
     pub number_culture: Option<NumberCulture>,
@@ -107,6 +110,7 @@ impl ShellStartupOptions {
             start_perf_listener: true,
             apply_appearance: true,
             load_workspace: true,
+            load_second_screen: true,
             number_culture: None,
             smoke_timeout: pr_app::startup::options::DEFAULT_SMOKE_TIMEOUT,
             set_cloaked: None,

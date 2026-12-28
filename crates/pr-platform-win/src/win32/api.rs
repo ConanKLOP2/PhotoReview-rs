@@ -42,8 +42,8 @@ pub mod user32 {
     use super::*;
     use windows::Win32::Foundation::{RECT, TRUE};
     use windows::Win32::Graphics::Gdi::{
-        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_FROM_FLAGS, MonitorFromPoint, MonitorFromRect,
-        MonitorFromWindow,
+        DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_FROM_FLAGS,
+        MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
     };
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -63,6 +63,7 @@ pub mod user32 {
         SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, TrackPopupMenuEx, TranslateMessage,
         UnregisterClassW, WINDOW_EX_STYLE, WINDOW_LONG_PTR_INDEX, WINDOW_STYLE,
     };
+    use windows::Win32::UI::WindowsAndMessaging::{EDD_GET_DEVICE_INTERFACE_NAME, GetPropW, RemovePropW, SetPropW};
 
     /// The `EnumDisplayMonitors` callback: pushes one `MonitorEnumItem` into the `Vec` that `lparam` points to and keeps going. It cannot unwind
     /// (a failed allocation aborts), so nothing crosses the FFI boundary as a panic.
@@ -406,6 +407,58 @@ pub mod user32 {
         }
         .as_bool();
         if ok { Ok(()) } else { Err(Win32Error::last()) }
+    }
+
+    /// `EnumDisplayDevicesW(device, 0, .., EDD_GET_DEVICE_INTERFACE_NAME)`: the interface path of the monitor on the
+    /// display `device` (`MONITORINFOEXW::szDevice`); `None` when Windows names none.
+    pub fn monitor_interface_path(device: &str) -> Option<String> {
+        let device = to_utf16z(device);
+        let mut info = DISPLAY_DEVICEW {
+            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `device` is a NUL-terminated UTF-16 buffer that outlives the call; `info` is a live `&mut DISPLAY_DEVICEW` with
+        // `cb` set to its size, which the OS fills and does not keep.
+        let found =
+            unsafe { EnumDisplayDevicesW(PCWSTR(device.as_ptr()), 0, &mut info, EDD_GET_DEVICE_INTERFACE_NAME) }
+                .as_bool();
+        if !found {
+            return None;
+        }
+        let length = info
+            .DeviceID
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(info.DeviceID.len());
+        (length > 0).then(|| String::from_utf16_lossy(&info.DeviceID[..length]))
+    }
+
+    /// `SetPropW(hwnd, name, 1)`: marks a window so that code that enumerates windows can tell it apart.
+    pub fn set_window_mark(hwnd: Hwnd, name: &str) -> bool {
+        let name = to_utf16z(name);
+        // SAFETY: `name` is NUL-terminated and outlives the call; the data is a non-null token that is never dereferenced.
+        unsafe {
+            SetPropW(
+                to_hwnd(hwnd),
+                PCWSTR(name.as_ptr()),
+                Some(HANDLE(core::ptr::without_provenance_mut(1))),
+            )
+        }
+        .is_ok()
+    }
+
+    /// Whether `set_window_mark(hwnd, name)` was called and not removed.
+    pub fn has_window_mark(hwnd: Hwnd, name: &str) -> bool {
+        let name = to_utf16z(name);
+        // SAFETY: `name` is NUL-terminated and outlives the call; the OS validates the window handle.
+        !unsafe { GetPropW(to_hwnd(hwnd), PCWSTR(name.as_ptr())) }.0.is_null()
+    }
+
+    /// Takes the mark off again (before the window is destroyed).
+    pub fn remove_window_mark(hwnd: Hwnd, name: &str) {
+        let name = to_utf16z(name);
+        // SAFETY: `name` is NUL-terminated and outlives the call; the returned token owns nothing.
+        let _ = unsafe { RemovePropW(to_hwnd(hwnd), PCWSTR(name.as_ptr())) };
     }
 
     /// C# `EnumDisplayMonitors(hdc, clip, callback, data)` for the only use the shell has: every monitor, in the OS order, as a list

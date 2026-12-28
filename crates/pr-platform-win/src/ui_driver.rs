@@ -10,6 +10,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, MAPVK_VK_TO_V
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR};
 
+use crate::shell_second::window::SECOND_SCREEN_MARK;
+use crate::win32::api::user32;
+
 fn native(hwnd: Hwnd) -> HWND {
     HWND(hwnd as *mut _)
 }
@@ -37,7 +40,11 @@ unsafe extern "system" fn find_window(hwnd: HWND, param: LPARAM) -> BOOL {
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         let owner = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
-        if IsWindowVisible(hwnd).as_bool() && owner.0 as isize == search.owner && (search.pid == 0 || search.pid == pid)
+        // The second screen's window is unowned too; it is never the main window.
+        if IsWindowVisible(hwnd).as_bool()
+            && owner.0 as isize == search.owner
+            && (search.pid == 0 || search.pid == pid)
+            && !user32::has_window_mark(hwnd.0 as isize, SECOND_SCREEN_MARK)
         {
             search.found = hwnd.0 as isize;
             return BOOL(0);
