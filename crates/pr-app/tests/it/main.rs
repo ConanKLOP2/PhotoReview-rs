@@ -260,6 +260,7 @@ mod verify_w8_01c_zero;
 mod verify_w8_05f;
 mod verify_w8_06b;
 mod verify_w8_16a_scaling;
+mod video_contract;
 mod viewer_state;
 mod viewer_state_golden;
 mod viewer_state_kill_gap;

@@ -9,7 +9,8 @@ use std::thread::ThreadId;
 use crate::catalog::capture_groups;
 use crate::catalog::compare::numbered_stem_base;
 use crate::catalog::types::{
-    CaptureGroup, CatalogEntry, RAW_EXTENSIONS, SUPPORTED_EXTENSIONS, WEBP_HEIC_EXTENSIONS, extension_in, get_extension,
+    CaptureGroup, CatalogEntry, RAW_EXTENSIONS, SUPPORTED_EXTENSIONS, WEBP_HEIC_EXTENSIONS, extension_in,
+    get_extension, is_video_path,
 };
 use crate::catalog::view_state::ViewState;
 use crate::model::RawPairMode;
@@ -54,6 +55,8 @@ pub struct ReviewCatalog {
     pub(super) current_index: i32,
     /// Rust-only filtered/sorted view (`catalog::view_state`).
     pub(super) view: ViewState,
+    /// Rust-only: whether this list shows videos, so that an Undo may put one back into it.
+    videos_listed: bool,
 }
 
 impl Default for ReviewCatalog {
@@ -80,7 +83,19 @@ impl ReviewCatalog {
             reset_count: 0,
             current_index: -1,
             view: ViewState::default(),
+            videos_listed: false,
         }
+    }
+
+    /// Rust-only: whether [`restore`](Self::restore) and [`restore_members`](Self::restore_members) add entries for
+    /// videos. Off by default: an undone video is then back on disk and gets no entry. Kept across `reset`.
+    pub fn set_videos_listed(&mut self, videos_listed: bool) {
+        self.videos_listed = videos_listed;
+    }
+
+    /// A restorable file this list does not show.
+    fn is_hidden_video(&self, path: &str) -> bool {
+        !self.videos_listed && is_video_path(path)
     }
 
     /// `BindToCurrentThread()`: remembers `std::thread::current().id()` as the owner.
@@ -370,11 +385,12 @@ impl ReviewCatalog {
         next
     }
 
-    /// `Restore(path, index)`: false for a blank path or an already listed one (hidden included); else insert at
+    /// `Restore(path, index)`: false for a blank path, a video this list does not show
+    /// ([`set_videos_listed`](Self::set_videos_listed)) or an already listed one (hidden included); else insert at
     /// `clamp(index, 0, count)`, or at the base-order place once a view was applied.
     pub fn restore(&mut self, path: &str, index: i32) -> bool {
         self.assert_owner_thread("Restore");
-        if path.trim().is_empty() {
+        if path.trim().is_empty() || self.is_hidden_video(path) {
             return false;
         }
         if self.is_listed(path) {
@@ -462,7 +478,7 @@ impl ReviewCatalog {
         }
         let unique: Vec<String> = all
             .iter()
-            .filter(|path| Self::is_restorable_image(path, raw_enabled))
+            .filter(|path| Self::is_restorable_image(path, raw_enabled) && !self.is_hidden_video(path))
             .filter(|path| !self.is_listed(path))
             .cloned()
             .collect();
@@ -621,12 +637,14 @@ impl ReviewCatalog {
         true
     }
 
-    /// `IsRestorableImage(path, rawEnabled)`: supported or WebP/HEIC extension, or RAW when `raw_enabled`.
+    /// `IsRestorableImage(path, rawEnabled)`: supported or WebP/HEIC extension, or RAW when `raw_enabled`. Rust-only:
+    /// a video is restorable too; whether it gets an entry is [`set_videos_listed`](Self::set_videos_listed).
     fn is_restorable_image(path: &str, raw_enabled: bool) -> bool {
         let extension = get_extension(path);
         extension_in(SUPPORTED_EXTENSIONS, extension)
             || extension_in(WEBP_HEIC_EXTENSIONS, extension)
             || (raw_enabled && extension_in(RAW_EXTENSIONS, extension))
+            || is_video_path(path)
     }
 
     /// `ReplaceOrder(newOrder)`: applies the order Explorer reported; false (nothing changes) unless it is a true

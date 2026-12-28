@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use crate::abstractions::FileSystem;
-use crate::catalog::types::is_supported_with;
+use crate::catalog::types::is_listed_media;
 use crate::text::dotnet_path::{get_directory_name, get_full_path, trim_ending_directory_separator};
 use crate::text::eq_ignore_case;
 
@@ -108,6 +108,17 @@ pub fn parse(
     webp_heic_enabled: bool,
     file_system: &dyn FileSystem,
 ) -> DragDropInputResult {
+    parse_with_videos(paths, raw_enabled, webp_heic_enabled, false, file_system)
+}
+
+/// Rust-only: [`parse`] that, with `video_enabled`, also accepts a dropped video as the file to open.
+pub fn parse_with_videos(
+    paths: Option<&[String]>,
+    raw_enabled: bool,
+    webp_heic_enabled: bool,
+    video_enabled: bool,
+    file_system: &dyn FileSystem,
+) -> DragDropInputResult {
     let valid: Vec<&str> = paths
         .unwrap_or(&[])
         .iter()
@@ -144,7 +155,7 @@ pub fn parse(
         .copied()
         .filter_map(|path| {
             let full = existing_full_path(path, false, file_system)?;
-            is_supported_with(path, raw_enabled, webp_heic_enabled).then_some((path, full))
+            is_listed_media(path, raw_enabled, webp_heic_enabled, video_enabled).then_some((path, full))
         })
         .collect();
     let Some((_, initial)) = images.first() else {
