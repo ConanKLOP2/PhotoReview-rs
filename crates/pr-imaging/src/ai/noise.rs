@@ -2,6 +2,8 @@
 //! joined by a weighted overlap, and a row is handed on as soon as no later tile reaches it, so no picture of floats is
 //! ever held whole.
 
+use std::time::{Duration, Instant};
+
 use pr_ai::tiles::{Tile, Tiling};
 use pr_core::sync::{CancelToken, Canceled};
 
@@ -47,6 +49,17 @@ impl<E> From<Canceled> for DenoiseError<E> {
     fn from(_: Canceled) -> Self {
         Self::Step(StepError::Canceled)
     }
+}
+
+/// Where the time of a [`denoise_timed`] went outside the model.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DenoiseTimes {
+    /// Choosing the brightest tile and making the planes of the tiles.
+    pub prepare: Duration,
+    /// Joining the answers and bringing them back to samples.
+    pub join: Duration,
+    /// Inside the taker of the rows.
+    pub rows: Duration,
 }
 
 /// What [`denoise`] holds of a `width` x `height` picture besides the picture and one tile.
@@ -143,6 +156,17 @@ pub fn denoise<E>(
     model: &mut dyn FnMut(Vec<f32>, usize) -> Result<Vec<f32>, E>,
     rows: &mut dyn FnMut(&[u16]) -> Result<(), E>,
 ) -> Result<f32, DenoiseError<E>> {
+    denoise_timed(image, cancel, model, rows, &mut DenoiseTimes::default())
+}
+
+/// [`denoise`], which also says in `times` where the time went; `times` is filled only on success.
+pub fn denoise_timed<E>(
+    image: &LinearImage,
+    cancel: &CancelToken,
+    model: &mut dyn FnMut(Vec<f32>, usize) -> Result<Vec<f32>, E>,
+    rows: &mut dyn FnMut(&[u16]) -> Result<(), E>,
+    times: &mut DenoiseTimes,
+) -> Result<f32, DenoiseError<E>> {
     let width = u32::try_from(image.width).map_err(|_| StepError::Shape)?;
     let height = u32::try_from(image.height).map_err(|_| StepError::Shape)?;
     let tiling = Tiling::new(width, height, TILE, OVERLAP).ok_or(StepError::Shape)?;
@@ -159,6 +183,7 @@ pub fn denoise<E>(
     let tiles = tiling.tiles();
     let total = tiles.len();
 
+    let started = Instant::now();
     let (mut probe, mut most) = (0, 0);
     for (at, tile) in tiles.iter().enumerate() {
         let brightness = source.brightness(tile);
@@ -168,6 +193,7 @@ pub fn denoise<E>(
     }
     cancel.check()?;
     let data = source.tile(&tiles[probe]);
+    let mut prepare = started.elapsed();
     let asked = sum(&data);
     let answer = answer_of(model, data, total)?;
     let ratio = asked / sum(&answer);
@@ -183,9 +209,11 @@ pub fn denoise<E>(
     let mut band = vec![0.0f32; band_rows * row];
     let mut out = Vec::new();
     let (mut given, mut answered) = (0.0f64, 0.0f64);
+    let (mut flushed, mut blended, mut taken) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     // Hands on the first `count` rows of the band, which start at row `first` of the picture.
     let mut flush = |band: &mut [f32], first: usize, count: usize| -> Result<(), DenoiseError<E>> {
         cancel.check()?;
+        let started = Instant::now();
         let done = count * row;
         out.clear();
         out.reserve(done);
@@ -199,7 +227,10 @@ pub fn denoise<E>(
                 given += sum(&source.rec2020(x, y));
             }
         }
+        flushed += started.elapsed();
+        let started = Instant::now();
         rows(&out).map_err(DenoiseError::Outside)?;
+        taken += started.elapsed();
         band.copy_within(done.., 0);
         let kept = band.len() - done;
         band[kept..].fill(0.0);
@@ -217,8 +248,14 @@ pub fn denoise<E>(
         let kept = if at == probe { probed.take() } else { None };
         let answer = match kept {
             Some(answer) => answer,
-            None => answer_of(model, source.tile(tile), total)?,
+            None => {
+                let started = Instant::now();
+                let data = source.tile(tile);
+                prepare += started.elapsed();
+                answer_of(model, data, total)?
+            }
         };
+        let started = Instant::now();
         for (dy, y) in (0..tile.height as usize).zip(tile.y..) {
             for (dx, x) in (0..tile.width as usize).zip(tile.x..) {
                 let weight = tiling.weight(tile, x, y);
@@ -228,6 +265,7 @@ pub fn denoise<E>(
                 }
             }
         }
+        blended += started.elapsed();
     }
     flush(&mut band, first, source.height - first)?;
 
@@ -241,5 +279,10 @@ pub fn denoise<E>(
     if !(scale.is_finite() && scale > 0.0) {
         return Err(StepError::NotFinite.into());
     }
+    *times = DenoiseTimes {
+        prepare,
+        join: flushed + blended,
+        rows: taken,
+    };
     Ok(scale)
 }

@@ -4,12 +4,13 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, Sender};
+use std::time::Instant;
 
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::{DynValue, Tensor as OrtTensor};
 use pr_ai::manifest::{file_digest, hex};
-use pr_ai::protocol::{self, FailureKind, Frame, Kind, RunRequest, Tensor, TensorData};
+use pr_ai::protocol::{self, FailureKind, Frame, Kind, RunRequest, Tensor, TensorData, WorkerTimes};
 
 use crate::session::{self, Device, SessionSpec};
 use crate::{EXIT_OUTPUT, EXIT_USAGE, Failure, Log};
@@ -125,12 +126,15 @@ fn tensor(shape: &[i64], data: TensorData) -> Result<Tensor, Refusal> {
 }
 
 impl Worker<'_> {
-    fn open(&mut self, request: &RunRequest, key: &Key) -> Result<Session, Refusal> {
+    fn open(&mut self, request: &RunRequest, key: &Key) -> Result<(Session, WorkerTimes), Refusal> {
         let model = Path::new(&request.model);
         // Not a refusal: the app deletes a refused model, and nothing has been compared yet.
         let unreadable = |e: io::Error| other(format!("cannot read the model: {e}"));
         let _unchanged = open_unchanging(model).map_err(unreadable)?;
+        let mut times = WorkerTimes::default();
+        let started = Instant::now();
         let (_, digest) = file_digest(model).map_err(unreadable)?;
+        times.hash = WorkerTimes::millis(started.elapsed());
         if !hex(&digest).eq_ignore_ascii_case(&request.sha256) {
             return Err((
                 FailureKind::ModelRefused,
@@ -139,9 +143,11 @@ impl Worker<'_> {
         }
         session::check_runtime(self.exe_dir).map_err(|f| other(f.message))?;
         let mut log = Log::stderr();
+        let started = Instant::now();
         if self.env.is_none() {
             self.env = Some(session::load_runtime(self.exe_dir, &mut log).map_err(|f| other(f.message))?);
         }
+        times.runtime = WorkerTimes::millis(started.elapsed());
         let Some(env) = &self.env else {
             return Err(other("the runtime is not loaded"));
         };
@@ -154,9 +160,10 @@ impl Worker<'_> {
             optimized_copy: request.optimized,
             lean: request.lean,
         };
-        session::open(&spec, &mut log)
-            .map(|opened| opened.session)
-            .map_err(|f| (classify(&f.message), f.message))
+        let started = Instant::now();
+        let opened = session::open(&spec, &mut log).map_err(|f| (classify(&f.message), f.message))?;
+        times.session = WorkerTimes::millis(started.elapsed());
+        Ok((opened.session, times))
     }
 
     fn answer(&mut self, frame: Frame) -> Result<Frame, Refusal> {
@@ -173,11 +180,14 @@ impl Worker<'_> {
             },
             threads: request.threads.map(usize::from),
         };
+        let mut times = WorkerTimes::default();
         let mut session = match self.loaded.take() {
             Some((loaded, session)) if loaded == key => session,
             previous => {
                 drop(previous);
-                self.open(&request, &key)?
+                let (session, loading) = self.open(&request, &key)?;
+                times = loading;
+                session
             }
         };
         let mut inputs = Vec::with_capacity(frame.tensors.len());
@@ -191,10 +201,12 @@ impl Worker<'_> {
         let mut tensors = Vec::new();
         {
             let feed: Vec<_> = inputs.iter().map(|(name, value)| (*name, value)).collect();
+            let started = Instant::now();
             let outputs = session.run(feed).map_err(|e| {
                 let text = e.to_string();
                 (classify(&text), text)
             })?;
+            times.run = WorkerTimes::millis(started.elapsed());
             for (name, output) in outputs.iter() {
                 let found = if let Ok((shape, data)) = output.try_extract_tensor::<f32>() {
                     tensor(shape, TensorData::F32(data.to_vec()))?
@@ -209,6 +221,7 @@ impl Worker<'_> {
         }
         // Only a session that just ran is kept.
         self.loaded = Some((key, session));
+        names.push(times.line());
         Ok(Frame {
             kind: Kind::Output,
             text: names.join("\n"),
