@@ -11,6 +11,7 @@
 //!
 //! Every call may read or write; none belongs on the UI thread.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -147,6 +148,26 @@ impl Shard {
     fn take(&mut self, name: &str) -> Option<PhotoFaces> {
         self.position(name).map(|at| self.photos.remove(at))
     }
+}
+
+/// A face to show a person with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FaceSample {
+    pub folder: String,
+    pub name: String,
+    /// x, y, width, height in the picture it was found in.
+    pub rect: [i32; 4],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonOverview {
+    pub id: u32,
+    /// Empty for a person nobody has named.
+    pub name: String,
+    /// Photos with a face of the person, as [`FaceStore::photos_of`] lists them.
+    pub photos: usize,
+    /// The largest stored face of the person.
+    pub sample: Option<FaceSample>,
 }
 
 /// The right to write: the lock, held until dropped, and the index read under it.
@@ -539,17 +560,11 @@ impl FaceStore {
         Ok(dropped)
     }
 
-    /// (folder, file name) of every photo with a face of the person. A shard that is damaged or of a newer version is
-    /// left out.
-    pub fn photos_of(&self, person: u32) -> Result<Vec<(String, String)>, StoreError> {
-        let index = self.index()?;
-        let Some(person) = index.people.get(person) else {
-            return Ok(Vec::new());
-        };
+    /// Every shard of `epoch`. A shard that is damaged or of a newer version is left out.
+    fn each_shard(&self, epoch: u64, mut visit: impl FnMut(Shard)) -> Result<(), StoreError> {
         if !self.file_system.directory_exists(&self.dir) {
-            return Ok(Vec::new());
+            return Ok(());
         }
-        let mut found = Vec::new();
         for file in self.file_system.enumerate_files(&self.dir, "*.json")? {
             if file
                 .file_name()
@@ -557,11 +572,24 @@ impl FaceStore {
             {
                 continue;
             }
-            let shard = match self.shard_at(&file, index.epoch) {
-                Ok(Some(shard)) => shard,
-                Ok(None) | Err(StoreError::Damaged | StoreError::Newer) => continue,
+            match self.shard_at(&file, epoch) {
+                Ok(Some(shard)) => visit(shard),
+                Ok(None) | Err(StoreError::Damaged | StoreError::Newer) => {}
                 Err(error) => return Err(error),
-            };
+            }
+        }
+        Ok(())
+    }
+
+    /// (folder, file name) of every photo with a face of the person. A shard that is damaged or of a newer version is
+    /// left out.
+    pub fn photos_of(&self, person: u32) -> Result<Vec<(String, String)>, StoreError> {
+        let index = self.index()?;
+        let Some(person) = index.people.get(person) else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        self.each_shard(index.epoch, |shard| {
             for photo in shard.photos {
                 let shows = photo.faces.iter().any(|face| {
                     face.tag
@@ -572,9 +600,71 @@ impl FaceStore {
                     found.push((shard.folder.clone(), photo.name));
                 }
             }
-        }
+        })?;
         found.sort();
         Ok(found)
+    }
+
+    /// The state and every person with its photo count and a face, from one read of the store.
+    pub fn overview(&self) -> Result<(FaceState, Vec<PersonOverview>), StoreError> {
+        let index = self.index()?;
+        let state = FaceState {
+            enabled: index.enabled,
+            consent_version: index.consent_version,
+            epoch: index.epoch,
+        };
+        let mut found: Vec<PersonOverview> = Vec::new();
+        let mut places = HashMap::new();
+        for (at, person) in index.people.all().iter().enumerate() {
+            for id in person.also.iter().chain([&person.id]) {
+                places.insert(*id, at);
+            }
+            found.push(PersonOverview {
+                id: person.id,
+                name: person.name.clone(),
+                photos: 0,
+                sample: None,
+            });
+        }
+        if found.is_empty() {
+            return Ok((state, found));
+        }
+        let mut largest = vec![0i64; found.len()];
+        self.each_shard(index.epoch, |shard| {
+            for photo in &shard.photos {
+                let mut shown = HashSet::new();
+                for face in &photo.faces {
+                    let Some(&at) = face.tag.person.and_then(|id| places.get(&id)) else {
+                        continue;
+                    };
+                    let (Some(person), Some(best)) = (found.get_mut(at), largest.get_mut(at)) else {
+                        continue;
+                    };
+                    if shown.insert(at) {
+                        person.photos += 1;
+                    }
+                    let [_, _, width, height] = face.rect;
+                    let area = i64::from(width.max(0)) * i64::from(height.max(0));
+                    let here = (shard.folder.as_str(), photo.name.as_str());
+                    // The same face for every order of the files.
+                    let better = area > *best
+                        || (area == *best
+                            && person
+                                .sample
+                                .as_ref()
+                                .is_some_and(|held| here < (held.folder.as_str(), held.name.as_str())));
+                    if better {
+                        *best = area;
+                        person.sample = Some(FaceSample {
+                            folder: shard.folder.clone(),
+                            name: photo.name.clone(),
+                            rect: face.rect,
+                        });
+                    }
+                }
+            }
+        })?;
+        Ok((state, found))
     }
 }
 

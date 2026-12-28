@@ -149,6 +149,7 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(analysis::want(vm, visible.contains(&PanelKind::Analysis)));
     result.merge(assistant::want(vm, visible.contains(&PanelKind::Assistant)));
     result.merge(places::want(vm, visible.contains(&PanelKind::Places)));
+    result.merge(people::want(vm, visible.contains(&PanelKind::People)));
     if !visible.contains(&PanelKind::Curve) {
         result.merge(vm.curve_panel_hidden());
     }

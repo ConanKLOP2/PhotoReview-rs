@@ -231,8 +231,11 @@ fn connect_ai(view_model: &mut MainViewModel, services: &SharedServices) {
             return;
         }
     };
+    // One engine, so that faces and the other AI tools share the worker process.
+    let engine = Arc::new(engine);
+    view_model.set_face_engine(engine.clone());
     view_model.set_ai(AiDeps {
-        engine: Arc::new(engine),
+        engine,
         state: AiStateStore::new(services.file_system(), data_folder.join(AI_STATE_FILE)),
         store: Arc::new(store),
         blobs: Arc::new(BlobStore::new(

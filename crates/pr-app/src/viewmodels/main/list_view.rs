@@ -12,7 +12,7 @@
 //! an action on a photo the list does not hold opens the folder of that photo.
 //!
 //! A photo taken out of a collection leaves its list. A search result is what the search found then: nothing leaves it
-//! until the search is run again.
+//! until the search is run again. The list of a person is known by the id of the person (`people`), never by a name.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -32,6 +32,7 @@ use crate::coordinators::file_actions::undo::ViewScope;
 use crate::coordinators::folder_load::state::{CatalogSource, ListReport};
 use crate::coordinators::library_query::MAX_RESULTS;
 use crate::input::review_command::ReviewCommandType;
+use crate::localization::face_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::collections::display_name;
 
@@ -123,6 +124,8 @@ pub fn list_view_allows(kind: ReviewCommandType) -> bool {
 pub(super) enum ListOf {
     Collection,
     Search,
+    /// The photos of the person with this id.
+    Person(u32),
 }
 
 /// What a search over the library adds to its list.
@@ -133,26 +136,35 @@ pub(super) struct FoundList {
     pub sort: Option<SortSpec>,
 }
 
-/// A collection and the photos it held when it was asked for, or a saved filter and the photos its search found.
+#[derive(Debug, Clone)]
+pub(super) enum ListKind {
+    Collection,
+    Search(FoundList),
+    Person { id: u32 },
+}
+
+/// A collection and the photos it held when it was asked for, a saved filter and the photos its search found, or a
+/// person and the photos the stored faces name.
 #[derive(Debug, Clone)]
 pub(super) struct PhotoList {
+    /// Of a person: the name, empty without one. It is only the title.
     pub name: String,
     pub paths: Arc<[String]>,
-    /// `Some` for a search result.
-    pub found: Option<FoundList>,
+    pub kind: ListKind,
 }
 
 impl PhotoList {
     fn of(&self) -> ListOf {
-        if self.found.is_some() {
-            ListOf::Search
-        } else {
-            ListOf::Collection
+        match self.kind {
+            ListKind::Collection => ListOf::Collection,
+            ListKind::Search(_) => ListOf::Search,
+            ListKind::Person { id } => ListOf::Person(id),
         }
     }
 
+    /// The name is not looked at for a person.
     pub(super) fn is(&self, of: ListOf, name: &str) -> bool {
-        self.of() == of && eq_ignore_case(&self.name, name)
+        self.of() == of && (matches!(of, ListOf::Person(_)) || eq_ignore_case(&self.name, name))
     }
 }
 
@@ -198,7 +210,38 @@ impl MainViewModel {
         match list.of() {
             ListOf::Collection => self.with_ctx(|ctx| display_name(&list.name, ctx.texts.code())),
             ListOf::Search => list.name.clone(),
+            ListOf::Person(_) if list.name.is_empty() => face_texts::unnamed(&self.language()),
+            ListOf::Person(_) => list.name.clone(),
         }
+    }
+
+    /// The person whose list is on screen.
+    pub(super) fn shown_person(&self) -> Option<u32> {
+        match self.list.shown.as_ref()?.kind {
+            ListKind::Person { id } => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The person whose list is shown, or coming.
+    pub(super) fn asked_person(&self) -> Option<u32> {
+        match self.list.asked()?.kind {
+            ListKind::Person { id } => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The person of the list was merged into another: the list is that one's now.
+    pub(super) fn merge_person_list(&mut self, from: u32, into: u32, name: &str) -> ChangeSet {
+        for list in [self.list.shown.as_mut(), self.list.loading.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            if list.of() == ListOf::Person(from) {
+                list.kind = ListKind::Person { id: into };
+            }
+        }
+        self.follow_list_rename(ListOf::Person(into), "", name)
     }
 
     /// The name of the saved filter whose result is on screen.
@@ -212,7 +255,10 @@ impl MainViewModel {
 
     /// What is known about the search result on screen.
     pub(super) fn found_view(&self) -> Option<&FoundView> {
-        self.list.shown.as_ref()?.found.as_ref().map(|found| &found.view)
+        match &self.list.shown.as_ref()?.kind {
+            ListKind::Search(found) => Some(&found.view),
+            _ => None,
+        }
     }
 
     /// The shown, or coming, list is a search result.
@@ -307,7 +353,7 @@ impl MainViewModel {
         let list = PhotoList {
             name: name.to_owned(),
             paths,
-            found: None,
+            kind: ListKind::Collection,
         };
         self.load_photo_list(list, None)
     }
@@ -322,6 +368,10 @@ impl MainViewModel {
         };
         if list.of() == ListOf::Search {
             return self.run_search_again(&list.name);
+        }
+        if let ListOf::Person(id) = list.of() {
+            let current = self.catalog.current().map(|entry| entry.path().to_owned());
+            return self.show_person_at(id, current);
         }
         if let Some(paths) = self.collections.paths_of(&list.name) {
             list.paths = paths;
@@ -345,7 +395,7 @@ impl MainViewModel {
     ) -> ChangeSet {
         let count = list.paths.len();
         // The files of a search result may be more than its photos, which its search has counted.
-        if count == 0 || (list.of() == ListOf::Collection && count > MAX_LIST_PHOTOS) {
+        if count == 0 || (list.of() != ListOf::Search && count > MAX_LIST_PHOTOS) {
             let title = self.title_of(&list);
             let code = self.language();
             let text = if count == 0 {
@@ -359,8 +409,13 @@ impl MainViewModel {
         if self.is_file_action_in_progress() {
             return self.show_operation_busy();
         }
+        // The title of a load can reach the log: the name of a person must not.
+        let title = match list.kind {
+            ListKind::Person { .. } => face_texts::panel(&self.language()),
+            _ => self.title_of(&list),
+        };
         let source = CatalogSource::List {
-            title: self.title_of(&list),
+            title,
             paths: Arc::clone(&list.paths),
         };
         self.flush_library_follow();
@@ -487,7 +542,7 @@ impl MainViewModel {
         if count == 0 {
             let mut status = workspace_texts::list_empty(&code, &title, report);
             // What a search did not look at is said here: its list, which would have it in the panel, never comes.
-            if let Some(found) = &list.found {
+            if let ListKind::Search(found) = &list.kind {
                 status = self.with_found_notes(status, &found.view);
             }
             return self.set_failure_status(&status);
@@ -499,7 +554,10 @@ impl MainViewModel {
         }
         // No folder, no session: nothing of the list is saved between runs.
         self.current_session = None;
-        let sort = list.found.as_ref().and_then(|found| found.sort);
+        let sort = match &list.kind {
+            ListKind::Search(found) => found.sort,
+            _ => None,
+        };
         if !self.shows_list(Some(&(list.of(), list.name.clone()))) {
             self.list.left.clear();
         }

@@ -32,7 +32,7 @@ use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_core::time::DateTimeUtc;
 
 use super::collections::CollectionOp;
-use super::list_view::{FoundList, ListOf, PhotoList};
+use super::list_view::{FoundList, ListKind, ListOf, PhotoList};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::library_query::{
     LibraryQueryError, LibraryQueryRequest, LibraryQueryResult, LibraryQueryRunner,
@@ -952,7 +952,7 @@ impl MainViewModel {
         let list = PhotoList {
             name: querying.name,
             paths,
-            found: Some(FoundList {
+            kind: ListKind::Search(FoundList {
                 view,
                 sort: querying.sort,
             }),
