@@ -227,6 +227,7 @@ mod settings_xmp;
 mod shell_viewing_image_layer;
 mod shell_viewing_scaling;
 mod shortcut_router;
+mod slideshow_vm;
 mod st28_benchmark_scan_cadence;
 mod stacks_follow;
 mod stacks_vm;

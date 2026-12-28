@@ -743,7 +743,9 @@ impl MainViewModel {
         };
         // Each time the mode opens: another window may have saved a preset.
         self.queue_preset_job(PresetJob::Load);
-        self.open_edit_session(photo, EditParam::Exposure, MixAxis::Hue)
+        let mut result = self.open_edit_session(photo, EditParam::Exposure, MixAxis::Hue);
+        self.slideshow_view_changed(&mut result);
+        result
     }
 
     /// Chooses the parameter above (`delta` below zero) or below.

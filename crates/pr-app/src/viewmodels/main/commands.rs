@@ -1118,27 +1118,27 @@ impl MainViewModel {
     /// C# `PickAndOpenFolderAsync()` (line 790): `dialog.pick_folder(start)` with `start = session.folder or else parent of the catalog current
     /// path`; a non-blank selection -> `open_folder(selection, None)`.
     pub fn pick_and_open_folder(&mut self) -> ChangeSet {
+        // Rust-only: a slideshow ends before the dialog covers it.
+        let mut stopped = self.slideshow_stop_for_dialog();
         let start = self.start_folder();
         let selected = self.dialog_service.pick_folder(start.as_deref().map(Path::new));
         let Some(selected) = selected else {
-            return ChangeSet::default();
+            return stopped;
         };
         // ST-PATHLOSSY: a picked folder whose name holds an unpaired surrogate would open another folder (lossy name).
         let Ok(selected) = pr_core::file_actions::errors::path_to_journal_string(&selected) else {
             self.log
                 .error("The picked folder has an unrepresentable name; it was not opened", None);
-            return ChangeSet::default();
+            return stopped;
         };
         if selected.trim().is_empty() {
-            return ChangeSet::default();
+            return stopped;
         }
         match self.open_folder(&selected, None) {
-            Ok(changes) => changes,
-            Err(error) => {
-                self.log.error("Could not open the picked folder", Some(&error));
-                ChangeSet::default()
-            }
+            Ok(changes) => stopped.merge(changes),
+            Err(error) => self.log.error("Could not open the picked folder", Some(&error)),
         }
+        stopped
     }
 
     /// C# `RemoveDuplicatesAsync(removeNumbered)` (line 804): `file_action_gate.run_exclusive`; with the turn
@@ -1367,25 +1367,27 @@ impl MainViewModel {
         let initial = ExternalEditors::effective_default(&self.settings.current())
             .filter(|editor| !editor.path.trim().is_empty())
             .and_then(|editor| get_directory_name(&editor.path));
+        // Rust-only: a slideshow ends before the dialog covers it.
+        let stopped = self.slideshow_stop_for_dialog();
         let Some(mut added) = self
             .dialog_service
             .prompt_add_external_editor(initial.as_deref().map(Path::new))
         else {
-            return ChangeSet::default();
+            return stopped;
         };
         if added.path.trim().is_empty() {
-            return ChangeSet::default();
+            return stopped;
         }
         let mut settings = (*self.settings.current()).clone();
         Self::materialize_legacy_editor(&mut settings);
         if settings.external_editors.len() >= ExternalEditors::MAX_EDITORS {
-            return ChangeSet::default();
+            return stopped;
         }
         added.id = ExternalEditor::new_id();
         settings.external_editors.push(added);
         ExternalEditors::reconcile(&mut settings);
         self.save_external_editor_settings(settings);
-        ChangeSet::default()
+        stopped
     }
 
     /// C# `ChooseDefaultExternalEditor()` ("Set default editor...").
@@ -1399,17 +1401,21 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         let default = ExternalEditors::default(&settings);
+        // Rust-only: a slideshow ends before the dialog covers it.
+        let stopped = self.slideshow_stop_for_dialog();
         let chosen = self.dialog_service.prompt_default_external_editor(
             &settings.external_editors,
             default.as_ref().map(|editor| editor.id.as_str()),
         );
         let Some(chosen) = chosen.filter(|id| ExternalEditors::find(&settings, Some(id)).is_some()) else {
-            return ChangeSet::default();
+            return stopped;
         };
+        // Read again: the end of a show saved the overlay setting after the list was read.
+        let mut settings = (*self.settings.current()).clone();
         settings.default_external_editor_id = chosen;
         ExternalEditors::reconcile(&mut settings);
         self.save_external_editor_settings(settings);
-        ChangeSet::default()
+        stopped
     }
 
     fn materialize_legacy_editor(settings: &mut pr_core::settings::app_settings::AppSettings) -> bool {

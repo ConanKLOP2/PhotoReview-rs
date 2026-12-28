@@ -41,7 +41,8 @@ impl MainViewModel {
             None => RenameNamePolicy::check(Some(typed), &policy_path, false),
         });
         self.pending_rename_prompt = Some(PreparedRenamePrompt::new(source, check));
-        ChangeSet::default()
+        // Rust-only: a slideshow ends before the name box covers it.
+        self.slideshow_interrupt()
     }
 
     /// Transfer the queued plan to the shell; the caller must release its view-model borrow before showing a modal.

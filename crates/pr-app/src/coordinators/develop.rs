@@ -2592,6 +2592,13 @@ impl DevelopLoader {
         }
     }
 
+    /// A job for the photo on screen runs: its picture may still change.
+    pub(crate) fn busy_with_current(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| self.jobs.iter().any(|job| job.key == current.key))
+    }
+
     /// A job has not been pumped yet.
     pub(crate) fn busy(&self) -> bool {
         !self.jobs.is_empty() || !self.inbox.is_empty()
