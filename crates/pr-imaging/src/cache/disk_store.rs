@@ -119,6 +119,8 @@ struct StoreInner {
     size: Mutex<SizeState>,
     /// C# `_fullScanCount`.
     full_scan_count: AtomicI32,
+    /// Rust only: prune loop threads started (test/diagnostic).
+    loop_start_count: AtomicI32,
     /// C# `BeforeClearPruneScheduledForTests` (`None` in production).
     before_clear_prune_scheduled: Mutex<Option<PruneHook>>,
     /// Signalled whenever the prune loop clears `prune_scheduled` (replaces the C# 20 ms polling of
@@ -196,6 +198,7 @@ impl DiskCacheStore {
                 skipped_passes: 0,
             }),
             full_scan_count: AtomicI32::new(0),
+            loop_start_count: AtomicI32::new(0),
             before_clear_prune_scheduled: Mutex::new(None),
             idle_lock: Mutex::new(()),
             idle: Condvar::new(),
@@ -235,6 +238,12 @@ impl DiskCacheStore {
     /// C# internal `FullScanCount`: full directory enumerations performed so far (test/diagnostic).
     pub fn full_scan_count(&self) -> i32 {
         self.inner.full_scan_count.load(Ordering::SeqCst)
+    }
+
+    /// Rust only: prune loop threads started so far (test/diagnostic).
+    #[doc(hidden)]
+    pub fn loop_start_count(&self) -> i32 {
+        self.inner.loop_start_count.load(Ordering::SeqCst)
     }
 
     /// C# `NoteAccessed(path)`: a cache hit on `path`. Skipped when the same entry (OrdinalIgnoreCase) was stamped less
@@ -284,7 +293,14 @@ impl DiskCacheStore {
 
     /// C# `SchedulePrune()`: coalesced background prune. If a loop is already scheduled/running, only marks one pending
     /// request (however many calls) and returns; else starts the loop on a new named thread. Never blocks on file I/O.
+    ///
+    /// Rust only: when the pass would skip the listing anyway (see [`DiskCacheStore::run_prune_pass`]) it is counted here
+    /// and no thread is started (C# starts a task for it).
     pub fn schedule_prune(&self) {
+        // A running loop is left to the pending mark below, so that it is not reported idle early.
+        if !self.inner.prune_scheduled.load(Ordering::SeqCst) && self.inner.skip_pass() {
+            return;
+        }
         if self.inner.prune_scheduled.swap(true, Ordering::SeqCst) {
             self.inner.prune_pending.store(true, Ordering::SeqCst);
             return;
@@ -359,14 +375,11 @@ impl DiskCacheStore {
 impl StoreInner {
     /// C# private `RunPrunePass()` (never holds the size lock across the scan).
     fn run_prune_pass(&self) -> io::Result<()> {
+        if self.skip_pass() {
+            return Ok(());
+        }
         {
             let mut size = self.size.lock().unwrap_or_else(PoisonError::into_inner);
-            if size.tracked_bytes >= 0 && size.tracked_bytes <= self.max_bytes {
-                size.skipped_passes += 1;
-                if size.skipped_passes < FULL_SCAN_EVERY {
-                    return Ok(());
-                }
-            }
             size.skipped_passes = 0;
             size.noted_during_scan = 0;
         }
@@ -391,6 +404,19 @@ impl StoreInner {
         Ok(())
     }
 
+    /// Counts one pass that needs no listing: the size is known, at or under quota, and this is not the
+    /// [`FULL_SCAN_EVERY`]th such pass. `false` counts nothing: a scan is due.
+    fn skip_pass(&self) -> bool {
+        let mut size = self.size.lock().unwrap_or_else(PoisonError::into_inner);
+        let skip = size.tracked_bytes >= 0
+            && size.tracked_bytes <= self.max_bytes
+            && size.skipped_passes < FULL_SCAN_EVERY - 1;
+        if skip {
+            size.skipped_passes += 1;
+        }
+        skip
+    }
+
     /// Logs a failed pass as C# `_log.Error($"Prune failed: {_directory}", ex)`.
     fn log_prune_failure(&self, error: &io::Error) {
         self.log
@@ -400,6 +426,7 @@ impl StoreInner {
 
 /// C# `RunPruneLoop()`: starts the loop on a new named thread. The caller has set `prune_scheduled`.
 fn start_prune_loop(inner: &Arc<StoreInner>) {
+    inner.loop_start_count.fetch_add(1, Ordering::SeqCst);
     let for_thread = Arc::clone(inner);
     let spawned = thread::Builder::new()
         .name(PRUNE_THREAD_NAME.to_owned())

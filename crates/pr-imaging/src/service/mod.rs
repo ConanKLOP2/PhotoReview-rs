@@ -33,6 +33,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::PathError;
 
 use crate::preload::target::{KeyError, PreloadTarget};
+use crate::service::handle::PreviewHandle;
 
 use self::deps::{
     CacheKeyError, DecodeBox, DecodeError, DecodedImageView, DiskCacheStore, ImageCacheKey, ImageDecoder,
@@ -267,7 +268,8 @@ impl std::error::Error for PreviewServiceBuildError {}
 /// `ThreadPriority.AboveNormal`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DecodeThreadKind {
-    /// A preload/compare decode (`get_preview`): C# `Task.Run` on the thread pool, normal priority.
+    /// A preload/compare decode (`get_preview`): C# `Task.Run` on the thread pool, normal priority. The preload
+    /// scheduler's own loads start no thread (they run on its worker).
     Preview,
     /// A viewer decode (`get_viewer_preview`): C# dedicated thread, `AboveNormal` priority.
     Viewer,
@@ -1583,13 +1585,18 @@ impl PreloadTarget for PreviewImageService {
     }
 
     /// C# `PreloadAsync(path, ct)` awaited: a cancelled token is `Err(DecodeError::Canceled)` before any work; otherwise
-    /// `get_preview_path(path).wait()` (the token is NOT passed on, as C# `GetPreviewAsync(path)`), `Ok(_) -> Ok(())`,
+    /// `get_preview_path(path).wait()` (the token is NOT passed on, as C# `GetPreviewAsync(path)`) with a new load run
+    /// on this preload worker thread (`preload_on_this_thread`), `Ok(_) -> Ok(())`,
     /// and each error mapped by kind (`preview_error_to_decode_error`).
     fn preload(&self, path: &str, cancel: &CancelToken) -> Result<(), DecodeError> {
         if cancel.is_canceled() {
             return Err(DecodeError::Canceled);
         }
-        match self.get_preview_path(path).wait() {
+        let handle = match self.get_current_cache_key(path) {
+            Ok(key) => self.inner.preload_on_this_thread(path, &key),
+            Err(error) => PreviewHandle::ready(Err(PreviewError::Key(error))),
+        };
+        match handle.wait() {
             Ok(_) => Ok(()),
             Err(error) => Err(preview_error_to_decode_error(&error)),
         }

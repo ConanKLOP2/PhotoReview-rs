@@ -400,3 +400,11 @@ impl IPresentationSink for Sink {
     fn on_presented(&mut self, _: &str) {}
     fn trace_presented(&mut self, _: i64, _: &str, _: i64) {}
 }
+
+/// Services over a caller-supplied source reader (the source-bytes cache reads through it).
+#[allow(dead_code)] // Only the preload-read test binary uses this seam.
+pub fn shared_services_with_reader(
+    source_reader: Arc<dyn SourceReader>,
+) -> (SharedServices, TempRoot, Arc<RecordingLog>) {
+    shared_services_with_parts(None, source_reader, None)
+}
