@@ -19,7 +19,7 @@ use pr_core::abstractions::UiAction;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::library::collections::QUICK_COLLECTION;
 use pr_core::library::json_store::StoreError;
-use pr_core::library::meta::{CaptureDay, FlagValue, PhotoMeta, Stars};
+use pr_core::library::meta::{CaptureDay, FlagValue, PhotoMeta, Stars, TextSearch};
 use pr_core::library::query::{
     CapturedRule, CollectionIndex, IsoRule, LastDays, MatchMode, PhotoFacts, PhotoKind, Query, RatingRule, Rule,
 };
@@ -59,6 +59,9 @@ pub enum RuleField {
     Flag,
     Label,
     Keyword,
+    Title,
+    Caption,
+    Creator,
     Camera,
     Lens,
     Iso,
@@ -71,11 +74,14 @@ pub enum RuleField {
 }
 
 impl RuleField {
-    pub const ALL: [RuleField; 13] = [
+    pub const ALL: [RuleField; 16] = [
         Self::Rating,
         Self::Flag,
         Self::Label,
         Self::Keyword,
+        Self::Title,
+        Self::Caption,
+        Self::Creator,
         Self::Camera,
         Self::Lens,
         Self::Iso,
@@ -100,6 +106,9 @@ impl RuleField {
             Rule::Captured(_) => Self::Captured,
             Rule::MissingExif => Self::MissingExif,
             Rule::NameContains(_) => Self::Name,
+            Rule::Text(TextSearch::Title, _) => Self::Title,
+            Rule::Text(TextSearch::Caption, _) => Self::Caption,
+            Rule::Text(TextSearch::Creator, _) => Self::Creator,
             Rule::FolderUnder(_) => Self::Folder,
             Rule::Kind(_) => Self::Kind,
             Rule::Collection(_) => Self::Collection,
@@ -391,6 +400,7 @@ fn with_value(rule: &Rule, typed: &str) -> Option<Rule> {
             CapturedRule::LastDays(_) => CapturedRule::LastDays(LastDays::new(typed.trim().parse().ok()?)?),
         }),
         Rule::NameContains(_) => Rule::NameContains(single_text(typed)?),
+        Rule::Text(field, _) => Rule::Text(*field, single_text(typed)?),
         Rule::FolderUnder(_) => Rule::FolderUnder(single_text(typed)?),
         Rule::Collection(_) => {
             let name = single_text(typed)?;
@@ -464,6 +474,9 @@ fn new_rule(field: RuleField) -> Option<(Rule, bool)> {
         ),
         RuleField::MissingExif => (Rule::MissingExif, false),
         RuleField::Name => (Rule::NameContains(String::new()), true),
+        RuleField::Title => (Rule::Text(TextSearch::Title, String::new()), true),
+        RuleField::Caption => (Rule::Text(TextSearch::Caption, String::new()), true),
+        RuleField::Creator => (Rule::Text(TextSearch::Creator, String::new()), true),
         RuleField::Folder => (Rule::FolderUnder(String::new()), true),
         RuleField::Kind => (Rule::Kind(PhotoKind::Raw), false),
         RuleField::Collection => (Rule::Collection(String::new()), true),

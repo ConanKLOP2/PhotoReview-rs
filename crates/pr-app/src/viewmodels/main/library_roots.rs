@@ -119,6 +119,8 @@ pub struct FoundView {
     pub unsearched: usize,
     /// Photos for which a condition has no answer; they are not listed.
     pub undecided: usize,
+    /// Photos a text condition could not look at: their folder was indexed before the texts were.
+    pub without_texts: usize,
     /// Folders of the filter that are no longer in the library, and so were not searched.
     pub left_out: Vec<String>,
 }
@@ -934,6 +936,7 @@ impl MainViewModel {
             offline: found.offline,
             unsearched,
             undecided: found.undecided,
+            without_texts: found.without_texts,
             left_out,
         };
         let paths: Arc<[String]> = found
@@ -1000,6 +1003,12 @@ impl MainViewModel {
             let counted = [
                 (unsearched, SearchText::Unsearched { count: unsearched }),
                 (found.undecided, SearchText::Undecided { count: found.undecided }),
+                (
+                    found.without_texts,
+                    SearchText::WithoutTexts {
+                        count: found.without_texts,
+                    },
+                ),
             ];
             let notes = counted
                 .into_iter()
@@ -1027,6 +1036,12 @@ impl MainViewModel {
                 (view.offline, SearchText::Offline { count: view.offline }),
                 (view.unsearched, SearchText::Unsearched { count: view.unsearched }),
                 (view.undecided, SearchText::Undecided { count: view.undecided }),
+                (
+                    view.without_texts,
+                    SearchText::WithoutTexts {
+                        count: view.without_texts,
+                    },
+                ),
             ];
             let notes: Vec<SearchText<'_>> = counted
                 .into_iter()

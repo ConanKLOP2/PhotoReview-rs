@@ -14,8 +14,8 @@ use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
 use pr_core::abstractions::SourceReadPriority;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
-use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, Stars, XmpMeta};
-use pr_core::metadata::{Flag, Label, LabelNames, Rating, XmpChange};
+use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, SearchTexts, Stars, Texts, XmpMeta};
+use pr_core::metadata::{Flag, Label, LabelNames, Rating, TextField, XmpChange};
 use pr_imaging::exif_summary::ExifSummary;
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_test_support::TempRoot;
@@ -519,6 +519,7 @@ fn photo_source_reads_the_sidecar_with_the_configured_label_names() {
             r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
             r#"<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/" xmp:Rating="3" xmp:Label="Rouge" xmpDM:pick="-1">"#,
             r#"<dc:subject xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Bag><rdf:li>Hanoi</rdf:li></rdf:Bag></dc:subject>"#,
+            r#"<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li xml:lang="x-default">Old town</rdf:li></rdf:Alt></dc:title>"#,
             "</rdf:Description>",
             "</rdf:RDF></x:xmpmeta>"
         ),
@@ -548,6 +549,11 @@ fn photo_source_reads_the_sidecar_with_the_configured_label_names() {
             flag: FlagValue::Reject,
             label: Some("Rouge".to_owned()),
             keywords: ["Hanoi".to_owned()].into(),
+            texts: {
+                let mut texts = SearchTexts::default();
+                texts.set(TextField::Title, &["Old town".to_owned()]);
+                Texts::from(texts)
+            },
         }
     );
     assert_eq!(

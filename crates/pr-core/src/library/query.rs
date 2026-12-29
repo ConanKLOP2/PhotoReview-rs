@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::collections::Collection;
-use super::meta::{CaptureDay, FlagValue, PhotoMeta, Stars};
+use super::meta::{CaptureDay, FlagValue, PhotoMeta, Stars, TextSearch};
 use super::view::{Filter, MatchState};
 use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use crate::edit::store::EditBook;
@@ -51,6 +51,8 @@ pub enum Rule {
     MissingExif,
     /// Part of the file name, extension included.
     NameContains(String),
+    /// Part of the title, the caption or one creator name. Pending while the texts are not known.
+    Text(TextSearch, String),
     /// The photo is in this folder or below it.
     FolderUnder(String),
     /// Either file of a RAW+JPEG pair counts.
@@ -262,6 +264,7 @@ impl Rule {
                         .any(|path| ignore_case_key(get_file_name(path)).contains(&part)),
                 )
             }
+            Rule::Text(field, part) => xmp().and_then(|xmp| xmp.texts.contains(*field, part)),
             Rule::FolderUnder(folder) => {
                 let folder = folder_key(folder);
                 let folder = folder.trim_end_matches('\\');
@@ -332,6 +335,11 @@ impl Query {
         if pending { MatchState::Pending } else { state(!deciding) }
     }
 
+    /// Whether a rule searches the texts, which an older index does not hold.
+    pub fn searches_texts(&self) -> bool {
+        self.rules.iter().any(|rule| matches!(rule, Rule::Text(..)))
+    }
+
     pub fn needs(&self) -> Needs {
         let mut needs = Needs::default();
         for rule in &self.rules {
@@ -339,7 +347,9 @@ impl Query {
                 Rule::Camera(_) | Rule::Lens(_) | Rule::Iso(_) | Rule::Captured(_) | Rule::MissingExif => {
                     needs.exif = true;
                 }
-                Rule::Rating(_) | Rule::Flag(_) | Rule::Label(_) | Rule::Keyword(_) => needs.xmp = true,
+                Rule::Rating(_) | Rule::Flag(_) | Rule::Label(_) | Rule::Keyword(_) | Rule::Text(..) => {
+                    needs.xmp = true;
+                }
                 Rule::Edited(_) => needs.edits = true,
                 Rule::Collection(_) => needs.collections = true,
                 Rule::NameContains(_) | Rule::FolderUnder(_) | Rule::Kind(_) => {}

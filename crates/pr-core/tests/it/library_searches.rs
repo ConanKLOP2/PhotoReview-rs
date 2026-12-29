@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
-use pr_core::library::meta::{CaptureDay, FlagValue, Stars};
+use pr_core::library::meta::{CaptureDay, FlagValue, Stars, TextSearch};
 use pr_core::library::query::{CapturedRule, IsoRule, LastDays, MatchMode, PhotoKind, Query, RatingRule, Rule};
 use pr_core::library::searches::{
     Invalid, MAX_NAME_CHARS, MAX_RULES, MAX_SEARCHES, MAX_VALUES, RenameOutcome, SaveOutcome, SavedSearch, Scope,
@@ -130,6 +130,9 @@ fn every_rule_scope_and_sort_reads_back_as_saved() {
             Rule::Kind(PhotoKind::Raw),
             Rule::Kind(PhotoKind::Other),
             Rule::Keyword(vec![None, Some("Sea".to_owned())]),
+            Rule::Text(TextSearch::Title, "Harbour".to_owned()),
+            Rule::Text(TextSearch::Caption, "dawn".to_owned()),
+            Rule::Text(TextSearch::Creator, "Ann".to_owned()),
         ],
     );
     second.scope = Scope::Library;

@@ -10,8 +10,8 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::index::{
     LibraryFollow, LibraryStore, MAX_DEPTH, PhotoRecord, PhotoStamps, SettingsMarks, Shard, Staleness,
 };
-use pr_core::library::meta::{FlagValue, Stars, XmpMeta};
-use pr_core::metadata::{Flag, KeywordEdit, Label, Rating, XmpChange};
+use pr_core::library::meta::{FlagValue, SearchTexts, Stars, Texts, XmpMeta};
+use pr_core::metadata::{Flag, KeywordEdit, Label, Rating, TextEdit, TextField, XmpChange};
 use pr_core::time::DateTimeUtc;
 use pr_test_support::{FakeFileSystem, RecordingLog, TempRoot};
 
@@ -547,4 +547,25 @@ fn a_folder_that_no_scan_walks_gets_no_index() {
             folder.display()
         );
     }
+}
+
+#[test]
+fn a_written_title_and_creator_reach_the_index() {
+    let fixture = Fixture::new("follow-texts");
+    let follow = fixture.follow();
+    let edit = TextEdit {
+        set: vec![
+            (TextField::Title, vec!["Harbour".to_owned()]),
+            (TextField::Creator, vec!["Ann".to_owned()]),
+        ],
+        only_if: Vec::new(),
+    };
+    follow.changed(&fixture.path("photos/a", "1.jpg"), &XmpChange::Text(edit), true);
+    follow.flush();
+
+    let mut expected = SearchTexts::default();
+    expected.set(TextField::Title, &["Harbour".to_owned()]);
+    expected.set(TextField::Creator, &["Ann".to_owned()]);
+    assert_eq!(fixture.values("photos/a", "1.jpg").texts, Texts::from(expected));
+    assert_eq!(fixture.values("photos/a", "2.jpg").texts, Texts::None);
 }

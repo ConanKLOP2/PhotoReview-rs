@@ -6,11 +6,14 @@ use std::sync::Arc;
 use pr_core::edit::store::{EditBook, EditStore};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::Collection;
-use pr_core::library::meta::{CaptureDay, ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
+use pr_core::library::meta::{
+    CaptureDay, ExifMeta, FlagValue, Loaded, PhotoMeta, SearchTexts, Stars, TextSearch, Texts, XmpMeta,
+};
 use pr_core::library::query::{
     CapturedRule, CollectionIndex, IsoRule, LastDays, MatchMode, Needs, PhotoFacts, PhotoKind, Query, RatingRule, Rule,
 };
 use pr_core::library::view::{Filter, MatchState};
+use pr_core::metadata::TextField;
 use pr_core::time::DateTimeUtc;
 use pr_test_support::TempRoot;
 
@@ -196,6 +199,45 @@ fn text_rules_ignore_case() {
     assert_eq!(check(Rule::MissingExif, &bare), Match);
     assert_eq!(check(Rule::Label(vec![None]), &bare), Match);
     assert_eq!(check(Rule::Camera(vec!["Acme X1".to_owned()]), &bare), NoMatch);
+}
+
+#[test]
+fn title_caption_and_creator_rules_search_their_own_text_and_wait_for_unknown_ones() {
+    let mut texts = SearchTexts::default();
+    texts.set(TextField::Title, &["Old Harbour".to_owned()]);
+    texts.set(TextField::Caption, &["Boats at dawn".to_owned()]);
+    texts.set(TextField::Creator, &["Ann Lee".to_owned(), "Bo".to_owned()]);
+    let with = |texts: Texts| {
+        meta(
+            None,
+            XmpMeta {
+                texts,
+                ..XmpMeta::default()
+            },
+        )
+    };
+    let full = with(Texts::from(texts));
+    let bare = with(Texts::None);
+    let old = with(Texts::Unknown);
+    let found = |field, part: &str, photo: &PhotoMeta| {
+        check(Rule::Text(field, part.to_owned()), &facts(&["a.jpg"], Some(photo)))
+    };
+    for (field, part, expected) in [
+        (TextSearch::Title, "harbOUR", Match),
+        (TextSearch::Title, "dawn", NoMatch),
+        (TextSearch::Caption, "DAWN", Match),
+        (TextSearch::Creator, "lee", Match),
+        (TextSearch::Creator, "bo", Match),
+        (TextSearch::Creator, "harbour", NoMatch),
+    ] {
+        assert_eq!(found(field, part, &full), expected, "{field:?} {part}");
+        assert_eq!(found(field, part, &bare), NoMatch);
+        assert_eq!(found(field, part, &old), Pending);
+    }
+    let rule = Rule::Text(TextSearch::Title, "x".to_owned());
+    assert_eq!(check(rule.clone(), &facts(&["a.jpg"], None)), Pending);
+    assert!(one(rule.clone()).needs().xmp && one(rule).searches_texts());
+    assert!(!one(Rule::MissingExif).searches_texts());
 }
 
 #[test]
@@ -411,6 +453,7 @@ fn generated(i: usize) -> Option<PhotoMeta> {
             _ => vec!["City".to_owned()],
         }
         .into(),
+        texts: Texts::None,
     };
     (i % 11 != 0).then_some(PhotoMeta {
         exif: if i % 9 == 0 {
