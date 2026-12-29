@@ -32,7 +32,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
-use super::batch_export::BatchExport;
+use super::batch_export::{BatchExport, RetryNumbers};
 use super::selection::{PhotoCommand, pictures_only};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
@@ -181,6 +181,8 @@ pub(super) struct ExportState {
     remembered: Remembered,
     /// The export of the selected photos (`batch_export`), from the key to its report.
     pub(super) batch: Option<BatchExport>,
+    /// The numbers of the photos the last export of a selection left, for their retry.
+    pub(super) retry: Option<RetryNumbers>,
     /// Close waiters that wait for the export to end.
     waiters: RefCell<Vec<UiAction>>,
 }
@@ -546,7 +548,8 @@ impl MainViewModel {
         };
         let options = self.chosen_options();
         self.stacks_action_done(self.stacks_left(std::slice::from_ref(&source)));
-        self.start_export_job(exporter, source, options, CancelToken::new(), None);
+        let number = self.retry_number();
+        self.start_export_job(exporter, source, number, options, CancelToken::new(), None);
         self.show_export_progress()
     }
 
@@ -556,6 +559,7 @@ impl MainViewModel {
         &mut self,
         exporter: Arc<dyn JpegExporter>,
         source: String,
+        number: usize,
         options: ChosenOptions,
         cancel: CancelToken,
         planned: Option<(Arc<dyn FileSystem>, FileStat)>,
@@ -591,6 +595,7 @@ impl MainViewModel {
                         unsaved,
                         source,
                         options,
+                        number,
                         &cancel,
                         &|stage| progress.send(MainEvent::Export(ExportEvent::Stage { id, stage })),
                     )

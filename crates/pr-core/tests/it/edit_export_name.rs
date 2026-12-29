@@ -178,13 +178,13 @@ fn a_name_pattern_takes_its_tokens_from_the_photo() {
         ("lpt1.{n}", None, "_lpt1.001"),
     ] {
         assert_eq!(
-            pattern_stem(source, pattern, date).as_deref(),
+            pattern_stem(source, pattern, 1, date).as_deref(),
             Some(expected),
             "{pattern}"
         );
     }
     // Braces in the photo's own name are not tokens.
-    let braced = pattern_stem(Path::new(r"C:\p\{n}.jpg"), "{name}", None);
+    let braced = pattern_stem(Path::new(r"C:\p\{n}.jpg"), "{name}", 1, None);
     assert_eq!(braced.as_deref(), Some("{n}"));
 }
 
@@ -212,12 +212,22 @@ fn a_pattern_that_cannot_name_a_windows_file_is_refused() {
     ] {
         assert!(!is_name_pattern(pattern), "{pattern:?}");
         assert_eq!(
-            pattern_stem(Path::new(r"C:\p\a.jpg"), pattern, None),
+            pattern_stem(Path::new(r"C:\p\a.jpg"), pattern, 1, None),
             None,
             "{pattern:?}"
         );
     }
     assert!(is_name_pattern(&"x".repeat(MAX_PATTERN)));
+}
+
+#[test]
+fn a_pattern_of_the_longest_length_still_names_the_photo_after_999() {
+    let pattern = format!("{}{{n}}", "x".repeat(MAX_PATTERN - 3));
+    assert!(is_name_pattern(&pattern));
+
+    let stem = pattern_stem(Path::new(r"C:\p\a.jpg"), &pattern, 1000, None);
+
+    assert_eq!(stem, Some(format!("{}1000", "x".repeat(MAX_PATTERN - 3))));
 }
 
 #[test]

@@ -186,6 +186,14 @@ impl Rig {
             .collect()
     }
 
+    /// Each request's photo and its `{n}`.
+    fn numbered(&self) -> Vec<(String, usize)> {
+        lock(&self.exporter.requests)
+            .iter()
+            .map(|request| (MainEnv::leaf(&request.source), request.number))
+            .collect()
+    }
+
     fn selected(&self) -> Vec<String> {
         self.env
             .vm
@@ -330,6 +338,52 @@ fn a_failure_does_not_stop_the_rest_and_the_failed_photos_are_selected_again() {
     for name in ["0.jpg", "2.jpg"] {
         assert!(errors[0].1.contains(&format!("{name}: {reason}")), "{errors:?}");
     }
+}
+
+fn owned((name, number): (&str, usize)) -> (String, usize) {
+    (name.to_owned(), number)
+}
+
+#[test]
+fn a_retry_of_the_failed_photos_keeps_their_numbers() {
+    let mut rig = Rig::with(EnvOptions::default(), &NAMES);
+    rig.select_to(3);
+    lock(&rig.exporter.failing).extend(["1.jpg", "3.jpg"]);
+    rig.export();
+    assert_eq!(rig.selected(), ["1.jpg", "3.jpg"]);
+    lock(&rig.exporter.requests).clear();
+    lock(&rig.exporter.failing).retain(|name| *name == "3.jpg");
+
+    rig.export();
+
+    assert_eq!(rig.numbered(), [("1.jpg", 2), ("3.jpg", 4)].map(owned));
+    // Only one photo is left: the selection stays, and its retry as the current photo keeps its number too.
+    lock(&rig.exporter.requests).clear();
+    lock(&rig.exporter.failing).clear();
+    for index in [1, 3] {
+        let path = rig.paths[index].clone();
+        let epoch = rig.env.vm.folder_load_epoch();
+        rig.env.vm.select_photo(&path, epoch, SelectKind::Toggle);
+        rig.env.settle();
+    }
+    assert_eq!(rig.selected(), Vec::<String>::new());
+    rig.export();
+    assert_eq!(rig.numbered(), [("3.jpg", 4)].map(owned));
+}
+
+#[test]
+fn another_selection_after_a_failure_is_numbered_from_one() {
+    let mut rig = Rig::with_three();
+    lock(&rig.exporter.failing).extend(["1.jpg", "2.jpg"]);
+    rig.export();
+    lock(&rig.exporter.requests).clear();
+    lock(&rig.exporter.failing).clear();
+    rig.select_to(3);
+
+    rig.export();
+
+    let numbers: Vec<usize> = rig.numbered().into_iter().map(|(_, number)| number).collect();
+    assert_eq!(numbers, (1..=rig.selected().len()).collect::<Vec<_>>());
 }
 
 #[test]
@@ -650,9 +704,5 @@ fn a_batch_numbers_its_photos_and_the_question_names_the_chosen_folder() {
             batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg, Some(r"D:\out"))
         )]
     );
-    let patterns: Vec<Option<String>> = lock(&rig.exporter.requests)
-        .iter()
-        .map(|request| request.options.target.name_pattern.clone())
-        .collect();
-    assert_eq!(patterns, ["p001", "p002", "p003"].map(|name| Some(name.to_owned())));
+    assert_eq!(rig.numbered(), [("0.jpg", 1), ("1.jpg", 2), ("2.jpg", 3)].map(owned));
 }

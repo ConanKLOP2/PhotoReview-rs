@@ -55,6 +55,29 @@ pub(crate) fn is_media_base(base: &str) -> bool {
     is_sidecar_owning_raw(base) || is_supported_with(base, false, true) || is_video_path(base)
 }
 
+/// Whether a new picture at `target` would be tied to files already in its folder that are not its own: a RAW of the
+/// same base name (capture grouping files the two together), a `<base>.xmp` or `<base>.acr` (read as the picture's own),
+/// or an orphaned `<target name>.xmp`. `false` for a name that is no picture. Rust-only; asked of the disk.
+pub fn stem_is_claimed(file_system: &dyn FileSystem, target: &Path) -> io::Result<bool> {
+    let (Some(folder), Some(name)) = (target.parent(), target.file_name().and_then(|name| name.to_str())) else {
+        return Ok(false);
+    };
+    if !is_media_base(name) {
+        return Ok(false);
+    }
+    let stem = get_file_name_without_extension(name);
+    let qualified = format!("{name}.xmp");
+    Ok(file_system
+        .enumerate_files(folder, &format!("{stem}.*"))?
+        .iter()
+        .filter_map(|entry| entry.file_name().and_then(|entry| entry.to_str()))
+        .any(|entry| {
+            eq_ignore_case(entry, &qualified)
+                || ((is_sidecar_owning_raw(entry) || is_companion_path(entry))
+                    && eq_ignore_case(get_file_name_without_extension(entry), stem))
+        }))
+}
+
 /// Whether the path has a companion extension (`.xmp` or `.acr`, any letter case). No image has one.
 pub fn is_companion_path(path: &str) -> bool {
     let extension = get_extension(path);

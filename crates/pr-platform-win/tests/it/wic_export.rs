@@ -14,6 +14,7 @@ use pr_core::edit::srgb_icc::srgb_icc;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::metadata::{TextField, TextValues, read_text};
 use pr_core::sync::CancelToken;
+use pr_core::time::DateTimeUtc;
 use pr_imaging::exif_parser;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_imaging::tiff;
@@ -1186,6 +1187,7 @@ fn a_chosen_folder_and_pattern_take_the_export_and_nothing_is_replaced() {
         folder: Some(Path::new(r"D:\out")),
         name_pattern: Some("{date}_{name}"),
         date: Some("2026"),
+        number: None,
     };
 
     let written = publish_export_to(
@@ -1266,4 +1268,74 @@ fn the_capture_date_comes_from_the_exif_of_the_source() {
     assert_eq!(date(b"0000:00:00 00:00:00\0"), None);
     assert_eq!(date(b"yesterday at noon..\0"), None);
     assert_eq!(ExportExif::of(&[]).capture_date(), None);
+}
+
+#[test]
+fn a_name_that_a_raw_or_a_sidecar_in_the_folder_owns_is_taken() {
+    for neighbour in ["a.cr2", "A.NEF", "a.xmp", "a.acr", "a.jpg.xmp", "a.dng"] {
+        let disk = disk();
+        disk.add_file(format!(r"{FOLDER}\{neighbour}"), b"theirs");
+
+        let written = publish(disk.as_ref()).expect("published");
+
+        assert_eq!(written, PathBuf::from(r"C:\photos\Export\a (2).jpg"), "{neighbour}");
+    }
+    // Other base names, and pictures that do not take a JPEG's sidecar along, leave the name free.
+    let disk = disk();
+    for neighbour in ["ab.cr2", "a (9).xmp", "a.png", "a.cr2.xmp"] {
+        disk.add_file(format!(r"{FOLDER}\{neighbour}"), b"theirs");
+    }
+    assert_eq!(publish(disk.as_ref()).expect("published"), PathBuf::from(TARGET));
+}
+
+#[test]
+fn a_merged_dng_does_not_take_an_orphaned_sidecar() {
+    let disk = disk();
+    disk.add_file(r"C:\photos\Merged\a-hdr.xmp", b"theirs");
+    let source = Path::new(SOURCE);
+    let folder = merged_folder(source).expect("folder");
+
+    let written = publish_new_file(
+        disk.as_ref(),
+        &folder,
+        &|attempt| merged_file_name(source, MergeKind::Hdr, attempt),
+        &jpeg(),
+        &CancelToken::new(),
+    )
+    .expect("published");
+
+    assert_eq!(written, PathBuf::from(r"C:\photos\Merged\a-hdr (2).dng"));
+}
+
+#[test]
+fn only_old_temp_files_of_our_own_shape_are_swept() {
+    let disk = disk();
+    let old = DateTimeUtc::parse_json("2020-01-01T00:00:00Z").expect("time").0;
+    let stale = format!(r"{FOLDER}\.export-12-1000-0.tmp");
+    disk.add_file_at(&stale, b"left by a crash", old);
+    // Old by its name, written just now.
+    let written_now = format!(r"{FOLDER}\.export-12-1000-1.tmp");
+    disk.add_file_at(&written_now, b"in use", DateTimeUtc::now());
+    let kept = [
+        // Made far in the future, by its name.
+        ".export-12-99999999999999999999-0.tmp",
+        ".export-12-1000.tmp",
+        ".export-12-1000-0-0.tmp",
+        ".export-a-1000-0.tmp",
+        ".export-12-1000-0.tmp.bak",
+        "export-12-1000-0.tmp",
+        "holiday.tmp",
+    ]
+    .map(|name| format!(r"{FOLDER}\{name}"));
+    for path in &kept {
+        disk.add_file_at(path, b"theirs", old);
+    }
+
+    publish(disk.as_ref()).expect("published");
+
+    assert!(!disk.file_exists(Path::new(&stale)));
+    assert!(disk.file_exists(Path::new(&written_now)));
+    for path in &kept {
+        assert!(disk.file_exists(Path::new(path)), "{path}");
+    }
 }

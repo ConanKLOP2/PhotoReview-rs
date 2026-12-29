@@ -188,6 +188,7 @@ fn request(upscale: Upscale) -> ExportRequest {
             ..ExportOptions::default()
         },
         version: None,
+        number: 1,
     }
 }
 

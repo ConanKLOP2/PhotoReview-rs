@@ -388,13 +388,29 @@ fn pass(file_system: &dyn FileSystem, path: &Path, sink: &mut dyn Write) -> io::
 
 /// Copies `source` to the new file `destination`, flushed to disk; returns the hash and length of what was copied.
 fn copy_stream(file_system: &dyn FileSystem, source: &Path, destination: &Path) -> io::Result<(String, u64)> {
+    // Opening for append would add to a file that is already there, and it is not this run's to change or remove.
+    refuse_existing(file_system, destination)?;
     let mut stream = file_system.open_append(destination, true)?;
-    let copied = pass(file_system, source, &mut *stream)?;
-    stream.flush()?;
-    if let Some(file) = stream.as_file_mut() {
-        file.sync_all()?;
+    let copied = pass(file_system, source, &mut *stream).and_then(|copied| {
+        stream.flush()?;
+        if let Some(file) = stream.as_file_mut() {
+            file.sync_all()?;
+        }
+        Ok(copied)
+    });
+    if copied.is_err() {
+        drop(stream);
+        let _ = file_system.delete(destination);
     }
-    Ok(copied)
+    copied
+}
+
+/// An error when something is at `destination`: what this run writes, it must have made itself, so that it can remove it.
+fn refuse_existing(file_system: &dyn FileSystem, destination: &Path) -> io::Result<()> {
+    if file_system.file_exists(destination) {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    Ok(())
 }
 
 /// The file at `path` is there and holds the content of the name `key`.
@@ -499,8 +515,9 @@ impl Writer<'_> {
     }
 
     fn text(&mut self, name: String, text: &str) -> io::Result<()> {
-        self.file_system
-            .write_all_text_atomic(&self.folder.join(&name), text, true)?;
+        let destination = self.folder.join(&name);
+        refuse_existing(self.file_system, &destination)?;
+        self.file_system.write_all_text_atomic(&destination, text, true)?;
         self.listed(name, &hex(&sha256(text.as_bytes())), text.len() as u64);
         Ok(())
     }
@@ -531,10 +548,8 @@ impl Writer<'_> {
         }
         let name = format!("{BLOBS_DIR}/{key}.blob");
         let destination = self.folder.join(&name);
-        let (hash, length) = copy_stream(self.file_system, source, &destination).inspect_err(|_| {
-            // Not listed yet, so `discard` does not know it.
-            let _ = self.file_system.delete(&destination);
-        })?;
+        // A failed copy removes its own file; a listed one is removed by `discard`.
+        let (hash, length) = copy_stream(self.file_system, source, &destination)?;
         if hash != key {
             self.file_system.delete(&destination)?;
             return Ok(false);
@@ -622,8 +637,9 @@ impl Writer<'_> {
             "files": self.files,
         });
         let text = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
-        self.file_system
-            .write_all_text_atomic(&self.folder.join(MANIFEST), &text, true)?;
+        let manifest = self.folder.join(MANIFEST);
+        refuse_existing(self.file_system, &manifest)?;
+        self.file_system.write_all_text_atomic(&manifest, &text, true)?;
         Ok((counts, missing_files))
     }
 

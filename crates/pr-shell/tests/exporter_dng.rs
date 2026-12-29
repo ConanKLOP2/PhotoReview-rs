@@ -144,6 +144,7 @@ fn request(edit: ExportEdit) -> ExportRequest {
             ..ExportOptions::default()
         },
         version: None,
+        number: 1,
     }
 }
 

@@ -184,6 +184,7 @@ fn request(source: &str) -> ExportRequest {
         edit: ExportEdit::default(),
         options: ExportOptions::default(),
         version: None,
+        number: 1,
     }
 }
 

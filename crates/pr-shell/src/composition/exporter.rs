@@ -1056,6 +1056,7 @@ impl WicJpegExporter {
             folder: target.folder.as_deref().map(Path::new),
             name_pattern: target.name_pattern.as_deref(),
             date: date.as_deref(),
+            number: Some(request.number),
         };
         let version = request.version.map(|version| version.id);
         publish_export_to(&*self.file_system, source, to, version, content, cancel).map_err(export_failure)
