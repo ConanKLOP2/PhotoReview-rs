@@ -78,6 +78,8 @@ pub enum Command {
     DeleteSelected,
     ResetChannel,
     ResetCurve,
+    /// A double click on the graph: resets the channel shown.
+    DoubleClick,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -270,7 +272,8 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         | Outcome::Context { id, .. }
         | Outcome::Drag { id, .. }
         | Outcome::DragEnd { id, .. }
-        | Outcome::DragCancel(id) => id,
+        | Outcome::DragCancel(id)
+        | Outcome::DoubleClick(id) => id,
         _ => return None,
     };
     let target = snapshot.target.as_ref()?;
@@ -292,6 +295,7 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         // Without the item the drag still ends.
         Outcome::DragEnd { at, .. } if code == GRAPH_CODE => Command::DragEnd(item.and_then(|item| position(item, at))),
         Outcome::DragCancel(_) if code == GRAPH_CODE => Command::DragEnd(None),
+        Outcome::DoubleClick(_) if code == GRAPH_CODE => Command::DoubleClick,
         Outcome::Click { .. } if code == DELETE_CODE => Command::DeleteSelected,
         Outcome::Click { .. } if code == RESET_CHANNEL_CODE => Command::ResetChannel,
         Outcome::Click { .. } if code == RESET_CURVE_CODE => Command::ResetCurve,
@@ -320,6 +324,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::DeleteSelected => vm.curve_delete_selected(photo, epoch),
         Command::ResetChannel => vm.curve_reset_channel(photo, epoch),
         Command::ResetCurve => vm.curve_reset(photo, epoch),
+        Command::DoubleClick => vm.curve_double_click(photo, epoch),
     }
 }
 

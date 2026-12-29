@@ -6,7 +6,9 @@ use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
-use pr_app::viewmodels::edit::{CROP_RATIOS, EditParam, MixAxis, MixBand, PendingSave, SaveQueue};
+use pr_app::viewmodels::edit::{
+    CROP_RATIOS, EditParam, GradeAxis, GradeRange, KeyValue, LookField, MixAxis, MixBand, PendingSave, SaveQueue,
+};
 use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, EditRecipe, Vignette};
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
@@ -708,57 +710,87 @@ fn the_lens_values_step_by_one_and_ten_and_stay_in_their_ranges() {
 #[test]
 fn the_classic_walk_passes_the_lens_values() {
     let walk = |classic| {
-        let mut param = EditParam::Exposure;
-        let mut seen = vec![param];
-        while param.neighbour_listed(1, classic) != param {
-            param = param.neighbour_listed(1, classic);
-            seen.push(param);
+        let mut value = KeyValue::Param(EditParam::Exposure);
+        let mut seen = vec![value];
+        while value.neighbour(1, classic) != value {
+            value = value.neighbour(1, classic);
+            seen.push(value);
         }
+        assert_eq!(seen, KeyValue::walk(classic));
         seen
     };
-    let listed: Vec<EditParam> = EditParam::ALL.into_iter().filter(|param| param.in_classic()).collect();
+    let listed: Vec<KeyValue> = EditParam::ALL
+        .into_iter()
+        .filter(|param| param.in_classic())
+        .map(KeyValue::Param)
+        .collect();
     assert_eq!(listed.len(), 53);
     assert_eq!(walk(true), listed);
     // The workspace draws the tone curve instead of listing its three values.
     let curve = [EditParam::CurveLow, EditParam::CurveMiddle, EditParam::CurveHigh];
-    let drawn: Vec<EditParam> = EditParam::ALL
+    let drawn: Vec<EditParam> = walk(false)
+        .into_iter()
+        .filter_map(|value| match value {
+            KeyValue::Param(param) => Some(param),
+            KeyValue::Look(_) => None,
+        })
+        .collect();
+    assert_eq!(drawn.len(), 56);
+    let expected: Vec<EditParam> = EditParam::ALL
         .into_iter()
         .filter(|param| !curve.contains(param))
         .collect();
-    assert_eq!(drawn.len(), 56);
-    assert_eq!(walk(false), drawn);
-    assert_eq!(
-        EditParam::Dehaze.neighbour_listed(1, false),
-        mix(MixAxis::Hue, MixBand::Red)
-    );
-    assert_eq!(
-        mix(MixAxis::Hue, MixBand::Red).neighbour_listed(-1, false),
-        EditParam::Dehaze
-    );
-    assert_eq!(
-        EditParam::Dehaze.neighbour_group_listed(1, false),
-        mix(MixAxis::Hue, MixBand::Red)
-    );
-    assert_eq!(
-        mix(MixAxis::Hue, MixBand::Red).neighbour_group_listed(-1, false),
-        EditParam::Clarity
-    );
-    assert_eq!(EditParam::Dehaze.neighbour_listed(1, true), EditParam::CurveLow);
+    assert_eq!(drawn, expected);
+    let dehaze = KeyValue::Param(EditParam::Dehaze);
+    let red = KeyValue::Param(mix(MixAxis::Hue, MixBand::Red));
+    assert_eq!(dehaze.neighbour(1, false), red);
+    assert_eq!(red.neighbour(-1, false), dehaze);
+    assert_eq!(dehaze.neighbour_group(1, false), red);
+    assert_eq!(red.neighbour_group(-1, false), KeyValue::Param(EditParam::Clarity));
+}
 
+#[test]
+fn the_workspace_walks_grading_grain_and_perspective_where_their_panels_are() {
+    let walk = KeyValue::walk(false);
+    assert_eq!(walk.len(), 56 + 23);
+    let grade = |range, axis| KeyValue::Look(LookField::Grade(range, axis));
+    let at = |value| walk.iter().position(|&other| other == value).expect("listed");
+    let luminance = KeyValue::Param(mix(MixAxis::Luminance, MixBand::Magenta));
+    let shadows = grade(GradeRange::Shadows, GradeAxis::Hue);
+    assert_eq!(at(shadows), at(luminance) + 1);
+    let sharpen = KeyValue::Param(EditParam::Sharpen);
+    assert_eq!(at(sharpen), at(KeyValue::Look(LookField::GradeBalance)) + 1);
+    let feather = KeyValue::Param(EditParam::VignetteFeather);
+    assert_eq!(at(KeyValue::Look(LookField::GrainAmount)), at(feather) + 1);
     assert_eq!(
-        EditParam::CropRatio.neighbour_listed(-1, true),
-        EditParam::VignetteFeather
+        at(KeyValue::Param(EditParam::Distortion)),
+        at(KeyValue::Look(LookField::GrainRoughness)) + 1
     );
+    let straighten = KeyValue::Param(EditParam::Straighten);
+    assert_eq!(at(KeyValue::Look(LookField::PerspVertical)), at(straighten) + 1);
+    assert_eq!(walk.last(), Some(&KeyValue::Look(LookField::PerspOffsetY)));
+    assert!(!walk.contains(&KeyValue::Look(LookField::ShadowTint)));
+
+    // Shift steps: each grading tab, blending with balance, then the next panel.
+    let mut group = shadows;
+    for expected in [
+        grade(GradeRange::Midtones, GradeAxis::Hue),
+        grade(GradeRange::Highlights, GradeAxis::Hue),
+        grade(GradeRange::Global, GradeAxis::Hue),
+        KeyValue::Look(LookField::GradeBlending),
+        sharpen,
+    ] {
+        group = group.neighbour_group(1, false);
+        assert_eq!(group, expected);
+    }
     assert_eq!(
-        EditParam::VignetteAmount.neighbour_group_listed(1, true),
-        EditParam::CropRatio
+        shadows.neighbour_group(-1, false),
+        KeyValue::Param(mix(MixAxis::Luminance, MixBand::Red))
     );
+    let vertical = KeyValue::Look(LookField::PerspVertical);
+    assert_eq!(vertical.neighbour_group(1, false), vertical);
     assert_eq!(
-        EditParam::CropSize.neighbour_group_listed(-1, true),
-        EditParam::VignetteAmount
-    );
-    assert_eq!(
-        EditParam::VignetteAmount.neighbour_group_listed(1, false),
-        EditParam::Distortion
+        KeyValue::Look(LookField::PerspScale).neighbour_group(-1, false),
+        KeyValue::Param(EditParam::CropRatio)
     );
 }

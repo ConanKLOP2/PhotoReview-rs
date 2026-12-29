@@ -336,7 +336,10 @@ fn up_and_down_turn_the_tab_by_themselves() {
     assert_eq!(env.vm.edit_param(), Some(mix(MixAxis::Saturation, MixBand::Red)));
     assert_eq!(texts(&env, "en")[1], "▸ Red saturation 0");
 
-    choose(&mut env, EditParam::Sharpen);
+    // Down from the last colour comes colour grading, which is no parameter.
+    choose(&mut env, mix(MixAxis::Luminance, MixBand::Magenta));
+    env.vm.edit_select(1);
+    assert_eq!(env.vm.chosen_param(), None);
     env.vm.edit_select(-1);
     assert_eq!(env.vm.edit_param(), Some(mix(MixAxis::Luminance, MixBand::Magenta)));
     assert_eq!(texts(&env, "en")[8], "▸ Magenta luminance 0");
@@ -345,12 +348,18 @@ fn up_and_down_turn_the_tab_by_themselves() {
     for (param, axis) in [
         (mix(MixAxis::Saturation, MixBand::Red), MixAxis::Saturation),
         (mix(MixAxis::Luminance, MixBand::Red), MixAxis::Luminance),
-        // The tab stays when the keys leave the mix.
-        (EditParam::Sharpen, MixAxis::Luminance),
     ] {
         env.vm.edit_select_group(1);
         assert_eq!((env.vm.edit_param(), env.vm.mix_axis()), (Some(param), axis));
     }
+    // Past the four grading tabs and blending with balance. The tab stays when the keys leave the mix.
+    for _ in 0..6 {
+        env.vm.edit_select_group(1);
+    }
+    assert_eq!(
+        (env.vm.chosen_param(), env.vm.mix_axis()),
+        (Some(EditParam::Sharpen), MixAxis::Luminance)
+    );
 }
 
 #[test]

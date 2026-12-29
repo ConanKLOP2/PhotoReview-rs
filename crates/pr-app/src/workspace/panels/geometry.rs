@@ -46,7 +46,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     Snapshot {
         rows,
         sliders,
-        chosen: vm.edit_param(),
+        chosen: vm.chosen_param(),
         target: Some(target),
         crop: vm.is_cropping().then(|| vm.crop_keeps_ratio()),
     }

@@ -324,26 +324,6 @@ impl EditParam {
         }
     }
 
-    /// [`Self::neighbour`], past the values the layout does not list.
-    #[must_use]
-    pub fn neighbour_listed(self, delta: i32, classic: bool) -> Self {
-        let mut to = self.neighbour(delta);
-        while !to.listed(classic) && to.neighbour(delta) != to {
-            to = to.neighbour(delta);
-        }
-        to
-    }
-
-    /// [`Self::neighbour_group`], past the groups the layout does not list.
-    #[must_use]
-    pub fn neighbour_group_listed(self, delta: i32, classic: bool) -> Self {
-        let mut to = self.neighbour_group(delta);
-        while !to.listed(classic) && to.neighbour_group(delta) != to {
-            to = to.neighbour_group(delta);
-        }
-        to
-    }
-
     /// The group Shift+Up and Shift+Down walk: first values, light, colour, presence, curve, the three mix axes,
     /// sharpness and noise, vignette, lens, geometry. Each is a run of [`Self::ALL`].
     fn group(self) -> u8 {
@@ -751,8 +731,91 @@ pub enum PrimaryAxis {
     Saturation,
 }
 
-/// A slider of colour grading, film grain, perspective or camera calibration. Not an [`EditParam`]: the keys do not
-/// walk these and the Classic layout does not list them. Its values are the shown ones, which for some differ from the
+/// What Up and Down choose and `[`, `]` and Backspace change: a parameter, or a slider of colour grading, grain or
+/// perspective. Those sliders are walked in the workspace only, as the lens values are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyValue {
+    Param(EditParam),
+    Look(LookField),
+}
+
+impl KeyValue {
+    /// The values the keys walk in the layout (`classic` or the workspace), in the order of the panels: grading after
+    /// the colour mix, grain after the vignette, perspective after the straighten angle. Calibration is not walked.
+    #[must_use]
+    pub fn walk(classic: bool) -> Vec<Self> {
+        let mut out = Vec::new();
+        let looks = |out: &mut Vec<Self>, panel: PanelKind| {
+            if !classic {
+                let fields = LookField::ALL.into_iter().filter(|field| field.panel() == panel);
+                out.extend(fields.map(Self::Look));
+            }
+        };
+        for param in EditParam::ALL.into_iter().filter(|param| param.listed(classic)) {
+            if param == EditParam::Sharpen {
+                looks(&mut out, PanelKind::Grading);
+            }
+            out.push(Self::Param(param));
+            if param == EditParam::VignetteFeather {
+                looks(&mut out, PanelKind::Effects);
+            }
+        }
+        looks(&mut out, PanelKind::Perspective);
+        out
+    }
+
+    /// The one above (`delta` below zero) or below; the first and the last stay.
+    #[must_use]
+    pub fn neighbour(self, delta: i32, classic: bool) -> Self {
+        let walk = Self::walk(classic);
+        let Some(at) = walk.iter().position(|&value| value == self) else {
+            return self;
+        };
+        let to = match delta.signum() {
+            -1 => at.saturating_sub(1),
+            1 => at.saturating_add(1),
+            _ => at,
+        };
+        walk.get(to).copied().unwrap_or(self)
+    }
+
+    /// The first value of the group above (`delta` below zero) or below; in the first and the last group, itself.
+    #[must_use]
+    pub fn neighbour_group(self, delta: i32, classic: bool) -> Self {
+        let walk = Self::walk(classic);
+        let Some(at) = walk.iter().position(|&value| value == self) else {
+            return self;
+        };
+        let own = self.group();
+        let found = match delta.signum() {
+            -1 => walk
+                .iter()
+                .take(at)
+                .rfind(|value| value.group() != own)
+                .map(|value| value.group())
+                .and_then(|above| walk.iter().find(|value| value.group() == above)),
+            1 => walk.iter().skip(at).find(|value| value.group() != own),
+            _ => None,
+        };
+        found.copied().unwrap_or(self)
+    }
+
+    /// The groups of [`EditParam`], then one per grading range, blending with balance, grain and perspective.
+    fn group(self) -> (bool, u8) {
+        match self {
+            Self::Param(param) => (false, param.group()),
+            Self::Look(LookField::Grade(range, _)) => (true, range as u8),
+            Self::Look(field) => match field.panel() {
+                PanelKind::Grading => (true, 4),
+                PanelKind::Effects => (true, 5),
+                _ => (true, 6),
+            },
+        }
+    }
+}
+
+/// A slider of colour grading, film grain, perspective or camera calibration. Not an [`EditParam`]: the keys walk
+/// them as [`KeyValue::Look`] in the workspace (not calibration) and the Classic layout does not list them. Its values are the shown ones, which for some differ from the
 /// stored ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LookField {
@@ -888,6 +951,41 @@ impl LookField {
                 })
             }
         }
+    }
+
+    /// Size and roughness have nothing to change without grain, an offset nothing without a moved picture.
+    #[must_use]
+    pub fn enabled(self, recipe: &EditRecipe) -> bool {
+        match self {
+            Self::GrainSize | Self::GrainRoughness => recipe.develop.grain.amount > 0,
+            Self::PerspOffsetX | Self::PerspOffsetY => perspective_moves(recipe.geometry.perspective),
+            Self::Grade(..)
+            | Self::GradeBlending
+            | Self::GradeBalance
+            | Self::GrainAmount
+            | Self::PerspVertical
+            | Self::PerspHorizontal
+            | Self::PerspAspect
+            | Self::PerspScale
+            | Self::ShadowTint
+            | Self::Primary(..) => true,
+        }
+    }
+
+    /// One key step in the direction of `delta`, inside the range: 5 (`large`: 20), a perspective angle 0.10 degrees
+    /// (`large`: 1.00). A disabled slider stays.
+    #[must_use]
+    pub fn stepped(self, recipe: EditRecipe, delta: i32, large: bool) -> EditRecipe {
+        if !self.enabled(&recipe) {
+            return recipe;
+        }
+        let (small_step, large_step): (i32, i32) = match self {
+            Self::PerspVertical | Self::PerspHorizontal => (10, 100),
+            _ => (5, 20),
+        };
+        let step = if large { large_step } else { small_step };
+        let value = self.value(&recipe).saturating_add(step.saturating_mul(delta.signum()));
+        self.set_to(recipe, value)
     }
 
     /// `recipe` with this slider at `value`, inside its range. Grain without an amount keeps no size or roughness.

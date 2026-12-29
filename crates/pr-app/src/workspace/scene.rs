@@ -145,7 +145,10 @@ impl ItemKind {
 
     /// The second click of a double click is its own action.
     pub fn takes_double_click(&self) -> bool {
-        matches!(self, Self::Slider { .. } | Self::Thumbnail { .. })
+        matches!(
+            self,
+            Self::Slider { .. } | Self::Thumbnail { .. } | Self::CurveEditor { .. }
+        )
     }
 }
 

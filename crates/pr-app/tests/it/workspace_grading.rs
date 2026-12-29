@@ -10,7 +10,7 @@ use std::time::Duration;
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::menus::edit::EditAction;
-use pr_app::viewmodels::edit::{GradeAxis, GradeRange, LookField};
+use pr_app::viewmodels::edit::{GradeAxis, GradeRange, KeyValue, LookField};
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::PanelBuilder;
 use pr_app::workspace::interact::Outcome;
@@ -597,4 +597,117 @@ fn the_items_of_both_panels_are_inside_the_column_with_ids_of_their_own() {
             }
         }
     }
+}
+
+/// Down until the keys change `field`.
+fn choose(env: &mut MainEnv, field: LookField) {
+    for _ in 0..KeyValue::walk(false).len() {
+        env.vm.edit_select(-1);
+    }
+    for _ in 0..KeyValue::walk(false).len() {
+        if env.vm.chosen_look() == Some(field) {
+            break;
+        }
+        env.vm.edit_select(1);
+    }
+    assert_eq!(env.vm.chosen_look(), Some(field));
+}
+
+fn marked(env: &MainEnv, kind: PanelKind) -> Vec<String> {
+    let area = RectD {
+        x: 0.0,
+        y: 0.0,
+        width: 250.0,
+        height: 600.0,
+    };
+    let mut builder = PanelBuilder::new(kind.owner(), area, "en");
+    panels::build(&snapshot(env, kind), &mut builder);
+    builder
+        .finish(false)
+        .items
+        .into_iter()
+        .filter_map(|item| match item.kind {
+            ItemKind::Label { text } if text.starts_with('▸') => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_keys_step_and_reset_a_grading_value_and_its_tab_follows() {
+    let (mut env, _) = editing_with(EditRecipe::default());
+    let field = LookField::Grade(GradeRange::Highlights, GradeAxis::Saturation);
+    choose(&mut env, field);
+    assert_eq!(env.vm.grade_tab(), GradeRange::Highlights);
+    assert_eq!(env.vm.chosen_param(), None);
+    assert_eq!(marked(&env, PanelKind::Grading), ["▸ Saturation 0"]);
+    assert!(marked(&env, PanelKind::Develop).is_empty());
+    assert_eq!(env.vm.status_text(), "Edit: Highlights saturation 0");
+
+    env.vm.edit_adjust(1, false);
+    env.vm.edit_adjust(1, true);
+    assert_eq!(field.value(&recipe(&env)), 25);
+    assert_eq!(steps(&env), Some((3, 2)));
+    env.vm.edit_undo();
+    assert_eq!(field.value(&recipe(&env)), 5);
+
+    env.vm.edit_reset(false);
+    assert_eq!(recipe(&env), EditRecipe::default());
+
+    // A tab chosen with the pointer takes the chosen value along.
+    let (photo, epoch) = target(&env);
+    env.vm.grade_choose(&photo, epoch, GradeRange::Midtones);
+    assert_eq!(
+        env.vm.chosen_look(),
+        Some(LookField::Grade(GradeRange::Midtones, GradeAxis::Saturation))
+    );
+}
+
+#[test]
+fn a_slider_used_with_the_pointer_is_what_the_keys_change() {
+    let (mut env, _) = editing_with(EditRecipe::default());
+    set(&mut env, LookField::GrainAmount, 30);
+    assert_eq!(env.vm.chosen_look(), Some(LookField::GrainAmount));
+    env.vm.edit_adjust(-1, false);
+    assert_eq!(LookField::GrainAmount.value(&recipe(&env)), 25);
+
+    // Back to a parameter, and on to a grain value from there.
+    env.vm.edit_select(-1);
+    assert_eq!(env.vm.chosen_look(), None);
+    assert_eq!(
+        env.vm.chosen_param(),
+        Some(pr_app::viewmodels::edit::EditParam::VignetteFeather)
+    );
+    assert!(marked(&env, PanelKind::Effects)[0].starts_with("▸ "));
+}
+
+#[test]
+fn a_disabled_value_is_not_stepped() {
+    let (mut env, _) = editing_with(EditRecipe::default());
+    for field in [LookField::GrainSize, LookField::PerspOffsetX] {
+        choose(&mut env, field);
+        env.vm.edit_adjust(1, true);
+        assert_eq!(recipe(&env), EditRecipe::default(), "{field:?}");
+    }
+    assert_eq!(steps(&env), None);
+
+    choose(&mut env, LookField::PerspVertical);
+    env.vm.edit_reset(false);
+    env.vm.edit_select(1);
+    env.vm.edit_select(-1);
+    env.vm.edit_adjust(1, false);
+    env.vm.edit_adjust(1, true);
+    assert_eq!(LookField::PerspVertical.value(&recipe(&env)), 110);
+}
+
+#[test]
+fn a_turned_photo_steps_the_perspective_as_seen() {
+    let (mut env, _) = editing_with(EditRecipe::default());
+    let (photo, epoch) = target(&env);
+    env.vm.edit_turn(&photo, epoch, 1);
+    choose(&mut env, LookField::PerspVertical);
+    env.vm.edit_adjust(1, false);
+    let changed = recipe(&env);
+    assert_eq!(LookField::PerspVertical.value(&changed), 10);
+    assert_ne!(changed.geometry.perspective.horizontal, 0, "stored before the turn");
 }

@@ -232,7 +232,7 @@ impl MainViewModel {
             masking: self.is_masking(),
             picking: self.is_picking_neutral(),
             guiding: self.is_guiding(),
-            edit_param: self.edit_param(),
+            edit_param: self.key_value(),
             edit_photo: self.edit_photo().map(str::to_owned),
             // The cases in which `show_edit_status` writes another line.
             value_unnamed: self.is_before_shown()

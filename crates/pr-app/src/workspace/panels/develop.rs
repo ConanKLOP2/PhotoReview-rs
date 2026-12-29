@@ -147,7 +147,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     Snapshot {
         rows,
         sliders,
-        chosen: vm.edit_param(),
+        chosen: vm.chosen_param(),
         target: Some(target),
         before: vm.is_before_shown(),
         picking: vm.is_picking_neutral(),
@@ -284,7 +284,7 @@ pub fn keep_scroll(ui: &mut PanelUi, vm: &MainViewModel, action: &Action) {
         return;
     }
     ui.hold_scroll(GROUP_RIGHT);
-    if let Some(param) = vm.edit_param() {
+    if let Some(param) = vm.chosen_param() {
         ui.keep_scroll(GROUP_RIGHT, edit_rows::reveal_key(param));
     }
 }

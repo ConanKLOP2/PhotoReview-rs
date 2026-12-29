@@ -5,7 +5,7 @@ use pr_core::edit::recipe::EditRecipe;
 
 use crate::input::primitives::RectD;
 use crate::localization::look_texts::{self, LookText};
-use crate::viewmodels::edit::{LookField, perspective_moves};
+use crate::viewmodels::edit::LookField;
 use crate::viewmodels::main::{ChangeSet, MainViewModel};
 use crate::workspace::builder::{GROUP_RIGHT, PanelBuilder, PanelUi};
 use crate::workspace::interact::Outcome;
@@ -31,6 +31,8 @@ pub struct LookRow {
     pub value: i32,
     /// Size and roughness have nothing to change without grain, an offset nothing without a moved picture.
     pub enabled: bool,
+    /// The keys change it.
+    pub chosen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +49,7 @@ pub enum Command {
 
 /// The rows of `fields` with the values of `recipe`.
 pub(super) fn rows(vm: &MainViewModel, recipe: &EditRecipe, fields: &[LookField]) -> Vec<LookRow> {
+    let chosen = vm.chosen_look();
     vm.with_ctx(|ctx| {
         fields
             .iter()
@@ -56,22 +59,8 @@ pub(super) fn rows(vm: &MainViewModel, recipe: &EditRecipe, fields: &[LookField]
                     field,
                     text: look_texts::text_for(ctx.texts.code(), LookText::Row { field, value }),
                     value,
-                    enabled: match field {
-                        LookField::GrainSize | LookField::GrainRoughness => recipe.develop.grain.amount > 0,
-                        LookField::PerspOffsetX | LookField::PerspOffsetY => {
-                            perspective_moves(recipe.geometry.perspective)
-                        }
-                        LookField::Grade(..)
-                        | LookField::GradeBlending
-                        | LookField::GradeBalance
-                        | LookField::GrainAmount
-                        | LookField::PerspVertical
-                        | LookField::PerspHorizontal
-                        | LookField::PerspAspect
-                        | LookField::PerspScale
-                        | LookField::ShadowTint
-                        | LookField::Primary(..) => true,
-                    },
+                    enabled: field.enabled(recipe),
+                    chosen: chosen == Some(field),
                 }
             })
             .collect()
@@ -101,7 +90,13 @@ pub(super) fn push(out: &mut PanelBuilder<'_>, target: &Target, row: &LookRow) {
             height: LABEL_HEIGHT,
             ..area
         },
-        ItemKind::Label { text: row.text.clone() },
+        ItemKind::Label {
+            text: if row.chosen {
+                format!("▸ {}", row.text)
+            } else {
+                row.text.clone()
+            },
+        },
         true,
     );
     let (min, max) = row.field.range();
@@ -119,6 +114,14 @@ pub(super) fn push(out: &mut PanelBuilder<'_>, target: &Target, row: &LookRow) {
         },
         row.enabled,
     );
+    if row.chosen {
+        out.reveal(area, reveal_key(row.field));
+    }
+}
+
+/// The key under which the column brings the row of the chosen `field` into view.
+fn reveal_key(field: LookField) -> String {
+    format!("look{}", place(field))
 }
 
 /// What `outcome` on the item with `code` (`item`: its rectangle) means; `None` when it is no slider of these rows.
@@ -156,7 +159,11 @@ pub(super) fn apply(vm: &mut MainViewModel, target: &Target, command: Command) -
     }
 }
 
-/// Call after a command on these rows: the column does not move under the pointer when the history below gets shorter.
-pub fn keep_scroll(ui: &mut PanelUi) {
+/// Call after a command on these rows: the column does not move under the pointer, neither when the history below gets
+/// shorter nor to the row the pointer has chosen.
+pub fn keep_scroll(ui: &mut PanelUi, vm: &MainViewModel) {
     ui.hold_scroll(GROUP_RIGHT);
+    if let Some(field) = vm.chosen_look() {
+        ui.keep_scroll(GROUP_RIGHT, reveal_key(field));
+    }
 }

@@ -249,7 +249,7 @@ fn the_rows_show_degrees_and_percent_in_both_languages() {
             "Tỷ lệ khung +10",
             "Phóng 200%",
             "Dời ngang -100",
-            "Dời dọc +5",
+            "▸ Dời dọc +5",
         ]
     );
     set(&mut env, LookField::PerspScale, -5);
