@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use pr_app::coordinators::develop::{EditLook, StoreEditSource, render_platform_image};
 use pr_app::coordinators::export::{
-    ExportEdit, ExportFailure, ExportNote, ExportOptions, ExportRequest, ExportStage, ExportVersion, Exported,
-    JpegExporter,
+    ExportEdit, ExportFailure, ExportNote, ExportOptions, ExportRequest, ExportStage, ExportTarget, ExportVersion,
+    Exported, JpegExporter,
 };
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend, LensRefusal};
 use pr_app::coordinators::reduced_picture::{PagePhotoSource, PagePicture, PhotoToPrint};
@@ -2247,4 +2247,55 @@ fn an_hdr_jpeg_develops_its_base_with_the_camera_profile() {
     let base =
         make_profiled_base(&sensor_gradient(), &camera_tag(), &request.edit.raw, &profile, i64::MAX).expect("base");
     assert_eq!(*lock(&encoded), [base.bytes().expect("bytes").to_vec()]);
+}
+
+#[test]
+fn a_chosen_folder_and_name_pattern_are_used_for_the_export() {
+    let disk = disk();
+    disk.add_dir(r"D:\out");
+    let (exporter, _) = exporter(disk.clone(), Arc::default());
+    let mut asked = request(SOURCE);
+    asked.options.target = ExportTarget {
+        name_pattern: Some("{date}_{n}_{name}".to_owned()),
+        folder: Some(r"D:\out".to_owned()),
+    };
+
+    let exported = run(&exporter, &asked).expect("exported");
+
+    let name = Path::new(SOURCE).file_stem().expect("stem").to_string_lossy();
+    assert_eq!(
+        exported.path,
+        Path::new(r"D:\out").join(format!("no-date_001_{name}.jpg"))
+    );
+}
+
+#[test]
+fn an_unusable_target_is_refused_before_the_photo_is_decoded() {
+    for (target, expected) in [
+        (
+            ExportTarget {
+                folder: Some(r"E:\gone".to_owned()),
+                ..ExportTarget::default()
+            },
+            ExportFailure::FolderUnavailable(r"E:\gone".to_owned()),
+        ),
+        (
+            ExportTarget {
+                name_pattern: Some("a/b".to_owned()),
+                ..ExportTarget::default()
+            },
+            ExportFailure::NamePattern,
+        ),
+    ] {
+        let disk = disk();
+        let decoder = Arc::new(Decoder::default());
+        let (exporter, _) = exporter(disk.clone(), Arc::clone(&decoder));
+        let mut asked = request(SOURCE);
+        asked.options.target = target;
+
+        assert_eq!(run(&exporter, &asked), Err(expected.clone()));
+        let each = exporter.export_each(&[asked.clone(), asked], &CancelToken::new(), &|_| {});
+        assert_eq!(each, [Err(expected.clone()), Err(expected)]);
+        assert_eq!(*lock(&decoder.calls), 0);
+    }
 }

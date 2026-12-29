@@ -6,9 +6,13 @@
 //! A merged picture goes to `Merged` beside its reference photo as `<stem>-blend.jpg`, `<stem>-pano.jpg` or
 //! `<stem>-hdr.dng`, numbered the same way.
 //! Never overwriting is the job of the publish step, which tries these names in order.
+//!
+//! A file name pattern ([`pattern_stem`]) replaces the stem; a chosen folder replaces `Export`. The numbering stays.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+use crate::file_actions::rename::RenameNamePolicy;
 
 /// Name of the folder, beside the photo, that receives exports.
 pub const EXPORT_FOLDER: &str = "Export";
@@ -77,12 +81,25 @@ pub fn merged_file_name(source: &Path, kind: MergeKind, attempt: u32) -> Option<
 }
 
 fn numbered_name(source: &Path, tag: &str, extension: &str, attempt: u32) -> Option<String> {
+    let stem = source.file_stem().and_then(OsStr::to_str)?;
+    numbered_stem(stem, tag, extension, attempt)
+}
+
+/// [`export_file_name`] for a stem that is already chosen ([`pattern_stem`]); `version` as in
+/// [`export_version_file_name`].
+#[must_use]
+pub fn export_stem_file_name(stem: &str, version: Option<u64>, extension: &str, attempt: u32) -> Option<String> {
+    let tag = version.map(|version| format!(" v{version}")).unwrap_or_default();
+    numbered_stem(stem, &tag, extension, attempt)
+}
+
+fn numbered_stem(stem: &str, tag: &str, extension: &str, attempt: u32) -> Option<String> {
     let suffix = match attempt {
         0 => return None,
         1 => format!("{tag}.{extension}"),
         n => format!("{tag} ({n}).{extension}"),
     };
-    let mut stem = source.file_stem().and_then(OsStr::to_str)?.to_owned();
+    let mut stem = stem.to_owned();
     // The suffix is ASCII: its byte length is its UTF-16 length.
     let room = MAX_NAME_UTF16.saturating_sub(suffix.len());
     let mut units = stem.encode_utf16().count();
@@ -92,4 +109,59 @@ fn numbered_name(source: &Path, tag: &str, extension: &str, attempt: u32) -> Opt
     }
     stem.push_str(&suffix);
     Some(stem)
+}
+
+/// The tokens of a file name pattern: the photo's name, the number of the photo in this export and the day it was taken.
+pub const NAME_TOKEN: &str = "{name}";
+pub const SEQUENCE_TOKEN: &str = "{n}";
+pub const DATE_TOKEN: &str = "{date}";
+
+/// What `{date}` gives for a photo whose file has no capture date.
+pub const NO_DATE: &str = "no-date";
+
+/// The most characters of a file name pattern.
+pub const MAX_PATTERN: usize = 200;
+
+/// Whether `pattern` can name files: not blank, at most [`MAX_PATTERN`] characters, only the tokens above in braces, no
+/// character a Windows file name cannot hold, and something left that is not a dot or a space.
+#[must_use]
+pub fn is_name_pattern(pattern: &str) -> bool {
+    let literal = [NAME_TOKEN, SEQUENCE_TOKEN, DATE_TOKEN]
+        .iter()
+        .fold(pattern.to_owned(), |rest, token| rest.replace(token, "x"));
+    pattern.chars().count() <= MAX_PATTERN
+        && !literal
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '{' | '}'))
+        && literal.chars().any(|c| c != '.' && c != ' ')
+}
+
+/// `pattern` with `{n}` written as `number`, at least three digits long.
+#[must_use]
+pub fn with_sequence(pattern: &str, number: usize) -> String {
+    pattern.replace(SEQUENCE_TOKEN, &format!("{number:03}"))
+}
+
+/// The stem `pattern` gives the export of `source`, taken on `date` (`YYYY-MM-DD`). A `{n}` still in it is 1. Dots and
+/// spaces at the end are dropped and a device name gets a `_` before it. `None` when `pattern` is not one
+/// ([`is_name_pattern`]), when it asks for a name the source does not have, or when nothing is left.
+#[must_use]
+pub fn pattern_stem(source: &Path, pattern: &str, date: Option<&str>) -> Option<String> {
+    if !is_name_pattern(pattern) {
+        return None;
+    }
+    let mut stem = with_sequence(pattern, 1).replace(DATE_TOKEN, date.unwrap_or(NO_DATE));
+    // Last, so that braces in the photo's own name stay as they are.
+    if stem.contains(NAME_TOKEN) {
+        stem = stem.replace(NAME_TOKEN, source.file_stem().and_then(OsStr::to_str)?);
+    }
+    let stem = stem.trim_end_matches(['.', ' ']);
+    if stem.is_empty() {
+        return None;
+    }
+    Some(if RenameNamePolicy::is_reserved_device_name(stem) {
+        format!("_{stem}")
+    } else {
+        stem.to_owned()
+    })
 }

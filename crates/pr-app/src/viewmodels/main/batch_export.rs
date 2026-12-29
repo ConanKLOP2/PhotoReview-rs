@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pr_core::abstractions::FileStat;
+use pr_core::edit::export_name::with_sequence;
 use pr_core::file_actions::batch::BatchStop;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
@@ -218,6 +219,7 @@ impl MainViewModel {
             item.seen = stat;
         }
         let (format, upscale) = (options.format, options.effective_upscale());
+        let target = options.target.folder.clone();
         run.options = options;
         let all = run.items.len();
         run.items.retain(|item| item.seen.is_some());
@@ -232,7 +234,7 @@ impl MainViewModel {
         }
         let question = self.with_ctx(|ctx| {
             let code = ctx.texts.code();
-            let mut question = batch_export_texts::confirm(code, photos, missing, format);
+            let mut question = batch_export_texts::confirm(code, photos, missing, format, target.as_deref());
             if let Some(upscale) = upscale {
                 question.push_str("\n\n");
                 question.push_str(&export_texts::enlarge_question(code, upscale));
@@ -279,7 +281,11 @@ impl MainViewModel {
         let exporter = Arc::clone(&run.exporter);
         let source = item.source.clone();
         let planned = item.seen.map(|seen| (Arc::clone(&self.file_system), seen));
-        let (options, cancel) = (run.options.clone(), run.cancel.clone());
+        let (mut options, cancel) = (run.options.clone(), run.cancel.clone());
+        // `{n}` is the place of the photo in this run.
+        if let Some(pattern) = &mut options.target.name_pattern {
+            *pattern = with_sequence(pattern, run.ran + 1);
+        }
         self.start_export_job(exporter, source, ChosenOptions::Known(options), cancel, planned);
         self.show_export_progress()
     }

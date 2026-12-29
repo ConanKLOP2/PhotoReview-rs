@@ -67,6 +67,35 @@ pub fn run_dng(code: &str) -> String {
     pick(code, "Export as DNG", "Xuất thành DNG")
 }
 
+/// Why an export to a chosen folder made no file.
+pub fn folder_unavailable(code: &str, folder: &str) -> String {
+    pick(
+        code,
+        &format!("The target folder {folder} is not available; nothing was exported there or anywhere else"),
+        &format!("Không dùng được thư mục đích {folder}; chưa xuất ảnh vào đâu cả"),
+    )
+}
+
+/// Why an export with a file name pattern made no file.
+pub fn name_pattern_unusable(code: &str) -> String {
+    pick(
+        code,
+        "The file name pattern cannot make a file name; check the export options",
+        "Mẫu tên file không tạo được tên; hãy xem lại tuỳ chọn xuất",
+    )
+}
+
+/// `done`, the line of a finished export, with the chosen folder its file went to.
+pub fn done_in(code: &str, done: String, folder: &str) -> String {
+    let export = pick(code, "to the Export folder", "vào thư mục Export");
+    let chosen = pick(
+        code,
+        &format!("to the folder {folder}"),
+        &format!("vào thư mục {folder}"),
+    );
+    done.replacen(&export, &chosen, 1)
+}
+
 /// Why a photo that is not a RAW gave no DNG.
 pub fn needs_raw(code: &str) -> String {
     pick(

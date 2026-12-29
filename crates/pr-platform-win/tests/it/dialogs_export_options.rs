@@ -176,6 +176,8 @@ fn every_text_fits_its_control() {
         ExportDialogError::Size(MarkKind::Picture),
         ExportDialogError::Opacity,
         ExportDialogError::Margin,
+        ExportDialogError::NamePattern,
+        ExportDialogError::Folder,
     ];
     for language in LANGUAGES {
         for dpi in DPIS {
@@ -192,7 +194,10 @@ fn every_text_fits_its_control() {
             for item in &measure.items {
                 let p = placed(item.id);
                 match item.class {
-                    DialogControlClass::Static if item.id == dialog::NOTE_ID => {
+                    // These wrap.
+                    DialogControlClass::Static
+                        if [dialog::NOTE_ID, dialog::PATTERN_HINT_ID, dialog::FOLDER_HINT_ID].contains(&item.id) =>
+                    {
                         assert!(measure.height(&item.text, p.width) <= p.height, "{language} {dpi}");
                     }
                     // The file name is cut with an ellipsis.
@@ -326,6 +331,9 @@ fn the_tab_order_is_the_visual_order_and_labels_precede_their_controls() {
             dialog::SIZE_ID,
             dialog::OPACITY_ID,
             dialog::MARGIN_ID,
+            dialog::PATTERN_ID,
+            dialog::FOLDER_ID,
+            dialog::FOLDER_BROWSE_ID,
             dialog::EXPORT_ID,
             dialog::SAVE_SETTINGS_ID,
             dialog::CANCEL_ID,
@@ -346,6 +354,8 @@ fn the_tab_order_is_the_visual_order_and_labels_precede_their_controls() {
         (dialog::SIZE_LABEL_ID, dialog::SIZE_ID),
         (dialog::OPACITY_LABEL_ID, dialog::OPACITY_ID),
         (dialog::MARGIN_LABEL_ID, dialog::MARGIN_ID),
+        (dialog::PATTERN_LABEL_ID, dialog::PATTERN_ID),
+        (dialog::FOLDER_LABEL_ID, dialog::FOLDER_ID),
     ] {
         let at = items.iter().position(|item| item.id == control).expect("control");
         assert_eq!(items[at - 1].id, label);

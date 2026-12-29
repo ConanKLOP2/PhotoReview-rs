@@ -2,15 +2,15 @@
 
 use std::sync::Arc;
 
-use pr_app::localization::export_dialog_texts;
+use pr_app::localization::{export_dialog_texts, export_texts};
 use pr_app::viewmodels::export_dialog::{
     ExportControl, ExportDialogButton, ExportDialogError, ExportDialogModel, MarkKind, PresetStep, SIDE_CHOICES,
     SIDE_ORIGINAL, SIDE_OTHER,
 };
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
-    ExportDialogRequest, ExportOptions, ExportPreset, ExportPresetChange, MAX_PRESETS, Upscale, Watermark,
-    WatermarkAnchor, WatermarkSource,
+    ExportDialogRequest, ExportOptions, ExportPreset, ExportPresetChange, ExportTarget, MAX_PRESETS, Upscale,
+    Watermark, WatermarkAnchor, WatermarkSource,
 };
 
 fn request(options: ExportOptions, presets: Vec<ExportPreset>) -> ExportDialogRequest {
@@ -62,6 +62,7 @@ fn the_options_of_the_request_come_back_unchanged() {
             longest_side: Some(2048),
             watermark: Some(Arc::new(text_mark())),
             upscale: None,
+            target: Default::default(),
         },
         ExportOptions {
             longest_side: Some(1234),
@@ -466,5 +467,49 @@ fn the_enlargement_is_enabled_only_when_offered_and_for_8_bit_files() {
         assert_eq!(model.enabled(ExportControl::Upscale), takes, "{format:?}");
         // The choice is kept for the formats that take it.
         assert_eq!(model.options().and_then(|o| o.upscale), Some(Upscale::X2));
+    }
+}
+
+#[test]
+fn the_name_pattern_and_folder_are_shown_trimmed_and_checked() {
+    let target = ExportTarget {
+        name_pattern: Some("{name}-web".to_owned()),
+        folder: Some(r"D:\out".to_owned()),
+    };
+    let stored = ExportOptions {
+        target: target.clone(),
+        ..ExportOptions::default()
+    };
+    let mut model = ExportDialogModel::new(&request(stored.clone(), Vec::new()));
+    assert_eq!(model.form.name_pattern, "{name}-web");
+    assert_eq!(model.options(), Some(stored));
+
+    model.form.name_pattern = "  ".to_owned();
+    model.form.folder = String::new();
+    assert_eq!(
+        model.options().map(|options| options.target),
+        Some(ExportTarget::default())
+    );
+
+    model.form.name_pattern = "a/b".to_owned();
+    assert_eq!(model.error(), Some(ExportDialogError::NamePattern));
+    assert!(!model.enabled(ExportControl::Export));
+
+    model.form.name_pattern.clear();
+    model.form.folder = "out".to_owned();
+    assert_eq!(model.error(), Some(ExportDialogError::Folder));
+    assert_eq!(model.options(), None);
+}
+
+#[test]
+fn the_done_line_and_the_refusals_name_the_chosen_folder_in_both_languages() {
+    for (code, done) in [
+        ("en", "Exported a.jpg to the Export folder."),
+        ("vi", "Đã xuất a.jpg vào thư mục Export."),
+    ] {
+        let moved = export_texts::done_in(code, done.to_owned(), r"D:\out");
+        assert!(moved.contains(r"D:\out") && !moved.contains("Export."), "{moved}");
+        assert!(export_texts::folder_unavailable(code, r"E:\gone").contains(r"E:\gone"));
+        assert!(!export_texts::name_pattern_unusable(code).is_empty());
     }
 }

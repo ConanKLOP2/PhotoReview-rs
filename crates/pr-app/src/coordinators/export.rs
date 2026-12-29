@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::FileStat;
 use pr_core::edit::export_settings::{ExportChanges, ExportPresetChange, ExportSettings, ExportStore};
-pub use pr_core::edit::export_settings::{ExportOptions, Upscale};
+pub use pr_core::edit::export_settings::{ExportOptions, ExportTarget, Upscale};
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::Version;
 use pr_core::library::json_store::StoreError;
@@ -202,6 +202,10 @@ pub enum ExportFailure {
     /// No file name can be made from the photo's path.
     SourcePath,
     NoFreeName,
+    /// The chosen target folder is not there or not a full path: nothing was written anywhere else.
+    FolderUnavailable(String),
+    /// The file name pattern gives no file name.
+    NamePattern,
     Decode(String),
     Process(String),
     Write(String),

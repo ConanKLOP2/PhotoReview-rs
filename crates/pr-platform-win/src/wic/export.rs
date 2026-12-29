@@ -2,8 +2,8 @@
 //!
 //! Publishing lets an [`ExportContent`] write itself into a temp file in the destination folder, checks the file
 //! against a second writing, block by block, and renames it to the first free name. The source photo is never opened,
-//! written or moved: its bytes come from the caller, and an export's destination is always in the `Export` sub-folder
-//! beside it. Any failure or cancel removes the temp file and a folder this call created.
+//! written or moved: its bytes come from the caller, and an export's destination is the `Export` sub-folder beside it or
+//! a chosen folder that exists, always under a free name. Any failure or cancel removes the temp file and a folder this call created.
 //! [`publish_new_file`] is that routine for any folder and naming, so merged pictures are published the same way.
 
 use std::fmt;
@@ -14,7 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use pr_core::abstractions::{AppendStream, FileSystem, ReadSeek};
 use pr_core::edit::export_format::ExportFormat;
-use pr_core::edit::export_name::{MAX_EXPORT_ATTEMPTS, export_file_name, export_folder, export_version_file_name};
+use pr_core::edit::export_name::{
+    MAX_EXPORT_ATTEMPTS, export_file_name, export_folder, export_stem_file_name, export_version_file_name, pattern_stem,
+};
 use pr_core::file_actions::errors::is_destination_exists;
 use pr_core::sync::{CancelToken, Canceled};
 use pr_imaging::pixels::PixelBuffer;
@@ -37,6 +39,10 @@ pub enum ExportError {
     SourcePath,
     /// Every candidate name is taken.
     NoFreeName,
+    /// The chosen folder is not there, is not a folder or is not a full path. Nothing was written anywhere else.
+    FolderUnavailable(PathBuf),
+    /// The file name pattern gives no file name.
+    NamePattern,
     /// The temp file does not hold the bytes that were written.
     Verify,
     Io(io::Error),
@@ -50,6 +56,8 @@ impl fmt::Display for ExportError {
             Self::BadContent => f.write_str("The encoded image is not a complete picture file."),
             Self::SourcePath => f.write_str("No export name can be made from the photo's path."),
             Self::NoFreeName => f.write_str("No free file name is left in the Export folder."),
+            Self::FolderUnavailable(folder) => write!(f, "The target folder is not available: {}", folder.display()),
+            Self::NamePattern => f.write_str("The file name pattern gives no file name."),
             Self::Verify => f.write_str("The written file differs from the encoded image."),
             Self::Io(error) => write!(f, "Writing the export failed: {error}"),
         }
@@ -165,6 +173,78 @@ pub fn publish_version_export(
     )
 }
 
+/// Where an export goes when it is not `Export` beside the photo under the photo's name.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PublishTarget<'a> {
+    /// A folder that exists, as a full path; it is never created.
+    pub folder: Option<&'a Path>,
+    /// A file name pattern ([`pr_core::edit::export_name::pattern_stem`]).
+    pub name_pattern: Option<&'a str>,
+    /// What `{date}` of the pattern stands for.
+    pub date: Option<&'a str>,
+}
+
+/// [`publish_export`], or [`publish_version_export`] with `version`, into `target`. Nothing is ever replaced, also when
+/// the folder is that of the photo.
+pub fn publish_export_to(
+    file_system: &dyn FileSystem,
+    source: &Path,
+    target: PublishTarget<'_>,
+    version: Option<u64>,
+    content: &dyn ExportContent,
+    cancel: &CancelToken,
+) -> Result<PathBuf, ExportError> {
+    let stem = match target.name_pattern {
+        Some(pattern) => Some(pattern_stem(source, pattern, target.date).ok_or(ExportError::NamePattern)?),
+        None => None,
+    };
+    let extension = content.extension();
+    let names = |attempt| match (&stem, version) {
+        (Some(stem), _) => export_stem_file_name(stem, version, extension, attempt),
+        (None, Some(version)) => export_version_file_name(source, version, extension, attempt),
+        (None, None) => export_file_name(source, extension, attempt),
+    };
+    match target.folder {
+        None => {
+            let folder = export_folder(source).ok_or(ExportError::SourcePath)?;
+            publish_new_file(file_system, &folder, &names, content, cancel)
+        }
+        Some(folder) => publish_in_existing(file_system, folder, &names, content, cancel),
+    }
+}
+
+/// Whether `folder` can take an export that chose it.
+#[must_use]
+pub fn is_available_folder(file_system: &dyn FileSystem, folder: &Path) -> bool {
+    folder.is_absolute() && file_system.directory_exists(folder)
+}
+
+/// [`publish_new_file`] into a folder that must be there already.
+fn publish_in_existing(
+    file_system: &dyn FileSystem,
+    folder: &Path,
+    names: &dyn Fn(u32) -> Option<String>,
+    content: &dyn ExportContent,
+    cancel: &CancelToken,
+) -> Result<PathBuf, ExportError> {
+    let unavailable = || ExportError::FolderUnavailable(folder.to_path_buf());
+    if !content.is_complete() {
+        return Err(ExportError::BadContent);
+    }
+    if names(1).is_none() {
+        return Err(ExportError::SourcePath);
+    }
+    cancel.check()?;
+    if !is_available_folder(file_system, folder) {
+        return Err(unavailable());
+    }
+    publish_in(file_system, folder, names, content, cancel, None).map_err(|error| match error {
+        // The folder went away while the file was written.
+        ExportError::Io(_) if !file_system.directory_exists(folder) => unavailable(),
+        other => other,
+    })
+}
+
 /// Publishes `content` as a new file in `folder` and returns its path. `names` gives the file name of each attempt, from
 /// 1; the first free one is used, and an existing file or folder is never replaced. `folder` is created when missing,
 /// but never its parent. Any failure or cancel removes the temp file and a folder this call created.
@@ -186,7 +266,7 @@ pub fn publish_new_file(
     cancel.check()?;
     let mut created = !file_system.directory_exists(folder);
     create_output_folder(file_system, folder)?;
-    let result = publish_in(file_system, folder, names, content, cancel, &mut created);
+    let result = publish_in(file_system, folder, names, content, cancel, Some(&mut created));
     if result.is_err() && created {
         // Only removes an empty folder; best effort.
         file_system.try_delete_empty_directory(folder);
@@ -225,7 +305,7 @@ fn publish_in(
     names: &dyn Fn(u32) -> Option<String>,
     content: &dyn ExportContent,
     cancel: &CancelToken,
-    created: &mut bool,
+    created: Option<&mut bool>,
 ) -> Result<PathBuf, ExportError> {
     let temp = folder.join(temp_name());
     // Not ours if it is already there: fail without touching it.
@@ -243,21 +323,21 @@ fn publish_in(
     result
 }
 
-/// Opens the temp file. Another export or merge that created the folder and then failed removes it while it is still
+/// Opens the temp file. `created` is `None` for a folder that is never made. Another export or merge that created the folder and then failed removes it while it is still
 /// empty, possibly right before this open: make it again, once. `created` then records that this call owns it.
 fn open_temp(
     file_system: &dyn FileSystem,
     folder: &Path,
     temp: &Path,
-    created: &mut bool,
+    created: Option<&mut bool>,
 ) -> io::Result<Box<dyn AppendStream>> {
-    match file_system.open_append(temp, true) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+    match (file_system.open_append(temp, true), created) {
+        (Err(error), Some(created)) if error.kind() == io::ErrorKind::NotFound => {
             create_output_folder(file_system, folder)?;
             *created = true;
             file_system.open_append(temp, true)
         }
-        opened => opened,
+        (opened, _) => opened,
     }
 }
 
