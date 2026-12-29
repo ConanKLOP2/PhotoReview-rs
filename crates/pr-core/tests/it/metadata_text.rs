@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use pr_core::abstractions::SystemClock;
 use pr_core::metadata::{
-    BackupStore, JpegXmpError, LabelNames, Rating, Replaced, SidecarError, SidecarWriter, TextEdit, TextError,
-    TextField, TextValues, WriteOutcome, XmpChange, XmpError, XmpMetadata, export_packet, export_text, parse_text,
-    patch, patch_text, read, read_jpeg_xmp, read_text,
+    BackupStore, Flag, JpegXmpError, Label, LabelNames, Rating, Replaced, SidecarError, SidecarWriter, TextEdit,
+    TextError, TextField, TextValues, WriteOutcome, XmpChange, XmpError, XmpMetadata, export_marks, export_packet,
+    export_packet_with, export_text, parse_text, patch, patch_text, read, read_jpeg_xmp, read_text,
 };
 use pr_core::settings::metadata_settings::MIN_BACKUP_CAP_BYTES;
 use pr_test_support::FakeFileSystem;
@@ -1107,4 +1107,83 @@ fn a_jpeg_is_judged_by_its_own_values() {
     );
     let shown = read_jpeg_xmp(disk.as_ref(), JPEG, &names).unwrap();
     assert_eq!(held(&shown, TextField::Caption), ["C"]);
+}
+
+fn marks_of(packet: &[u8]) -> XmpMetadata {
+    pr_core::metadata::read(packet, &Default::default()).expect("read")
+}
+
+#[test]
+fn an_export_packet_holds_the_rating_label_and_keywords_and_nothing_else_of_the_marks() {
+    let marks = XmpMetadata {
+        rating: Rating::new(4),
+        flag: Some(Flag::Picked),
+        label: Some(Label::Custom("To print & frame".to_owned())),
+        keywords: strings(&["Dog", "a<b", "dog"]).into(),
+        ..XmpMetadata::default()
+    };
+
+    let packet = export_packet_with(&TextValues::default(), &marks)
+        .expect("packet")
+        .expect("something to write");
+
+    let read = marks_of(&packet);
+    assert_eq!(read.rating, Rating::new(4));
+    assert_eq!(read.label, marks.label);
+    assert_eq!(read.keywords.to_vec(), strings(&["Dog", "a<b"]));
+    assert_eq!(read.flag, None, "the pick flag is not asked for");
+    let text = String::from_utf8(packet).expect("UTF-8");
+    for absent in ["MetadataDate", "hierarchicalSubject", "xmpDM:pick", "City"] {
+        assert!(!text.contains(absent), "{absent}: {text}");
+    }
+}
+
+#[test]
+fn marks_are_added_beside_the_texts_and_nothing_at_all_gives_no_packet() {
+    let mut texts = TextValues::default();
+    texts.values[TextField::Title.index()] = strings(&["T"]);
+    let marks = XmpMetadata {
+        rating: Rating::new(1),
+        ..XmpMetadata::default()
+    };
+
+    let packet = export_packet_with(&texts, &marks).expect("packet").expect("written");
+
+    let read = marks_of(&packet);
+    assert_eq!(read.rating, Rating::new(1));
+    assert_eq!(read.text.expect("texts").get(TextField::Title), strings(&["T"]));
+    // Without marks the packet is that of the texts alone, and unrated is no mark.
+    assert_eq!(
+        export_packet_with(&texts, &XmpMetadata::default()),
+        export_packet(&texts)
+    );
+    let unrated = XmpMetadata {
+        rating: Some(Rating::UNRATED),
+        ..XmpMetadata::default()
+    };
+    assert_eq!(export_packet_with(&TextValues::default(), &unrated), Ok(None));
+}
+
+#[test]
+fn the_marks_of_an_export_are_those_of_the_sidecar_else_of_the_jpeg() {
+    let sidecar = document(r#"xmp:Rating="2""#, "");
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    payload.extend_from_slice(document(r#"xmp:Rating="5" xmp:Label="Red""#, "").as_bytes());
+    jpeg.extend_from_slice(&u16::try_from(payload.len() + 2).expect("short").to_be_bytes());
+    jpeg.extend_from_slice(&payload);
+    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+
+    let with_sidecar = export_marks(r"C:\p\a.jpg", Some(sidecar.as_bytes()), &jpeg).expect("marks");
+    assert_eq!((with_sidecar.rating, with_sidecar.label), (Rating::new(2), None));
+    let without = export_marks(r"C:\p\a.jpg", None, &jpeg).expect("marks");
+    assert_eq!((without.rating, without.label), (Rating::new(5), Some(Label::Red)));
+    assert_eq!(
+        export_marks(r"C:\p\a.tif", None, &jpeg).expect("marks"),
+        XmpMetadata::default()
+    );
+
+    assert!(export_marks(r"C:\p\a.jpg", Some(b"<x:xmpmeta"), &jpeg).is_err());
+    let structured = document("", "<dc:subject>one</dc:subject>");
+    assert!(export_marks(r"C:\p\a.jpg", Some(structured.as_bytes()), &jpeg).is_err());
 }

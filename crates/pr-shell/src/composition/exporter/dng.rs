@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
-use pr_app::coordinators::export::{ExportFailure, ExportNote, ExportRequest, ExportStage, Exported, fit_longest_side};
+use pr_app::coordinators::export::{
+    ExportFailure, ExportNote, ExportRequest, ExportStage, Exported, Sharpening, fit_longest_side,
+};
 use pr_core::catalog::types::is_raw_path;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::ExportOptions;
@@ -115,6 +117,7 @@ fn left_out(look: &Look, options: &ExportOptions, full: (i32, i32), kept: CropRe
             fit_longest_side(kept.width, kept.height, options.longest_side).is_some(),
         ),
         (ExportNote::Watermark, options.watermark.is_some()),
+        (ExportNote::Sharpening, options.sharpening != Sharpening::None),
     ]
     .into_iter()
     .filter_map(|(note, left)| left.then_some(note))
@@ -137,7 +140,7 @@ impl WicJpegExporter {
         }
         stage(ExportStage::Reading);
         check(cancel)?;
-        let sidecar = self.sidecar_texts(path)?;
+        let sidecar = self.sidecar_of(path)?;
         let (linear, decode, image, _) = self.decode_sensor(path, look.noise, false, cancel)?;
         let matched = matched(linear, &decode, &image, look);
         let look = &matched;
@@ -147,7 +150,7 @@ impl WicJpegExporter {
         check(cancel)?;
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
-        let exif = self.exif_of(path, &sidecar, &source)?;
+        let exif = self.exif_of(path, &sidecar, &source, request.options.keywords_rating)?;
         let lens = self.lens_of(path, &source, look.asks_database());
         drop(source);
 
@@ -166,6 +169,8 @@ impl WicJpegExporter {
             watermark: None,
             upscale: None,
             target: Default::default(),
+            sharpening: Sharpening::None,
+            keywords_rating: false,
         };
         // The texts and camera tags are those of the DNG itself.
         let encoded = (self.encoder)(rendered, &options, &ExportExif::of(&[]), cancel).map_err(export_failure)?;

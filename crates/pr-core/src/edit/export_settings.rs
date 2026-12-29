@@ -16,6 +16,9 @@
 //! `"name_pattern"` and `"folder"` name the file and the folder it goes to ([`ExportTarget`]); no key is the photo's name
 //! and the `Export` folder beside it. A value the export cannot use is kept and refuses the export.
 //!
+//! `"sharpening"` (`"screen"`, `"matte"` or `"glossy"`) sharpens for the output; no key does not, any other value
+//! reads as an unknown format does. `"keywords_rating":true` keeps rating, label and keywords in the file.
+//!
 //! An entry may hold a watermark (E5); switched off it keeps its values:
 //!
 //! ```json
@@ -53,6 +56,8 @@ const WATERMARK: &str = "watermark";
 const UPSCALE: &str = "upscale";
 const NAME_PATTERN: &str = "name_pattern";
 const FOLDER: &str = "folder";
+const SHARPENING: &str = "sharpening";
+const KEYWORDS_RATING: &str = "keywords_rating";
 const ON: &str = "on";
 const KIND: &str = "kind";
 const KIND_TEXT: &str = "text";
@@ -242,6 +247,36 @@ impl Upscale {
     }
 }
 
+/// What the picture is sharpened for, after it has its export size.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sharpening {
+    #[default]
+    None,
+    Screen,
+    MattePaper,
+    GlossyPaper,
+}
+
+impl Sharpening {
+    /// In the order of the list.
+    pub const ALL: [Self; 4] = [Self::None, Self::Screen, Self::MattePaper, Self::GlossyPaper];
+
+    /// The name in the file; `None` for no sharpening, which has no key.
+    #[must_use]
+    pub const fn key(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Screen => Some("screen"),
+            Self::MattePaper => Some("matte"),
+            Self::GlossyPaper => Some("glossy"),
+        }
+    }
+
+    fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.key() == Some(key))
+    }
+}
+
 /// Where the file of an export goes and what it is called. The default is the `Export` folder beside the photo and the
 /// photo's own name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -282,6 +317,9 @@ pub struct ExportOptions {
     /// Kept also for a format that is never enlarged; see [`Self::effective_upscale`].
     pub upscale: Option<Upscale>,
     pub target: ExportTarget,
+    pub sharpening: Sharpening,
+    /// The file keeps the rating, label and keywords of the photo.
+    pub keywords_rating: bool,
 }
 
 impl Default for ExportOptions {
@@ -293,6 +331,8 @@ impl Default for ExportOptions {
             watermark: None,
             upscale: None,
             target: ExportTarget::default(),
+            sharpening: Sharpening::None,
+            keywords_rating: false,
         }
     }
 }
@@ -312,6 +352,8 @@ impl ExportOptions {
             watermark: self.watermark.and_then(|mark| mark.clamped().map(Arc::new)),
             upscale: self.upscale.filter(|_| longest_side.is_none()),
             target: self.target.cleaned(),
+            sharpening: self.sharpening,
+            keywords_rating: self.keywords_rating,
         }
     }
 
@@ -333,6 +375,8 @@ pub struct ExportChanges {
     pub watermark: Option<Option<Arc<Watermark>>>,
     pub upscale: Option<Option<Upscale>>,
     pub target: Option<ExportTarget>,
+    pub sharpening: Option<Sharpening>,
+    pub keywords_rating: Option<bool>,
 }
 
 impl ExportChanges {
@@ -346,6 +390,8 @@ impl ExportChanges {
             watermark: Some(options.watermark),
             upscale: Some(options.upscale),
             target: Some(options.target),
+            sharpening: Some(options.sharpening),
+            keywords_rating: Some(options.keywords_rating),
         }
     }
 
@@ -364,6 +410,8 @@ impl ExportChanges {
             watermark: self.watermark.clone().unwrap_or(options.watermark),
             upscale: self.upscale.unwrap_or(options.upscale),
             target: self.target.clone().unwrap_or(options.target),
+            sharpening: self.sharpening.unwrap_or(options.sharpening),
+            keywords_rating: self.keywords_rating.unwrap_or(options.keywords_rating),
         };
         match (self.longest_side.flatten(), self.upscale.flatten()) {
             (Some(_), None) => over.upscale = None,
@@ -390,6 +438,8 @@ impl ExportChanges {
             watermark: newer.watermark.or(self.watermark),
             upscale,
             target: newer.target.or(self.target),
+            sharpening: newer.sharpening.or(self.sharpening),
+            keywords_rating: newer.keywords_rating.or(self.keywords_rating),
         }
     }
 
@@ -408,6 +458,24 @@ impl ExportChanges {
                         item.remove(key);
                     }
                 }
+            }
+        }
+        // The defaults have no key, so that an entry that never chose them stays as it was.
+        if self.sharpening.is_some() {
+            match values.sharpening.key() {
+                Some(key) => {
+                    item.insert(SHARPENING.into(), key.into());
+                }
+                None => {
+                    item.remove(SHARPENING);
+                }
+            }
+        }
+        if self.keywords_rating.is_some() {
+            if values.keywords_rating {
+                item.insert(KEYWORDS_RATING.into(), true.into());
+            } else {
+                item.remove(KEYWORDS_RATING);
             }
         }
         if self.format.is_some() {
@@ -644,6 +712,11 @@ fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>,
         None => Some(None),
         Some(factor) => Upscale::parse(factor).map(Some),
     };
+    let sharpening = match fields.get(SHARPENING) {
+        None => Some(Sharpening::None),
+        Some(value) => Sharpening::parse(value.as_str().ok_or(StoreError::Damaged)?),
+    };
+    let keywords_rating = boolean(fields, KEYWORDS_RATING, false)?;
     let mark = watermark(fields)?;
     let unknown_mark = mark.is_none();
     let target_value = |key| Ok::<_, StoreError>(Some(string(fields, key, "")?.to_owned()));
@@ -651,20 +724,25 @@ fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>,
         name_pattern: target_value(NAME_PATTERN)?,
         folder: target_value(FOLDER)?,
     };
-    Ok(format.zip(upscale).map(|(format, upscale)| {
-        let mut options = ExportOptions {
-            format,
-            quality,
-            longest_side,
-            watermark: None,
-            upscale,
-            target,
-        }
-        .clamped();
-        // Set after the clamp, which would drop a mark that has nothing to draw.
-        options.watermark = mark.flatten();
-        (options, unknown_mark)
-    }))
+    Ok(format
+        .zip(upscale)
+        .zip(sharpening)
+        .map(|((format, upscale), sharpening)| {
+            let mut options = ExportOptions {
+                format,
+                quality,
+                longest_side,
+                watermark: None,
+                upscale,
+                target,
+                sharpening,
+                keywords_rating,
+            }
+            .clamped();
+            // Set after the clamp, which would drop a mark that has nothing to draw.
+            options.watermark = mark.flatten();
+            (options, unknown_mark)
+        }))
 }
 
 fn parse_preset(item: &Value) -> Result<Stored, StoreError> {

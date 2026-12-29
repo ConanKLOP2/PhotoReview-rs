@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::FileStat;
 use pr_core::edit::export_settings::{ExportChanges, ExportPresetChange, ExportSettings, ExportStore};
-pub use pr_core::edit::export_settings::{ExportOptions, ExportTarget, Upscale};
+pub use pr_core::edit::export_settings::{ExportOptions, ExportTarget, Sharpening, Upscale};
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::Version;
 use pr_core::library::json_store::StoreError;
@@ -154,6 +154,8 @@ pub enum ExportNote {
     NoHighlights,
     /// The camera profile, whose colours the samples of a DNG do not have.
     CameraProfile,
+    /// The output sharpening, which the samples of a DNG do not take.
+    Sharpening,
 }
 
 /// How far an export is.

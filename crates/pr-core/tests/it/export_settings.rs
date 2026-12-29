@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
     ExportChanges, ExportOptions, ExportPreset, ExportSaveOutcome, ExportSettings, ExportStore, ExportTarget,
-    MAX_PRESETS, MAX_WATERMARK_TEXT, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
+    MAX_PRESETS, MAX_WATERMARK_TEXT, Sharpening, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
 };
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -51,6 +51,8 @@ fn web() -> ExportOptions {
         watermark: None,
         upscale: None,
         target: Default::default(),
+        sharpening: Default::default(),
+        keywords_rating: false,
     }
 }
 
@@ -62,6 +64,8 @@ fn print() -> ExportOptions {
         watermark: None,
         upscale: None,
         target: Default::default(),
+        sharpening: Default::default(),
+        keywords_rating: false,
     }
 }
 
@@ -142,6 +146,8 @@ fn numbers_are_clamped_and_missing_values_are_the_defaults() {
         watermark: None,
         upscale: None,
         target: Default::default(),
+        sharpening: Default::default(),
+        keywords_rating: false,
     };
     assert_eq!(loaded.last, ExportOptions::default());
     assert_eq!(
@@ -657,4 +663,64 @@ fn a_stored_pattern_that_cannot_be_used_is_kept_and_a_wrong_type_is_damage() {
 
     let damaged = Fixture::with(r#"{"version":1,"last":{"folder":5}}"#);
     assert!(damaged.store().load().is_err());
+}
+
+#[test]
+fn the_sharpening_and_the_keywords_choice_round_trip_and_an_old_file_has_neither() {
+    let old = Fixture::with(r#"{"version":1,"last":{"quality":85},"presets":[{"name":"Web","quality":85}]}"#);
+    let loaded = old.store().load().expect("load");
+    assert_eq!(loaded.last.sharpening, Sharpening::None);
+    assert!(!loaded.last.keywords_rating);
+    assert_eq!(loaded.presets.len(), 1);
+
+    let fixture = Fixture::new();
+    for (sharpening, key) in [
+        (Sharpening::Screen, "screen"),
+        (Sharpening::MattePaper, "matte"),
+        (Sharpening::GlossyPaper, "glossy"),
+    ] {
+        let chosen = ExportOptions {
+            sharpening,
+            keywords_rating: true,
+            ..web()
+        };
+        fixture
+            .store()
+            .remember(ExportChanges::all(chosen.clone()))
+            .expect("remember");
+        assert_eq!(fixture.json()["last"]["sharpening"], json!(key));
+        assert_eq!(fixture.json()["last"]["keywords_rating"], json!(true));
+        assert_eq!(fixture.store().load().expect("load").last, chosen);
+    }
+
+    // A change of something else keeps both; choosing the defaults removes the keys.
+    let quality = ExportChanges {
+        quality: Some(70),
+        ..ExportChanges::default()
+    };
+    fixture.store().remember(quality).expect("remember");
+    assert_eq!(fixture.json()["last"]["sharpening"], json!("glossy"));
+    fixture.store().remember(ExportChanges::all(web())).expect("remember");
+    assert_eq!(
+        fixture.json()["last"],
+        json!({"format": "jpeg", "quality": 85, "longest_side": 2048})
+    );
+}
+
+#[test]
+fn an_unknown_sharpening_hides_the_preset_and_a_wrong_type_is_damage() {
+    let newer = Fixture::with(
+        r#"{"version":1,"last":{"sharpening":"film","quality":80},"presets":[{"name":"New","sharpening":"film"}]}"#,
+    );
+    let loaded = newer.store().load().expect("load");
+    assert_eq!(loaded.last, ExportOptions::default());
+    assert!(loaded.presets.is_empty());
+    assert!(matches!(newer.store().delete_preset("New"), Err(StoreError::Newer)));
+
+    for text in [
+        r#"{"version":1,"last":{"sharpening":1}}"#,
+        r#"{"version":1,"last":{"keywords_rating":"yes"}}"#,
+    ] {
+        assert!(Fixture::with(text).store().load().is_err(), "{text}");
+    }
 }

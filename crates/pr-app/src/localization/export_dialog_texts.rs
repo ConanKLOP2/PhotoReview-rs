@@ -2,7 +2,7 @@
 //! Vietnamese.
 
 use super::fixed as pick;
-use pr_core::edit::export_settings::{MAX_PRESETS, MAX_WATERMARK_TEXT, WatermarkAnchor};
+use pr_core::edit::export_settings::{MAX_PRESETS, MAX_WATERMARK_TEXT, Sharpening, WatermarkAnchor};
 
 use crate::viewmodels::export_dialog::{ExportDialogError, MarkKind};
 
@@ -191,6 +191,24 @@ pub fn folder_hint(code: &str) -> String {
 /// The title of the dialog that chooses the target folder.
 pub fn choose_folder(code: &str) -> String {
     pick(code, "Export to folder", "Xuất vào thư mục")
+}
+
+pub fn sharpening_label(code: &str) -> String {
+    pick(code, "Output sharpening", "Làm nét đầu ra")
+}
+
+pub fn sharpening(code: &str, choice: Sharpening) -> String {
+    match choice {
+        Sharpening::None => pick(code, "None", "Không"),
+        Sharpening::Screen => pick(code, "Screen", "Màn hình"),
+        Sharpening::MattePaper => pick(code, "Matte paper", "Giấy mờ"),
+        Sharpening::GlossyPaper => pick(code, "Glossy paper", "Giấy bóng"),
+    }
+}
+
+/// The box that keeps rating, label and keywords in the file.
+pub fn keywords_rating(code: &str) -> String {
+    pick(code, "Keep rating, label, keywords", "Giữ sao, nhãn, từ khóa")
 }
 
 /// The button that exports.

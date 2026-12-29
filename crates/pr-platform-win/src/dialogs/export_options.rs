@@ -15,7 +15,7 @@ use pr_app::viewmodels::export_dialog::{
     ExportControl, ExportDialogButton, ExportDialogModel, MarkKind, PresetStep, SIDE_CHOICES,
 };
 use pr_core::edit::export_format::ExportFormat;
-use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult, Upscale, WatermarkAnchor};
+use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult, Sharpening, Upscale, WatermarkAnchor};
 
 use super::file_dialog::{FileDialogFilter, NativeShellFileDialog, ShellFileDialog};
 use super::folder_dialog::{NativeShellFolderDialog, ShellFolderDialog, UnwiredShellFolderDialog};
@@ -74,6 +74,9 @@ pub const FOLDER_LABEL_ID: i32 = 163;
 pub const FOLDER_ID: i32 = 164;
 pub const FOLDER_BROWSE_ID: i32 = 165;
 pub const FOLDER_HINT_ID: i32 = 166;
+pub const SHARPEN_LABEL_ID: i32 = 167;
+pub const SHARPEN_ID: i32 = 168;
+pub const METADATA_ID: i32 = 169;
 pub const ERROR_ID: i32 = 150;
 /// The default button.
 pub const EXPORT_ID: i32 = ID_OK;
@@ -81,7 +84,7 @@ pub const SAVE_SETTINGS_ID: i32 = 151;
 pub const CANCEL_ID: i32 = ID_CANCEL;
 
 /// The drop-down lists; their placements are those of the closed box.
-pub const COMBO_IDS: [i32; 6] = [PRESET_ID, FORMAT_ID, SIDE_ID, MARK_ID, COLOUR_ID, ANCHOR_ID];
+pub const COMBO_IDS: [i32; 7] = [PRESET_ID, FORMAT_ID, SIDE_ID, MARK_ID, COLOUR_ID, ANCHOR_ID, SHARPEN_ID];
 
 /// `SS_ENDELLIPSIS`: a long file name is cut with an ellipsis.
 const SS_ENDELLIPSIS: u32 = 0x4000;
@@ -102,6 +105,10 @@ pub fn choices(id: i32, language: &str) -> Vec<String> {
             .map(|kind| texts::mark_kind(language, *kind))
             .collect(),
         COLOUR_ID => vec![texts::white(language), texts::black(language)],
+        SHARPEN_ID => Sharpening::ALL
+            .iter()
+            .map(|choice| texts::sharpening(language, *choice))
+            .collect(),
         ANCHOR_ID => WatermarkAnchor::ALL
             .iter()
             .map(|anchor| texts::anchor(language, *anchor))
@@ -178,6 +185,9 @@ pub fn build_items(language: &str, scope: &str) -> Vec<DialogItem> {
         edit(FOLDER_ID),
         button(FOLDER_BROWSE_ID, texts::browse(l), n::BS_PUSHBUTTON),
         label(FOLDER_HINT_ID, texts::folder_hint(l)),
+        label(SHARPEN_LABEL_ID, texts::sharpening_label(l)),
+        list(SHARPEN_ID),
+        button(METADATA_ID, texts::keywords_rating(l), BS_AUTOCHECKBOX),
         label(ERROR_ID, String::new()),
         button(EXPORT_ID, texts::run(l), n::BS_DEFPUSHBUTTON),
         button(SAVE_SETTINGS_ID, texts::save_settings(l), n::BS_PUSHBUTTON),
@@ -307,7 +317,7 @@ pub fn layout_plan(m: &dyn DialogMeasure) -> ExportLayoutPlan {
         } else {
             0
         };
-    // The name of the file and its folder.
+    // The name of the file and its folder, and below them the sharpening and what is kept of the photo's metadata.
     let target_width = m.dx(120);
     let columns = left_width + column_gap + right_width + column_gap + target_width;
     let width = columns.max(bottom_width) + 2 * margin_x;
@@ -398,6 +408,18 @@ pub fn layout_plan(m: &dyn DialogMeasure) -> ExportLayoutPlan {
         placements.push(Placement::new(hint, target_x, y, target_width, height));
         y += height + m.dy(4);
     }
+    placements.push(Placement::new(
+        SHARPEN_LABEL_ID,
+        target_x,
+        y,
+        target_width,
+        m.line_height(),
+    ));
+    y += m.line_height() + m.dy(1);
+    placements.push(Placement::new(SHARPEN_ID, target_x, y, target_width, row_height));
+    y += row_height + m.dy(3);
+    placements.push(Placement::new(METADATA_ID, target_x, y, target_width, row_height));
+    y += row_height + m.dy(3);
 
     let mut y = left.y.max(right.y).max(y);
     placements.push(Placement::new(ERROR_ID, margin_x, y, content, m.line_height()));
@@ -510,6 +532,8 @@ impl ExportOptionsContent {
                 .and_then(|at| Upscale::ALL.get(at).copied())
         });
         let shadow = ButtonStateControl::is_checked(dialog.item(SHADOW_ID));
+        let sharpening = Sharpening::ALL.get(chosen(dialog, SHARPEN_ID)).copied();
+        let keywords_rating = ButtonStateControl::is_checked(dialog.item(METADATA_ID));
         let [name_pattern, folder] = [PATTERN_ID, FOLDER_ID].map(|id| dialog.get_item_text(id));
         let [name, quality, side_other, text, picture, size, opacity, margin] = [
             NAME_ID,
@@ -530,6 +554,8 @@ impl ExportOptionsContent {
         form.upscale = upscale.unwrap_or(form.upscale);
         form.white = white;
         form.shadow = shadow;
+        form.sharpening = sharpening.unwrap_or(form.sharpening);
+        form.keywords_rating = keywords_rating;
         form.name = name;
         form.quality = quality;
         form.side_other = side_other;
@@ -564,6 +590,12 @@ impl ExportOptionsContent {
             WatermarkAnchor::ALL.iter().position(|a| *a == form.anchor),
         );
         ButtonStateControl::set_checked(dialog.item(SHADOW_ID), form.shadow);
+        select(
+            dialog,
+            SHARPEN_ID,
+            Sharpening::ALL.iter().position(|s| *s == form.sharpening),
+        );
+        ButtonStateControl::set_checked(dialog.item(METADATA_ID), form.keywords_rating);
         dialog.set_item_text(NAME_ID, &form.name);
         dialog.set_item_text(QUALITY_ID, &form.quality);
         dialog.set_item_text(SIDE_OTHER_ID, &form.side_other);
@@ -725,6 +757,7 @@ pub fn control_id(control: ExportControl) -> i32 {
         ExportControl::Size => SIZE_ID,
         ExportControl::Opacity => OPACITY_ID,
         ExportControl::Margin => MARGIN_ID,
+        ExportControl::Sharpening => SHARPEN_ID,
         ExportControl::SavePreset => SAVE_PRESET_ID,
         ExportControl::DeletePreset => DELETE_PRESET_ID,
         ExportControl::Export => EXPORT_ID,
@@ -803,7 +836,13 @@ impl DialogContent for ExportOptionsContent {
         let pressed = clicked
             && matches!(
                 id,
-                SAVE_PRESET_ID | DELETE_PRESET_ID | SHADOW_ID | BROWSE_ID | FOLDER_BROWSE_ID | SAVE_SETTINGS_ID
+                SAVE_PRESET_ID
+                    | DELETE_PRESET_ID
+                    | SHADOW_ID
+                    | METADATA_ID
+                    | BROWSE_ID
+                    | FOLDER_BROWSE_ID
+                    | SAVE_SETTINGS_ID
             );
         if !(changed || picked || pressed) {
             return false;

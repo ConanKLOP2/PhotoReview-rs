@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use pr_app::coordinators::export::{ExportFailure, ExportNote, ExportRequest, ExportStage, Exported};
+use pr_app::coordinators::export::{ExportFailure, ExportNote, ExportRequest, ExportStage, Exported, Sharpening};
 use pr_core::catalog::types::is_raw_path;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::ExportOptions;
@@ -77,7 +77,7 @@ impl WicJpegExporter {
         }
         stage(ExportStage::Reading);
         check(cancel)?;
-        let sidecar = self.sidecar_texts(path)?;
+        let sidecar = self.sidecar_of(path)?;
         let camera_profile = self.camera_profile_of(look)?;
         let (linear, decode, image, tag) = self.decode_sensor(path, look.noise, camera_profile.is_some(), cancel)?;
         let matched = matched(linear, &decode, &image, look);
@@ -94,7 +94,7 @@ impl WicJpegExporter {
         check(cancel)?;
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
-        let exif = self.exif_of(path, &sidecar, &source)?;
+        let exif = self.exif_of(path, &sidecar, &source, request.options.keywords_rating)?;
         let lens = self.lens_of(path, &source, look.asks_database());
         drop(source);
 
@@ -103,6 +103,7 @@ impl WicJpegExporter {
             .render(&shown, Arc::new(base), RenderScale::FULL, cancel, stage)
             .map_err(render_failure)?;
         let mut output = reduced(rendered, request.options.longest_side)?;
+        output = self.sharpened(output, request.options.sharpening)?;
         let mut overlay = None;
         if let Some(mark) = &request.options.watermark {
             output = self.watermarked(output, mark, &mut overlay)?;
@@ -141,6 +142,8 @@ impl WicJpegExporter {
                 watermark: None,
                 upscale: None,
                 target: Default::default(),
+                sharpening: Sharpening::None,
+                keywords_rating: false,
             };
             let gain = self.jpeg_of(Arc::new(grey_picture(&map)?), &options, &ExportExif::of(&[]), cancel)?;
             Box::new(GainMapContent::new(&primary, &gain, map.max_log2).map_err(export_failure)?)

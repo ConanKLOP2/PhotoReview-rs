@@ -3,11 +3,12 @@
 use roxmltree::{NS_XML_URI, Node};
 
 use super::jpeg_xmp::MAX_JPEG_XMP_BYTES;
-use super::model::{LabelNames, XmpError};
+use super::keywords::KeywordEdit;
+use super::model::{LabelNames, Rating, XmpChange, XmpError, XmpMetadata};
 use super::sidecar::TEMPLATE;
 use super::text_fields::{TextEdit, TextField, TextValues};
 use super::xmp_keywords::{self, Added, Container, NewProperty};
-use super::xmp_patch::{Splice, apply, check_changeable, is_writable, remove, replace};
+use super::xmp_patch::{Splice, apply, check_changeable, is_writable, patch, remove, replace};
 use super::xmp_read::{
     self, CITY, COUNTRY, CREATOR, DESCRIPTION, Found, MAX_XMP_BYTES, METADATA_DATE, NS_RDF, Property, RIGHTS, TITLE,
     USAGE_TERMS,
@@ -236,26 +237,60 @@ pub fn patch_text(bytes: &[u8], edit: &TextEdit, metadata_date: &str) -> Result<
 /// The XMP packet of an exported photo: a new document with the title, caption, creator, copyright and usage terms of
 /// `texts`, nothing else. `None` when all are empty, [`XmpError::TooLarge`] when it does not fit one JPEG segment.
 pub fn export_packet(texts: &TextValues) -> Result<Option<Vec<u8>>, XmpError> {
+    export_packet_with(texts, &XmpMetadata::default())
+}
+
+/// [`export_packet`] with the rating (one to five stars), the label text and the keywords (`dc:subject`) of `marks`.
+/// The pick flag, hierarchical keywords and the other values of `marks` are never written; neither is a label or a
+/// keyword that XML cannot hold as it is.
+pub fn export_packet_with(texts: &TextValues, marks: &XmpMetadata) -> Result<Option<Vec<u8>>, XmpError> {
+    // The label was read with these names, so it is written as the text the source had.
+    let names = LabelNames::default();
     let set: Vec<(TextField, Vec<String>)> = EXPORTED
         .into_iter()
         .filter(|field| !texts.get(*field).is_empty())
         .map(|field| (field, texts.get(field).to_vec()))
         .collect();
-    if set.is_empty() {
+    let rating = marks.rating.filter(|rating| *rating != Rating::UNRATED);
+    let label = marks.label.as_ref().filter(|label| is_writable(names.text_of(label)));
+    let words: Vec<String> = marks
+        .keywords
+        .iter()
+        .filter(|word| is_writable(word))
+        .cloned()
+        .collect();
+    let changes = [
+        rating.map(XmpChange::Rating),
+        label.map(|label| XmpChange::Label(Some(label.clone()))),
+        (!words.is_empty()).then(|| XmpChange::Keywords(KeywordEdit::adding(words))),
+    ];
+    if set.is_empty() && changes.iter().all(Option::is_none) {
         return Ok(None);
     }
     // A new file has no time of a change to tell, so the date of the template goes, and the one given below is only
     // there to be valid.
-    let template = TEMPLATE.replace("\r\n    xmp:MetadataDate=\"1970-01-01T00:00:00Z\"", "");
-    let edit = TextEdit {
-        set,
-        only_if: Vec::new(),
-    };
-    let packet = patch_text(template.as_bytes(), &edit, "1970-01-01T00:00:00Z")?;
-    match packet {
-        Some(packet) if packet.len() > MAX_JPEG_XMP_BYTES => Err(XmpError::TooLarge),
-        packet => Ok(packet),
+    const NO_TIME: &str = "1970-01-01T00:00:00Z";
+    let mut packet = TEMPLATE
+        .replace("\r\n    xmp:MetadataDate=\"1970-01-01T00:00:00Z\"", "")
+        .into_bytes();
+    if !set.is_empty() {
+        let edit = TextEdit {
+            set,
+            only_if: Vec::new(),
+        };
+        if let Some(patched) = patch_text(&packet, &edit, NO_TIME)? {
+            packet = patched;
+        }
     }
+    for change in changes.into_iter().flatten() {
+        if let Some(patched) = patch(&packet, &change, &names, NO_TIME)? {
+            packet = patched;
+        }
+    }
+    if packet.len() > MAX_JPEG_XMP_BYTES {
+        return Err(XmpError::TooLarge);
+    }
+    Ok(Some(packet))
 }
 
 /// The result must list exactly what was meant, and everything else must read as before.

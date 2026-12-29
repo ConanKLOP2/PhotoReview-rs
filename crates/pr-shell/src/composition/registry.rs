@@ -846,7 +846,8 @@ impl SharedServices {
         )
         .with_linear(linear_decoder(&self.decoder_deps()))
         .with_denoised(denoised_source(self.file_system(), self.paths().edit_blobs_dir()))
-        .with_lens(Arc::new(LensAnswers::new(self.lens_backend())));
+        .with_lens(Arc::new(LensAnswers::new(self.lens_backend())))
+        .with_capture_dates(Arc::new(self.exif_readers()));
         // The worker lies beside the app; the models beside the edits.
         let app_folder = std::env::current_exe()
             .ok()

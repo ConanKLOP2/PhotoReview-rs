@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use pr_app::coordinators::develop::{EditLook, StoreEditSource, render_platform_image};
 use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportNote, ExportOptions, ExportRequest, ExportStage, ExportTarget, ExportVersion,
-    Exported, JpegExporter,
+    Exported, JpegExporter, Sharpening,
 };
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend, LensRefusal};
 use pr_app::coordinators::reduced_picture::{PagePhotoSource, PagePicture, PhotoToPrint};
@@ -24,6 +24,7 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::lens::LensStore;
 use pr_core::metadata::{TextField, TextValues, read_text};
 use pr_core::sync::CancelToken;
+use pr_core::time::DateTimeUtc;
 use pr_imaging::ai::base_file::{BaseInfo, SourceMark};
 use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
@@ -2297,5 +2298,137 @@ fn an_unusable_target_is_refused_before_the_photo_is_decoded() {
         let each = exporter.export_each(&[asked.clone(), asked], &CancelToken::new(), &|_| {});
         assert_eq!(each, [Err(expected.clone()), Err(expected)]);
         assert_eq!(*lock(&decoder.calls), 0);
+    }
+}
+
+/// The header reader of the app: the same answer for every file, and what it was asked.
+struct Dates {
+    taken: Option<DateTimeUtc>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl ExifReader for Dates {
+    fn read_exif(&self, path: &str, _priority: SourceReadPriority) -> ExifRead {
+        lock(&self.asked).push(path.to_owned());
+        self.taken.map_or(ExifRead::Absent, |taken| {
+            ExifRead::Found(ExifSummary {
+                date_taken: Some(taken),
+                ..ExifSummary::default()
+            })
+        })
+    }
+}
+
+#[test]
+fn the_date_of_a_file_without_an_export_exif_block_comes_from_the_header_reader() {
+    // 2024-03-09 in ticks.
+    let taken = DateTimeUtc::from_ticks(638_455_392_000_000_000);
+    for (source, pattern, taken, name, asked) in [
+        (r"C:\photos\a.heic", "{date}", taken, "2024-03-09.jpg", true),
+        (r"C:\photos\a.heic", "{date}", None, "no-date.jpg", true),
+        // No date is asked for, and a JPEG has nothing else to read.
+        (r"C:\photos\a.heic", "{name}", taken, "a.jpg", false),
+        (r"C:\photos\a.jpg", "{date}", taken, "no-date.jpg", false),
+    ] {
+        let disk = Arc::new(FakeFileSystem::new());
+        disk.add_file(source, b"original");
+        let dates = Arc::new(Dates {
+            taken,
+            asked: Mutex::default(),
+        });
+        let (exporter, _) = exporter(disk, Arc::default());
+        let exporter = exporter.with_capture_dates(dates.clone());
+        let mut wanted = request(source);
+        wanted.options.target.name_pattern = Some(pattern.to_owned());
+
+        let exported = run(&exporter, &wanted).expect("export");
+
+        assert_eq!(exported.path, Path::new(FOLDER).join(name), "{source} {pattern}");
+        assert_eq!(*lock(&dates.asked) == [source], asked, "{source} {pattern}");
+    }
+}
+
+/// What the encoder was given of the XMP of one export.
+fn xmp_of_export(disk: Arc<FakeFileSystem>, keywords_rating: bool) -> Result<String, ExportFailure> {
+    let seen = Arc::new(Mutex::new(String::new()));
+    let packet = Arc::clone(&seen);
+    let exporter = WicJpegExporter::new(
+        disk,
+        Arc::new(Decoder::default()),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| None),
+    )
+    .with_encoder(Box::new(
+        move |_: Arc<PixelBuffer>, _: &ExportOptions, exif: &ExportExif, _: &CancelToken| {
+            let bytes = exif.insert_into(&JPEG, 1, 1).expect("fits");
+            *lock(&packet) = String::from_utf8_lossy(&bytes).into_owned();
+            jpeg_content()
+        },
+    ));
+    let mut wanted = request(SOURCE);
+    wanted.options.keywords_rating = keywords_rating;
+    run(&exporter, &wanted)?;
+    let text = lock(&seen).clone();
+    Ok(text)
+}
+
+#[test]
+fn rating_label_and_keywords_are_in_the_file_only_when_asked_for() {
+    let disk = disk();
+    // A lone JPEG has no sidecar; the RAW beside it owns one.
+    disk.add_file(r"C:\photos\a.nef", b"raw");
+    let subject = "<dc:subject><rdf:Bag><rdf:li>Harbour</rdf:li></rdf:Bag></dc:subject>";
+    disk.add_file(SIDECAR, xmp("xmp:Rating=\"4\" xmp:Label=\"Green\"", subject).as_bytes());
+
+    let kept = xmp_of_export(disk.clone(), true).expect("export");
+    for wanted in ["Rating=\"4\"", "Green", "Harbour"] {
+        assert!(kept.contains(wanted), "{wanted}: {kept}");
+    }
+    let plain = xmp_of_export(disk, false).expect("export");
+    for unwanted in ["Rating", "Green", "Harbour"] {
+        assert!(!plain.contains(unwanted), "{unwanted}: {plain}");
+    }
+}
+
+#[test]
+fn keywords_that_cannot_be_read_refuse_only_an_export_that_asks_for_them() {
+    let disk = disk();
+    // A lone JPEG has no sidecar; the RAW beside it owns one.
+    disk.add_file(r"C:\photos\a.nef", b"raw");
+    disk.add_file(SIDECAR, xmp("", "<dc:subject>one</dc:subject>").as_bytes());
+
+    let asked = xmp_of_export(disk.clone(), true);
+
+    assert!(matches!(asked, Err(ExportFailure::PhotoInfo(_))), "{asked:?}");
+    assert!(xmp_of_export(disk, false).is_ok());
+}
+
+#[test]
+fn sharpening_changes_the_exported_pixels_only_when_chosen() {
+    let pixels_of = |sharpening| {
+        let decoder = Arc::new(Decoder {
+            textured: true,
+            ..Decoder::default()
+        });
+        let (exporter, encoded) = exporter(disk(), decoder);
+        let mut wanted = request(SOURCE);
+        wanted.options.sharpening = sharpening;
+        let requests = [wanted.clone(), wanted];
+        for result in exporter.export_each(&requests, &CancelToken::new(), &|_| {}) {
+            result.expect("export");
+        }
+        let encoded = lock(&encoded).clone();
+        // The picture the requests share is not sharpened twice.
+        assert_eq!(encoded[0], encoded[1], "{sharpening:?}");
+        encoded[0].clone()
+    };
+    let plain = pixels_of(Sharpening::None);
+    let decoded = textured().expect("picture");
+    let PlatformImage::Pixels(decoded) = decoded.platform_image() else {
+        unreachable!("pixels");
+    };
+    assert_eq!(plain, decoded.bytes().expect("bytes"));
+    for choice in [Sharpening::Screen, Sharpening::MattePaper, Sharpening::GlossyPaper] {
+        assert_ne!(pixels_of(choice), plain, "{choice:?}");
     }
 }

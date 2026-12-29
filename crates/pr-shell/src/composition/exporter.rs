@@ -2,7 +2,7 @@
 //!
 //! Full-resolution pixels in sRGB (the `WicDirect` backend converts embedded profiles; a RAW goes through the full
 //! decoder when that is switched on), then tone and crop (E2/E7a), then the longest side or the enlargement by a local
-//! model, then the watermark, then encode and publish (E6a). The source photo is only read. A watermark that cannot be
+//! model, then the output sharpening, then the watermark, then encode and publish (E6a). The source photo is only read. A watermark that cannot be
 //! drawn or an enlargement that cannot be made refuses the export.
 //!
 //! A 16-bit format keeps 16 bits from the sensor data to the file when the look holds nothing else than sensor values, a
@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use pr_app::coordinators::develop::CachedBytes;
 use pr_app::coordinators::export::{
-    ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, Upscale,
+    ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, Sharpening, Upscale,
     UpscaleFailure, fit_longest_side,
 };
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound, LensRefusal};
@@ -35,10 +35,10 @@ use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::camera_profile::CameraProfile;
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::edit::export_format::ExportFormat;
-use pr_core::edit::export_name::is_name_pattern;
+use pr_core::edit::export_name::{DATE_TOKEN, is_name_pattern};
 use pr_core::edit::export_settings::Watermark;
 use pr_core::edit::store::identify;
-use pr_core::metadata::{TextValues, XmpError, export_sidecar_text, merge_export_text};
+use pr_core::metadata::{TextValues, XmpError, XmpMetadata, export_marks, export_sidecar, merge_export_text};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
@@ -47,6 +47,8 @@ use pr_imaging::develop::raw_base::{
 };
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{LensProfile, Look, ProfileState, RawRecipe, RenderScale};
+use pr_imaging::metadata_reader::ExifReader;
+use pr_imaging::output_sharpen::{sharpen, sharpen16};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use pr_imaging::raw_linear::{
     CAMERA_PROFILE_WITH_NOISE, CAMERA_SPACE_UNAVAILABLE_MESSAGE, CameraTag, Denoise, DenoisedError, DenoisedSource,
@@ -223,6 +225,12 @@ struct Loaded {
     lens: Option<LensFound>,
 }
 
+/// What the sidecar of a photo holds for its export.
+struct Sidecar {
+    texts: TextValues,
+    bytes: Option<Vec<u8>>,
+}
+
 /// The watermark overlay drawn last, for pictures of `size`.
 struct Overlay {
     mark: Arc<Watermark>,
@@ -303,6 +311,7 @@ pub struct WicJpegExporter {
     encoder: PhotoEncoder,
     raster: Box<dyn WatermarkRaster>,
     upscaler: Option<Arc<dyn Upscaler>>,
+    dates: Option<Arc<dyn ExifReader>>,
 }
 
 /// The pixels of a photo, its bytes when they were asked for, and the lens profile of its sensor data.
@@ -417,6 +426,7 @@ impl WicJpegExporter {
             denoised: None,
             lens: None,
             upscaler: None,
+            dates: None,
             renderer: Box::new(render_look_owned),
             encoder: Box::new(encode_photo),
         }
@@ -454,6 +464,16 @@ impl WicJpegExporter {
     pub fn with_upscaler(self, upscaler: Arc<dyn Upscaler>) -> Self {
         Self {
             upscaler: Some(upscaler),
+            ..self
+        }
+    }
+
+    /// The header reader of the app, for the capture date of a file whose EXIF this export does not read (CR3, RAF,
+    /// HEIC). Without one `{date}` of such a photo is `no-date`.
+    #[must_use]
+    pub fn with_capture_dates(self, dates: Arc<dyn ExifReader>) -> Self {
+        Self {
+            dates: Some(dates),
             ..self
         }
     }
@@ -651,26 +671,45 @@ impl WicJpegExporter {
         Ok((base, bytes, profile))
     }
 
-    /// The texts of the sidecar, asked before the decode: a file command does not wait for an export, and takes the
-    /// sidecar along with the photo. So no sidecar and no photo is a photo that is gone.
-    fn sidecar_texts(&self, path: &str) -> Result<TextValues, ExportFailure> {
-        let sidecar = export_sidecar_text(&*self.file_system, path)
-            .map_err(|error| ExportFailure::PhotoInfo(error.to_string()))?;
+    /// The sidecar, asked before the decode: a file command does not wait for an export, and takes the sidecar along
+    /// with the photo. So no sidecar and no photo is a photo that is gone.
+    fn sidecar_of(&self, path: &str) -> Result<Sidecar, ExportFailure> {
+        let sidecar =
+            export_sidecar(&*self.file_system, path).map_err(|error| ExportFailure::PhotoInfo(error.to_string()))?;
         match sidecar {
-            Some(texts) => Ok(texts),
-            None if self.file_system.file_exists(Path::new(path)) => Ok(TextValues::default()),
+            Some((texts, bytes)) => Ok(Sidecar {
+                texts,
+                bytes: Some(bytes),
+            }),
+            None if self.file_system.file_exists(Path::new(path)) => Ok(Sidecar {
+                texts: TextValues::default(),
+                bytes: None,
+            }),
             None => Err(ExportFailure::PhotoMissing),
         }
     }
 
-    /// What an export of the photo at `path`, whose file holds `source`, keeps beside the pixels: the camera EXIF and
-    /// the texts, `sidecar` being those of [`Self::sidecar_texts`].
-    fn exif_of(&self, path: &str, sidecar: &TextValues, source: &[u8]) -> Result<ExportExif, ExportFailure> {
-        let texts =
-            merge_export_text(path, sidecar, source).map_err(|error| ExportFailure::PhotoInfo(error.to_string()))?;
-        ExportExif::of(source).with_texts(texts).map_err(|error| {
+    /// What an export of the photo at `path`, whose file holds `source`, keeps beside the pixels: the camera EXIF, the
+    /// texts, `sidecar` being that of [`Self::sidecar_of`], and with `keep_marks` the rating, label and keywords.
+    fn exif_of(
+        &self,
+        path: &str,
+        sidecar: &Sidecar,
+        source: &[u8],
+        keep_marks: bool,
+    ) -> Result<ExportExif, ExportFailure> {
+        let unreadable = |error: std::io::Error| ExportFailure::PhotoInfo(error.to_string());
+        let texts = merge_export_text(path, &sidecar.texts, source).map_err(unreadable)?;
+        let marks = if keep_marks {
+            export_marks(path, sidecar.bytes.as_deref(), source).map_err(unreadable)?
+        } else {
+            XmpMetadata::default()
+        };
+        ExportExif::of(source).with_metadata(texts, &marks).map_err(|error| {
             ExportFailure::Process(match error {
-                XmpError::TooLarge => "the title, caption and other texts do not fit in the exported file".to_owned(),
+                XmpError::TooLarge => {
+                    "the title, caption, keywords and other texts do not fit in the exported file".to_owned()
+                }
                 other => other.to_string(),
             })
         })
@@ -704,7 +743,7 @@ impl WicJpegExporter {
     ) -> Result<Loaded, ExportFailure> {
         stage(ExportStage::Reading);
         check(cancel)?;
-        let sidecar = self.sidecar_texts(path)?;
+        let sidecar = self.sidecar_of(path)?;
         // A request with sensor values is loaded alone (`export_each`).
         let sensor = requests
             .iter()
@@ -721,7 +760,9 @@ impl WicJpegExporter {
             return Err(ExportFailure::Process("the file of the photo was not read".to_owned()));
         };
         // Only a few tags of the file are needed from here on.
-        let exif = self.exif_of(path, &sidecar, &source)?;
+        // The requests of one job share their options.
+        let keep_marks = requests.iter().any(|request| request.options.keywords_rating);
+        let exif = self.exif_of(path, &sidecar, &source, keep_marks)?;
         let lens = self.lens_of(
             path,
             &source,
@@ -927,6 +968,19 @@ impl WicJpegExporter {
         Ok(Arc::new(picture))
     }
 
+    /// `picture` sharpened for `choice`; a picture that something else still holds is copied first.
+    fn sharpened(&self, picture: Arc<PixelBuffer>, choice: Sharpening) -> Result<Arc<PixelBuffer>, ExportFailure> {
+        if choice == Sharpening::None {
+            return Ok(picture);
+        }
+        let mut picture = match Arc::try_unwrap(picture) {
+            Ok(picture) => picture,
+            Err(shared) => copy_of(&shared).map_err(process_failure)?,
+        };
+        sharpen(&mut picture, choice).map_err(process_failure)?;
+        Ok(Arc::new(picture))
+    }
+
     /// `picture` enlarged by the model.
     fn enlarged(
         &self,
@@ -949,7 +1003,7 @@ impl WicJpegExporter {
         enlarged.map(Arc::new)
     }
 
-    /// Resizes or enlarges, marks, encodes and publishes what [`Self::render`] gave.
+    /// Resizes or enlarges, sharpens, marks, encodes and publishes what [`Self::render`] gave.
     fn finish(
         &self,
         request: &ExportRequest,
@@ -964,6 +1018,7 @@ impl WicJpegExporter {
             Some(upscale) => self.enlarged(&output, upscale, cancel, stage)?,
             None => output,
         };
+        let output = self.sharpened(output, request.options.sharpening)?;
         let output = match &request.options.watermark {
             Some(mark) => self.watermarked(output, mark, with.overlay)?,
             None => output,
@@ -996,7 +1051,7 @@ impl WicJpegExporter {
         stage(ExportStage::Writing);
         let source = Path::new(&request.source);
         let target = &request.options.target;
-        let date = exif.capture_date();
+        let date = exif.capture_date().or_else(|| self.header_date(request));
         let to = PublishTarget {
             folder: target.folder.as_deref().map(Path::new),
             name_pattern: target.name_pattern.as_deref(),
@@ -1004,6 +1059,19 @@ impl WicJpegExporter {
         };
         let version = request.version.map(|version| version.id);
         publish_export_to(&*self.file_system, source, to, version, content, cancel).map_err(export_failure)
+    }
+
+    /// The capture date the app reads for sorting, when the name asks for a date and the EXIF of the export has none.
+    /// A JPEG has no other EXIF to read.
+    fn header_date(&self, request: &ExportRequest) -> Option<String> {
+        let pattern = request.options.target.name_pattern.as_deref()?;
+        let path = request.source.as_str();
+        if !pattern.contains(DATE_TOKEN) || extension_in(JPEG_EXTENSIONS, get_extension(path)) {
+            return None;
+        }
+        let read = self.dates.as_ref()?.read_exif(path, SourceReadPriority::Viewer);
+        let (year, month, day) = read.summary()?.date_taken?.date();
+        Some(format!("{year:04}-{month:02}-{day:02}"))
     }
 
     /// Refuses a target that cannot work before the photo is read.
@@ -1034,14 +1102,14 @@ impl WicJpegExporter {
         let path = request.source.as_str();
         stage(ExportStage::Reading);
         check(cancel)?;
-        let sidecar = self.sidecar_texts(path)?;
+        let sidecar = self.sidecar_of(path)?;
         let camera_profile = self.camera_profile_of(&request.edit)?;
         let (linear, decode, image, tag) =
             self.decode_sensor(path, request.edit.noise, camera_profile.is_some(), cancel)?;
         let look = matched(linear, &decode, &image, &request.edit);
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
-        let exif = self.exif_of(path, &sidecar, &source)?;
+        let exif = self.exif_of(path, &sidecar, &source, request.options.keywords_rating)?;
         drop(source);
 
         stage(ExportStage::Processing);
@@ -1061,6 +1129,7 @@ impl WicJpegExporter {
         if let Some((width, height)) = fit_longest_side(picture.width(), picture.height(), side) {
             picture = reduce_rgb16(&picture, width, height).map_err(process_failure)?;
         }
+        sharpen16(&mut picture, request.options.sharpening).map_err(process_failure)?;
         if let Some(mark) = &request.options.watermark {
             let overlay = self.overlay_of(mark, (picture.width(), picture.height()), None)?;
             stamp16(&mut picture, &overlay.pixels, mark).map_err(process_failure)?;
@@ -1193,10 +1262,11 @@ impl JpegExporter for WicJpegExporter {
                 }
             };
             let mut rendered = self.render(&look, Arc::clone(&loaded.pixels), loaded.scale, cancel, stage);
-            // A watermark is painted on a copy of a picture the renderer gave back as it was. It is made here, so that
+            // A watermark and the sharpening are painted on a copy of a picture the renderer gave back as it was. It is made here, so that
             // no memory for it reads the photo again, like no memory for a render.
             // An enlarged picture is a new one.
-            if request.options.watermark.is_some() && request.options.effective_upscale().is_none() {
+            let paints = request.options.watermark.is_some() || request.options.sharpening != Sharpening::None;
+            if paints && request.options.effective_upscale().is_none() {
                 rendered = rendered.and_then(|picture| {
                     let side = request.options.longest_side;
                     if Arc::ptr_eq(&picture, &loaded.pixels)
