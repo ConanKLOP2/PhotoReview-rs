@@ -315,6 +315,9 @@ pub enum ImportFailure {
     },
     /// Equal to another source file whose copy failed.
     DuplicateOfFailed,
+    /// A sidecar left on the source because its photo was not copied: alone it would be an orphan, or go to another
+    /// photo of the name.
+    PhotoFailed,
     /// The source folder is no longer there.
     SourceGone,
 }
@@ -328,6 +331,8 @@ pub struct PlanItem {
     pub size: u64,
     /// The name differs from the source name.
     pub renamed: bool,
+    /// For a sidecar: the earlier `copies` of its unit's photos and videos, without which it is not copied.
+    pub needs: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -614,23 +619,38 @@ fn place(
         if !all_there && sidecars.iter().any(|(.., target)| matches!(target, Target::Differs)) {
             continue 'suffix;
         }
-        for (index, name, target) in targets {
+        // Of the photos and videos, which come first in `targets`.
+        let mut needs = Vec::new();
+        for (position, (index, name, target)) in targets.into_iter().enumerate() {
             let file = &scan.files[index];
+            let medium = position < unit.media.len();
             match target {
                 Target::Free => {
                     let renamed = name != get_file_name(&file.path);
                     state.add(&name, Some(plan.copies.len()));
                     plan.bytes = plan.bytes.saturating_add(file.size);
+                    let held_by = if medium {
+                        needs.push(plan.copies.len());
+                        Vec::new()
+                    } else {
+                        needs.clone()
+                    };
                     plan.copies.push(PlanItem {
                         source: file.path.clone(),
                         folder: folder.to_owned(),
                         name,
                         size: file.size,
                         renamed,
+                        needs: held_by,
                     });
                 }
                 Target::Same(None) => plan.already_there += 1,
-                Target::Same(Some(copy)) => plan.duplicates.push((file.path.clone(), copy)),
+                Target::Same(Some(copy)) => {
+                    if medium {
+                        needs.push(copy);
+                    }
+                    plan.duplicates.push((file.path.clone(), copy));
+                }
                 Target::Differs => plan.failed.push((file.path.clone(), ImportFailure::SidecarDiffers)),
             }
         }

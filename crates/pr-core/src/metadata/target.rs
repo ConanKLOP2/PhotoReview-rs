@@ -343,24 +343,23 @@ pub fn export_sidecar(fs: &dyn FileSystem, photo: &str) -> io::Result<Option<(Te
 /// photo shows, and only for a photo without one those inside a JPEG. A value removed in the sidecar therefore does not
 /// come back from the JPEG. Only `rating`, `label` and `keywords` of the answer are meant to be used.
 ///
-/// `Err` when the sidecar cannot be parsed or its keywords are in a shape that is not understood: an export that was
-/// asked to keep them must not lose them silently. XMP of a JPEG that is refused gives nothing.
+/// `Err` when the sidecar cannot be parsed, or when the keywords of the sidecar or JPEG are in a shape that is not
+/// understood: an export that was asked to keep them must not lose them silently. XMP of a JPEG that is refused as a
+/// whole gives nothing.
 pub fn export_marks(photo: &str, sidecar: Option<&[u8]>, source: &[u8]) -> io::Result<XmpMetadata> {
     // The default names give a label back as the text it was.
     let names = LabelNames::default();
-    if let Some(bytes) = sidecar {
-        let values = read(bytes, &names).map_err(refused_text)?;
-        if values.keywords_refused {
-            return Err(refused_text(XmpError::UnsupportedValue("dc:subject")));
-        }
-        return Ok(values);
+    let values = match sidecar {
+        Some(bytes) => read(bytes, &names).map_err(refused_text)?,
+        None if is_jpeg(photo) => head_packet(&mut Cursor::new(source))?
+            .and_then(|packet| read(&packet, &names).ok())
+            .unwrap_or_default(),
+        None => XmpMetadata::default(),
+    };
+    if values.keywords_refused {
+        return Err(refused_text(XmpError::UnsupportedValue("dc:subject")));
     }
-    if !is_jpeg(photo) {
-        return Ok(XmpMetadata::default());
-    }
-    Ok(head_packet(&mut Cursor::new(source))?
-        .and_then(|packet| read(&packet, &names).ok())
-        .unwrap_or_default())
+    Ok(values)
 }
 
 /// `sidecar` ([`export_sidecar_text`]) over the XMP in the head of the JPEG `photo`, whose file holds `source`.

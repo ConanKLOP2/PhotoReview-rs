@@ -1276,3 +1276,20 @@ fn masks_are_not_placed_in_a_document_that_says_the_photo_was_turned() {
     // Without a mask the orientation says nothing about the settings.
     assert!(put(turned("6").as_bytes(), Some(&exposure(50))).len() > PLAIN.len());
 }
+
+#[test]
+fn the_settings_state_of_a_deeply_nested_sidecar_is_found_in_linear_time() {
+    const DEPTH: usize = 30_000;
+    let nested = format!("{}{}", "<a>".repeat(DEPTH), "</a>".repeat(DEPTH));
+    let document = PLAIN.replace(
+        "\"2026-12-26T10:00:00Z\"/>",
+        &format!("\"2026-12-26T10:00:00Z\">{nested}</rdf:Description>"),
+    );
+    let started = std::time::Instant::now();
+
+    assert_eq!(settings_state(document.as_bytes()), Ok(SettingsState::Absent));
+
+    // A walk of all ancestors of every element is over a thousand million steps here.
+    let taken = started.elapsed();
+    assert!(taken < std::time::Duration::from_secs(5), "{taken:?}");
+}

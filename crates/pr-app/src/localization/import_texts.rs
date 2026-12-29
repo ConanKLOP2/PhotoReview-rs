@@ -173,6 +173,11 @@ fn reason(code: &str, failure: &ImportFailure) -> String {
             "same content as a file that was not copied",
             "cùng nội dung với một tệp chưa chép được",
         ),
+        ImportFailure::PhotoFailed => fixed(
+            code,
+            "not copied because its photo was not copied",
+            "không chép vì ảnh đi cùng chưa chép được",
+        ),
         ImportFailure::SourceGone => fixed(code, "the source is no longer there", "nguồn không còn nữa"),
     }
 }

@@ -31,7 +31,7 @@ Status: Proposed, acted on (2026-12-26; the choices below are not confirmed). Ex
 ## Rating, label, keywords and output sharpening (2026-12-29, P-629 to P-631)
 
 - Both are export options (`keywords_rating`, `sharpening` in `export.json`), off by default and then without a key; only the options dialog sets them.
-- With `keywords_rating` the XMP also holds `xmp:Rating` (1 to 5 stars), `xmp:Label` (the text as it was) and the flat keywords (`dc:subject`). Not the pick flag, hierarchical keywords, city or country; GPS stays out as before. The values are those of the sidecar, and only for a photo without one those inside a JPEG. A sidecar that cannot be read, or whose keywords are not understood, refuses such an export.
+- With `keywords_rating` the XMP also holds `xmp:Rating` (1 to 5 stars), `xmp:Label` (the text as it was) and the flat keywords (`dc:subject`). Not the pick flag, hierarchical keywords, city or country; GPS stays out as before. The values are those of the sidecar, and only for a photo without one those inside a JPEG. A sidecar that cannot be read, or keywords (of the sidecar or, without one, of the JPEG) that are not understood, refuse such an export.
 - Every format an export writes holds XMP (JPEG, PNG, TIFF, DNG, HDR JPEG), so none leaves the values out. No EXIF rating tag is written.
 - Sharpening is an unsharp mask of the luma, applied after the resize or enlargement and before the watermark, on 8 and 16 bit pictures. A DNG holds sensor samples: it is not sharpened and the status says so. The constants (`pr_imaging::output_sharpen`) are our own and were not judged on real photos, screens or prints.
 
