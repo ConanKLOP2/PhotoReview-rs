@@ -131,6 +131,11 @@ impl Positions {
         Self { warp, ..self }
     }
 
+    /// The pixels of one column of the result lie at one `x` of the source, in every row.
+    pub(super) fn columns_fixed(&self) -> bool {
+        self.steps.down.0 == 0 && self.steps.right.1 == 0 && self.projective.is_none() && self.warp.is_none()
+    }
+
     /// The run that starts at the pixel `(left, y)` of the result.
     pub(super) fn run(&self, left: usize, y: usize) -> SourceRun {
         let (x, y) = self.steps.at(left, y);

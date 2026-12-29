@@ -1,7 +1,8 @@
 //! What the renders of the picture on screen keep so that a move of another slider does not make it again (Rust-only:
 //! no C# counterpart): the analysis planes of clarity, haze removal and surface detail, copies of the picture and its
 //! preview with their removals and spots applied, their range maps with the planes of the last ranges, the masks of the
-//! last render with their tables, and one small picture with its noise reduced before the local stages. Only a render run
+//! last render with their tables, one small picture with its noise reduced before the local stages, and one small picture
+//! straightened or corrected but not yet painted. Only a render run
 //! under a [`PlaneLease`] reads or fills the cache. A render without one (prefetch, thumbnail, export) makes everything
 //! for itself and cannot push anything out. A worker beside the renders takes a [`PlaneCache::reader`], which only looks.
 
@@ -15,10 +16,11 @@ use pr_core::sync::CancelToken;
 use crate::pixels::{PixelBuffer, PixelBufferError};
 
 use super::analysis::AnalysisError;
+use super::lens::Warp;
 use super::mask::{MaskError, MaskStage};
 use super::range::{RangeMap, RangePlane};
 use super::render::LookError;
-use super::{Healing, RawRecipe, RenderScale};
+use super::{CropRect, Geometry, Healing, RawRecipe, RenderScale};
 
 /// Sets kept of each kind of planes: the picture at rest and the reduced copy of a drag.
 const CAPACITY: usize = 2;
@@ -57,6 +59,17 @@ pub(super) struct PlaneKey {
 /// which decides where its noise reduction works, is taken with it.
 pub(super) type DenoisedKey = (PlaneKey, RawRecipe);
 
+/// Everything a reshaped, unpainted picture is made of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ReshapeKey {
+    /// [`PixelBuffer::id`] of the picture that is reshaped: the source, the healed one or the denoised one, so whatever
+    /// made those is part of it.
+    pub(super) buffer: i64,
+    pub(super) rect: CropRect,
+    pub(super) shape: Geometry,
+    pub(super) warp: Option<Warp>,
+}
+
 /// One set of planes of any kind.
 type Set = Arc<dyn Any + Send + Sync>;
 
@@ -81,7 +94,7 @@ struct Found {
 }
 
 /// At most two sets of planes of each kind, two healed pictures (of one [`Healing`], or of spots it starts with) and two
-/// range maps (in each, the one used last at the end), one mask stage and one denoised picture.
+/// range maps (in each, the one used last at the end), one mask stage, one denoised and one reshaped picture.
 #[derive(Debug, Default)]
 pub struct PlaneCache {
     state: Mutex<State>,
@@ -104,6 +117,8 @@ struct State {
     tables: u64,
     denoised: Option<(DenoisedKey, Arc<PixelBuffer>)>,
     denoised_made: u64,
+    reshaped: Option<(ReshapeKey, Arc<PixelBuffer>)>,
+    reshaped_made: u64,
 }
 
 impl PlaneCache {
@@ -135,6 +150,7 @@ impl PlaneCache {
         state.ranges.clear();
         state.masks = None;
         state.denoised = None;
+        state.reshaped = None;
     }
 
     /// Sets held now.
@@ -189,6 +205,11 @@ impl PlaneCache {
     /// Denoised pictures put into the cache since it was made: a render that found its picture adds none.
     pub fn denoised_made(&self) -> u64 {
         self.lock().denoised_made
+    }
+
+    /// Reshaped pictures put into the cache since it was made: a render that found its picture adds none.
+    pub fn reshaped_made(&self) -> u64 {
+        self.lock().reshaped_made
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -371,6 +392,28 @@ impl PlaneLease {
         state.denoised_made = state.denoised_made.saturating_add(1);
     }
 
+    /// The reshaped picture of `key`. One of another key is freed here, before its successor is allocated.
+    fn find_reshaped(&self, key: ReshapeKey) -> Option<Arc<PixelBuffer>> {
+        let mut state = self.cache.lock();
+        if state.generation != self.generation {
+            return None;
+        }
+        if !self.read_only && state.reshaped.as_ref().is_some_and(|(held, _)| *held != key) {
+            state.reshaped = None;
+        }
+        let kept = state.reshaped.as_ref().filter(|(held, _)| *held == key);
+        kept.map(|(_, picture)| Arc::clone(picture))
+    }
+
+    fn keep_reshaped(&self, key: ReshapeKey, picture: &Arc<PixelBuffer>) {
+        let mut state = self.cache.lock();
+        if !self.writes(&state) {
+            return;
+        }
+        state.reshaped = Some((key, Arc::clone(picture)));
+        state.reshaped_made = state.reshaped_made.saturating_add(1);
+    }
+
     fn find<T: Any + Send + Sync>(&self, key: PlaneKey) -> Option<Arc<T>> {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
@@ -426,6 +469,26 @@ pub(super) fn denoised(
     let made = Arc::new(make()?);
     if !cancel.is_canceled() {
         lease.keep_denoised(key, &made);
+    }
+    Ok(made)
+}
+
+/// The reshaped picture of `key` from the cache leased to this thread, else from `make`; it must not be written. As
+/// [`denoised`], one made while `cancel` was canceled is not kept.
+pub(super) fn reshaped(
+    key: ReshapeKey,
+    cancel: &CancelToken,
+    make: impl FnOnce() -> Result<PixelBuffer, PixelBufferError>,
+) -> Result<Arc<PixelBuffer>, PixelBufferError> {
+    let Some(lease) = LEASE.with_borrow(Clone::clone) else {
+        return make().map(Arc::new);
+    };
+    if let Some(found) = lease.find_reshaped(key) {
+        return Ok(found);
+    }
+    let made = Arc::new(make()?);
+    if !cancel.is_canceled() {
+        lease.keep_reshaped(key, &made);
     }
     Ok(made)
 }

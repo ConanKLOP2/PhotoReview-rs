@@ -56,7 +56,7 @@ use super::lut::ToneLut;
 use super::mask::{DetailValue, MaskStage};
 use super::mix::MixTable;
 use super::patch::apply_removals;
-use super::plane_cache::{self, PlaneKey, RangePlanes};
+use super::plane_cache::{self, PlaneKey, RangePlanes, ReshapeKey};
 use super::presence::{self, Clarity, Dehaze, Texture, add_detail};
 use super::proxy::LIVE_PIXELS;
 use super::range::RangeMap;
@@ -572,6 +572,8 @@ struct Plan {
     /// Noise reduction that runs before everything else; without a stage of [`Stages`] it is part of `detail`.
     noise_first: Option<DetailPlan>,
     planes: PlaneKey,
+    /// The source keeps its content, so what is made of it may be kept, see [`plane_cache`].
+    cached: bool,
     /// The development of the source, which the ranges of the masks are taken with.
     raw: RawRecipe,
     mix: Option<MixTable>,
@@ -719,6 +721,7 @@ impl Plan {
             masked_texture,
             noise_first,
             planes,
+            cached,
             raw: look.raw.clamped(),
             mix,
             color,
@@ -755,6 +758,16 @@ impl Plan {
         } else {
             Work::Nothing
         }
+    }
+
+    /// Reshaping `src` samples it anew, and the result is small enough to be kept unpainted: what a slider of the
+    /// tone is dragged over. Quarter turns and a crop alone only copy, so they are not.
+    fn keeps_reshaped(&self, src: &PixelBuffer) -> bool {
+        let samples = self.shape.straighten != 0 || self.shape.perspective != Default::default() || self.warp.is_some();
+        self.cached
+            && samples
+            && plane_cache::is_leased()
+            && i64::from(src.width()) * i64::from(src.height()) <= LIVE_PIXELS
     }
 
     /// The work done pixel by pixel as the result is filled; `None` copies. A vignette that waits
@@ -936,7 +949,22 @@ fn render_plan(
     };
     let src = own.as_ref().or(kept.as_deref()).unwrap_or(src);
     let painter = plan.painter(Some(&stages));
-    let mut rendered = if !plan.shape.is_neutral() || plan.warp.is_some() {
+    let mut rendered = if plan.keeps_reshaped(src) {
+        let key = ReshapeKey {
+            buffer: src.id(),
+            rect: plan.rect,
+            shape: plan.shape,
+            warp: plan.warp,
+        };
+        let kept = plane_cache::reshaped(key, cancel, || {
+            geometry::reshape(src, plan.rect, plan.shape, plan.warp, &|_, _, _, _| {}, cancel)
+        })?;
+        let mut copy = render_region(&kept, whole(&kept), None, cancel)?;
+        if let Some(painter) = painter {
+            paint_buffer(&mut copy, painter, plan.positions, cancel)?;
+        }
+        copy
+    } else if !plan.shape.is_neutral() || plan.warp.is_some() {
         let layout = src.layout();
         let paint = |left: usize, row: usize, run: &mut [u8], at: SourceRun| {
             if let Some(painter) = painter {
@@ -1021,15 +1049,15 @@ fn render_region(
     Ok(dst)
 }
 
-/// Calls `work(first_row, band)` until every row of `target` (rows of `stride` bytes, `pixels` pixels in all) is done. A
+/// Calls `work(first_row, band)` until every row of `target` (rows of `stride` elements, `pixels` pixels in all) is done. A
 /// large image is cut into more bands than there are threads and each thread, this one too, takes the next one, until
 /// `cancel`: then rows are left undone.
-pub(super) fn for_each_band(
-    target: &mut [u8],
+pub(crate) fn for_each_band<T: Send>(
+    target: &mut [T],
     stride: usize,
     pixels: i64,
     cancel: &CancelToken,
-    work: impl Fn(usize, &mut [u8]) + Sync,
+    work: impl Fn(usize, &mut [T]) + Sync,
 ) {
     let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let threads = worker_count(pixels, stride, available);
@@ -1596,5 +1624,96 @@ mod tests {
         let mut shaped = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).expect("allocate");
         paint_buffer(&mut shaped, painter, plan.positions, &cancel).expect("paint");
         seen(&turned, height, width);
+    }
+
+    #[test]
+    fn a_kept_reshaped_picture_gives_the_bytes_of_an_uncached_render() {
+        use super::super::plane_cache::PlaneCache;
+        use super::super::{Perspective, Presence};
+
+        let source = |layout, salt: usize| {
+            let mut buffer = PixelBuffer::allocate(331, 217, layout).expect("allocate");
+            for (index, byte) in buffer.bytes_mut().expect("bytes").iter_mut().enumerate() {
+                *byte = ((index.wrapping_add(salt)).wrapping_mul(2_654_435_761) >> 9) as u8;
+            }
+            buffer
+        };
+        for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
+            let cache = Arc::new(PlaneCache::default());
+            let lease = cache.lease();
+            let mut picture = source(layout, 0);
+            let mut look = Look {
+                geometry: Geometry {
+                    straighten: 250,
+                    ..Geometry::default()
+                },
+                ..Look::default()
+            };
+            // Renders with and without the cache; `made`: whether the picture had to be reshaped anew.
+            let check = |picture: &PixelBuffer, look: &Look, made: u64, step: &str| {
+                let before = cache.reshaped_made();
+                let plain = render_look(picture, look).expect("render").expect("edited");
+                let kept = lease
+                    .run(|| render_look(picture, look))
+                    .expect("render")
+                    .expect("edited");
+                assert_eq!((kept.width(), kept.height()), (plain.width(), plain.height()), "{step}");
+                assert!(
+                    kept.bytes().expect("bytes") == plain.bytes().expect("bytes"),
+                    "{layout:?} {step}"
+                );
+                assert_eq!(cache.reshaped_made() - before, made, "{layout:?} {step}");
+            };
+
+            check(&picture, &look, 1, "first");
+            check(&picture, &look, 0, "again");
+            look.tone.exposure = 60;
+            check(&picture, &look, 0, "tone");
+            look.develop.grain = Grain {
+                amount: 70,
+                ..Grain::default()
+            };
+            check(&picture, &look, 0, "grain");
+            look.develop.vignette.amount = -50;
+            check(&picture, &look, 0, "vignette");
+            look.geometry.straighten = -310;
+            check(&picture, &look, 1, "straighten");
+            look.geometry.turns = 1;
+            check(&picture, &look, 1, "turns");
+            look.geometry.perspective = Perspective {
+                vertical: 30,
+                ..Perspective::default()
+            };
+            check(&picture, &look, 1, "perspective");
+            look.lens.distortion = 45;
+            check(&picture, &look, 1, "distortion");
+            look.lens.ca_red = 60;
+            check(&picture, &look, 1, "colour edges");
+            look.crop = Some(CropRecipe {
+                ratio_width: 1,
+                ratio_height: 1,
+                ..CropRecipe::default()
+            });
+            check(&picture, &look, 1, "crop");
+            look.develop.detail.noise_luminance = 40;
+            check(&picture, &look, 0, "noise reduction that runs after");
+            // With a local stage the noise is taken out before the reshaping.
+            look.develop.presence = Presence {
+                clarity: 40,
+                ..Presence::default()
+            };
+            check(&picture, &look, 1, "noise reduction that runs first");
+            look.tone.exposure = -20;
+            check(&picture, &look, 0, "tone over a denoised picture");
+            look.develop.detail.noise_luminance = 80;
+            check(&picture, &look, 1, "noise reduction amount");
+            picture = source(layout, 91);
+            check(&picture, &look, 1, "another source");
+
+            cache.clear();
+            let before = cache.reshaped_made();
+            drop(lease.run(|| render_look(&picture, &look)));
+            assert_eq!(cache.reshaped_made(), before, "a cleared lease keeps nothing");
+        }
     }
 }
