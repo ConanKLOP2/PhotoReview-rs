@@ -12,7 +12,7 @@ The owner asked to lower CPU and RAM use and to skip work whose result nobody se
 - **Zoom in a key-held burst:** the full decode of the original waits the same pace delay as the viewer preview (at most 100 ms) and is canceled by the next photo. The last photo of a burst may get its full picture that much later.
 - **Preview disk cache:** once over its quota it is trimmed to 5 % under it, not to the quota, so a full cache is not listed again for every new preview. `prune_directory` and the thumbnail store are unchanged.
 - **Compare:** with the size display on, two files whose lengths differ and are both above zero say "different" without being hashed; an unreadable one among them says "different", not "unknown". A zero length proves nothing (a file symlink reports 0), so that pair is hashed. With the size display off both are hashed as before. The hashes of a pair that was left are canceled.
-- **Minimise:** the GPU bitmaps are released and the D3D device flushed and trimmed. The render target and swap chain stay, the preview RAM cache stays (P-521), and the decode box is kept so that preload does not fill the cache under another key. A restore uploads from RAM again.
+- **Minimise:** the GPU bitmaps are released and the D3D device flushed and trimmed. The render target and swap chain stay, the preview RAM cache stays for 60 s (then see [the trim](#trim-after-a-long-minimise-p-521-2026-12-29)), and the decode box is kept so that preload does not fill the cache under another key. A restore uploads from RAM again.
 - **Second launch:** Explorer is asked for the folder order only after the instance lock is owned, so a launch that only forwards its file asks nothing. C# asks before the lock. Since round two the launch also asks only when the sort mode uses Explorer's order (Name, SizeDescending, SizeAscending).
 - **Sidecar lookups:** Windows matches `<name>.*` by name (`FindFirstFileExW`); nothing is cached. The whole folder is read, as before, unless the name part is ASCII, the path is on a fixed or removable drive (also behind links) and the file system is NTFS or ReFS without a case-sensitive folder, or FAT, FAT32 or exFAT. A failed first call falls back; a later error fails the listing, never a partial one. The lister is installed by `ShellStartup::run` only.
 - **Superseded renders stop** (Develop and export): a canceled render gives no picture, no full render starts while a slider is held, and the recipe is read for one photo at a time.
@@ -52,9 +52,21 @@ Smaller ones:
 
 Not done: reading the picture once instead of three times for the haze analysis (written, measured, dropped: about 6 % more CPU time at 24 MP); a limit for the undo history (P-591); keeping the full-size denoised picture (96 to 180 MB); keeping blemish finds across sensitivity changes; `opt-level = 2` for `pr-imaging` in dev builds (gain not measured).
 
+## Trim after a long minimise (P-521, 2026-12-29)
+
+Approved by the owner, who asked to optimise RAM. After the main window has stayed minimised for 60 s (a restore before that cancels the timer), the preview RAM cache keeps only the current photo, the two Compare photos, the Survey photos and the preload window around the current photo (on the side of travel, sizes from the settings). The other previews are freed on a worker thread; a pixel buffer is its own heap allocation, so dropping the last reference frees it.
+
+- The preload run is cancelled and no run starts until the restore, which preloads around the current photo again: the cache fills as before, from the disk cache where it can.
+- While the second window is open nothing is trimmed: it goes on showing and stepping photos.
+- Kept as they are: the source-bytes cache (compressed file bytes, needed to decode again without reading the disk), thumbnails, the disk cache. The GPU bitmaps are released at the minimise, as before.
+- A modal dialog open at the moment the timer fires skips the trim until the next minimise. Decodes already running at the trim (at most the preload workers) finish and may stay.
+
+Checked outside the app (Windows 10, the same `HeapAlloc` call the pixel buffers use): 1,000 buffers of 900 x 600 took the working set to 2,073 MB, freeing 950 of them brought it to 114 MB.
+
+Not verified: the real window (minimise, 60 s, restore), and the working set of the app before and after.
+
 ## Deliberately not done
 
-- Trimming the preview RAM cache after a long minimise: an owner decision (P-521).
 - Changing the local checks `AGENTS.md` asks for before a PR: an owner decision (P-523).
 - Rotating outside WIC instead of with its flip rotator: written, measured and dropped. On a GitHub runner (release build, generated JPEGs, two rounds) it was slower: a 24 MP baseline JPEG with EXIF orientation 6 at full size took 169 ms with the rotator and 286 to 296 ms without, 45 MP 328 against 527 to 534 ms; at screen size it was 2 to 8 % slower.
 - Releasing the swap chain or render target on minimise; stopping GPU prefetch while the grid is shown (it would delay the photo when the grid is left).

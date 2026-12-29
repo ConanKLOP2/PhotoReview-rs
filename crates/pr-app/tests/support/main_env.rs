@@ -709,6 +709,14 @@ impl IPreloadController for EventPreload {
     fn set_window_only(&self, on: bool) {
         lock(&self.events).push(format!("window:{on}"));
     }
+
+    fn suspend_for_trim(&self) {
+        lock(&self.events).push("suspend".to_owned());
+    }
+
+    fn resume_after_trim(&self) {
+        lock(&self.events).push("resume".to_owned());
+    }
 }
 
 // ---- recycle bin ------------------------------------------------------------------------------------------------------------

@@ -63,6 +63,7 @@ mod library_roots;
 mod list_view;
 mod masks;
 mod merge;
+mod minimise_trim;
 pub mod navigation;
 pub mod notify_move;
 mod people;

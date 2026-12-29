@@ -195,6 +195,18 @@ impl IPreloadController for FeedPreloadController {
         self.scheduler.set_window_only(on);
     }
 
+    fn suspend_for_trim(&self) {
+        self.scheduler.suspend();
+    }
+
+    fn resume_after_trim(&self) {
+        self.scheduler.resume();
+    }
+
+    fn travel_direction(&self) -> i32 {
+        self.scheduler.travel_direction()
+    }
+
     fn get_viewer_decode_delay(&self) -> Duration {
         self.scheduler.get_viewer_decode_delay()
     }

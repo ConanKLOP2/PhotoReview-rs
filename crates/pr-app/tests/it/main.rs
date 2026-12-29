@@ -147,6 +147,7 @@ mod metadata_lock_handover;
 mod metadata_r5a_mutants;
 mod metadata_r5b_mutants;
 mod metadata_r6_mutants;
+mod minimise_trim;
 mod misc_app_log;
 mod misc_build_info;
 mod misc_launch_args;

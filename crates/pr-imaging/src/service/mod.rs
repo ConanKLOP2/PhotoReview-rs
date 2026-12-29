@@ -9,7 +9,7 @@ pub mod deps;
 pub mod disk;
 pub mod handle;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -674,6 +674,16 @@ impl PreviewImageService {
     /// The capacity of the RAM preview cache in force: [`Self::capacity_bytes`] unless [`Self::set_ram_limit`] lowered it.
     pub fn ram_limit(&self) -> i64 {
         self.inner.cache.capacity()
+    }
+
+    /// Rust-only (P-521): drops every RAM preview whose path is not in `keep` (compared with the key's own
+    /// normalization; a path that cannot be normalized keeps nothing). Returns the dropped previews so that the caller
+    /// can free them off its thread. The disk cache, the source bytes and the original dimensions are left alone; the
+    /// cache epoch is unchanged and no `CacheCleared` is raised.
+    pub fn retain_cached_paths(&self, keep: &[String]) -> Vec<PreviewImage> {
+        let keep: HashSet<String> = keep.iter().filter_map(|path| normalize_key_path(path).ok()).collect();
+        let _gate = lock(&self.inner.lifecycle_gate);
+        self.inner.cache.take_where(|key| !keep.contains(key.path()))
     }
 
     /// C# `DiskDirectory`.
