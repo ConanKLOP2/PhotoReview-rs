@@ -21,6 +21,8 @@ pub enum LookText {
     Row { field: LookField, value: i32 },
     /// The same value on its own, as the history names it.
     Named { field: LookField, value: i32 },
+    /// The status line while the keys change the value.
+    EditStatus { field: LookField, value: i32 },
 }
 
 /// The text for a language code (`"vi"`, `"vi-VN"`, any case = Vietnamese; everything else English).
@@ -110,6 +112,7 @@ fn english(text: LookText) -> String {
             };
             format!("{name} {}", number(field, value))
         }
+        LookText::EditStatus { field, value } => format!("Edit: {}", english(LookText::Named { field, value })),
     }
 }
 
@@ -211,6 +214,9 @@ fn vietnamese(text: LookText) -> String {
                 }
             };
             format!("{name} {}", number(field, value))
+        }
+        LookText::EditStatus { field, value } => {
+            format!("Chỉnh ảnh: {}", vietnamese(LookText::Named { field, value }))
         }
     }
 }

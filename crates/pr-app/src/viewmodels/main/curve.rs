@@ -263,6 +263,15 @@ impl MainViewModel {
         self.curve_step(channel, Vec::new())
     }
 
+    /// A double click on the graph: [`Self::curve_reset_channel`], refused during Before, where the graph shows no
+    /// curve. The first click of the two keeps its own step (it may have added a point).
+    pub fn curve_double_click(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if self.is_before_shown() {
+            return ChangeSet::default();
+        }
+        self.curve_reset_channel(photo, folder_epoch)
+    }
+
     /// Takes every curve away, the older one included, as one step.
     pub fn curve_reset(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
         let Some((channel, _)) = self.curve_now(photo, folder_epoch) else {

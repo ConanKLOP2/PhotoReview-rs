@@ -837,7 +837,9 @@ impl WorkspaceFeature {
             }
             PanelAction::Grading(_) | PanelAction::Perspective(_) | PanelAction::Calibration(_) => {
                 inner.update_view_model(|vm| panels::apply(vm, &action));
-                look_rows::keep_scroll(&mut self.ui.borrow_mut());
+                if let Ok(view_model) = inner.view_model().try_borrow() {
+                    look_rows::keep_scroll(&mut self.ui.borrow_mut(), &view_model);
+                }
             }
             PanelAction::ToolStrip(pressed) => {
                 let tool = pressed.tool;

@@ -1,6 +1,6 @@
 # Plan: what is still missing compared with Lightroom
 
-Written 2026-12-29 on `master` b95edbb4. Status: **proposed**; W5 implemented, W6 was already the behaviour (P-636). Sources: the "Not planned" list of
+Written 2026-12-29 on `master` b95edbb4. Status: **proposed**; W1 to W5 done, W6 was already the behaviour before this plan (P-636), W7 done (P-637 to P-639). Sources: the "Not planned" list of
 [`LIGHTROOM-PLAN.md`](LIGHTROOM-PLAN.md), the `D-*` rows of [`PARITY.md`](PARITY.md), P-624 to P-626, and
 `LeftOut` in `pr-core` `metadata`. The rules for every PR in `LIGHTROOM-PLAN.md` still apply.
 
@@ -10,15 +10,15 @@ Sizes are relative (S: one small PR, M: two to four PRs, L: a plan of its own).
 
 In this order.
 
-| Step | Feature | Size |
-|---|---|---|
-| W1 | Export: file name pattern and a chosen target folder | M |
-| W2 | Export: keywords and rating in the exported file | S |
-| W3 | Export: output sharpening (screen, matte, glossy) | S |
-| W4 | Search and filter by title, caption and creator | S to M |
-| W5 | Perspective in presets, copy and paste and batches | M |
-| W6 | Perspective: crop away the empty corners | S |
-| W7 | Keyboard steps for perspective, grading and grain; double click resets the curve | S |
+| Step | Feature | Size | State |
+|---|---|---|---|
+| W1 | Export: file name pattern and a chosen target folder | M | Done |
+| W2 | Export: keywords and rating in the exported file | S | Done |
+| W3 | Export: output sharpening (screen, matte, glossy) | S | Done |
+| W4 | Search and filter by title, caption and creator | S to M | Done |
+| W5 | Perspective in presets, copy and paste and batches | M | Done |
+| W6 | Perspective: crop away the empty corners | S | Already present before the plan |
+| W7 | Keyboard steps for perspective, grading and grain; double click resets the curve | S | Done |
 
 ## Wave 2: needs one decision or one file from the owner
 

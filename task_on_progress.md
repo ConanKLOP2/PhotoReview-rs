@@ -39,6 +39,7 @@ Keep this file under about 10 KB; cut old status lines (git history keeps them).
 - 2026-12-29 W1 export file name pattern and target folder (P-628), branch `feat/export-name-and-folder`: implemented, not committed, no PR; dialog not visually verified.
 - 2026-12-29 W4 saved-filter conditions for title, caption and creator (P-633, P-634), branch `feat/search-photo-texts`: implemented, not committed, no PR; panel not visually verified.
 - 2026-12-29 export rating/label/keywords, output sharpening and `{date}` for CR3/RAF/HEIC (P-629..P-632), branch `feat/export-metadata-and-sharpen`: implemented, not committed, no PR; dialog not visually verified, sharpening not judged on photos, no real CR3/RAF/HEIC tried.
+- 2026-12-29 W7 develop keys for grading/grain/perspective, curve double click (P-637..P-639): not committed; not visually verified.
 - 2026-12-29 W5 perspective in presets, paste and batches (P-635), W6 already the behaviour (P-636), branch `feat/perspective-batch`: not committed, no PR; not visually verified.
 
 ## Open (details in the PR bodies and `docs/reviews/BACKLOG.md`)

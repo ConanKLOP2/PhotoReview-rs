@@ -68,6 +68,7 @@ use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::batch_edit_texts;
 use crate::localization::curve_texts::{self, CurveText};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::look_texts::{self, LookText};
 use crate::localization::proof_texts;
 use crate::localization::range_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
@@ -75,8 +76,8 @@ use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::edit_panel::ROW_IDS;
 use crate::overlay::model::EditPanelModel;
 use crate::viewmodels::edit::{
-    AutoKind, CurveChannel, CurvePoint, EDIT_SAVE_DELAY, EditParam, GradeRange, LookField, MixAxis, PendingSave,
-    RawField, SaveQueue,
+    AutoKind, CurveChannel, CurvePoint, EDIT_SAVE_DELAY, EditParam, GradeRange, KeyValue, LookField, MixAxis,
+    PendingSave, RawField, SaveQueue,
 };
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
@@ -266,6 +267,8 @@ pub(super) struct Session {
     photo: String,
     /// Written through [`Session::set_param`] only.
     param: EditParam,
+    /// The grading, grain or perspective slider the keys change instead of `param`.
+    look: Option<LookField>,
     /// The tab of the colour mix: the axis of the mix value chosen last.
     mix_axis: MixAxis,
     /// The tab of colour grading.
@@ -443,8 +446,26 @@ impl EditMode {
 impl Session {
     fn set_param(&mut self, param: EditParam) {
         self.param = param;
+        self.look = None;
         if let EditParam::Mix(axis, _) = param {
             self.mix_axis = axis;
+        }
+    }
+
+    fn key_value(&self) -> KeyValue {
+        self.look.map_or(KeyValue::Param(self.param), KeyValue::Look)
+    }
+
+    /// A grading value brings its tab along.
+    fn set_key_value(&mut self, value: KeyValue) {
+        match value {
+            KeyValue::Param(param) => self.set_param(param),
+            KeyValue::Look(field) => {
+                self.look = Some(field);
+                if let LookField::Grade(range, _) = field {
+                    self.grade_tab = range;
+                }
+            }
         }
     }
 
@@ -517,8 +538,8 @@ fn before_look(recipe: &EditRecipe) -> EditLook {
 }
 
 /// The first of the `listed` parameters the overlay shows: a window of its rows with the chosen one near the middle.
-fn first_overlay_row(listed: &[EditParam], chosen: EditParam) -> usize {
-    let at = listed.iter().position(|&param| param == chosen).unwrap_or(0);
+fn first_overlay_row(listed: &[KeyValue], chosen: KeyValue) -> usize {
+    let at = listed.iter().position(|&value| value == chosen).unwrap_or(0);
     at.saturating_sub(ROW_IDS.len() / 2 - 1)
         .min(listed.len().saturating_sub(ROW_IDS.len()))
 }
@@ -529,9 +550,27 @@ impl MainViewModel {
         self.edit.session.is_some()
     }
 
-    /// The parameter the keys change; `None` outside edit mode.
+    /// The parameter chosen last; `None` outside edit mode. The keys change it unless [`Self::chosen_look`] is one.
     pub fn edit_param(&self) -> Option<EditParam> {
         self.edit.session.as_ref().map(|session| session.param)
+    }
+
+    /// What the keys change; `None` outside edit mode.
+    pub fn key_value(&self) -> Option<KeyValue> {
+        self.edit.session.as_ref().map(Session::key_value)
+    }
+
+    /// [`Self::edit_param`] while the keys change it: the row a panel marks.
+    pub fn chosen_param(&self) -> Option<EditParam> {
+        match self.key_value()? {
+            KeyValue::Param(param) => Some(param),
+            KeyValue::Look(_) => None,
+        }
+    }
+
+    /// The grading, grain or perspective slider the keys change.
+    pub fn chosen_look(&self) -> Option<LookField> {
+        self.edit.session.as_ref()?.look
     }
 
     /// The tab of the colour mix; hue outside edit mode.
@@ -715,12 +754,9 @@ impl MainViewModel {
     pub(super) fn edit_panel_model(&self) -> Option<EditPanelModel> {
         let session = self.edit.session.as_ref()?;
         let recipe = &session.handle.as_ref()?.recipe;
-        let chosen = session.param;
+        let chosen = session.key_value();
         let classic = !self.workspace_layout_on();
-        let listed: Vec<EditParam> = EditParam::ALL
-            .into_iter()
-            .filter(|param| param.listed(classic))
-            .collect();
+        let listed = KeyValue::walk(classic);
         let start = first_overlay_row(&listed, chosen);
         Some(self.with_ctx(|ctx| {
             let code = ctx.texts.code();
@@ -730,13 +766,27 @@ impl MainViewModel {
                     .into_iter()
                     .skip(start)
                     .take(ROW_IDS.len())
-                    .map(|param| {
-                        let value = param.value(recipe);
-                        let row = match points_percent(param, recipe) {
-                            Some(percent) => curve_texts::text_for(code, CurveText::PointsRow { percent }),
-                            None => text_for(code, FeatureText::EditPanelRow { param, value }),
+                    .map(|shown| {
+                        let row = match shown {
+                            KeyValue::Param(param) => match points_percent(param, recipe) {
+                                Some(percent) => curve_texts::text_for(code, CurveText::PointsRow { percent }),
+                                None => text_for(
+                                    code,
+                                    FeatureText::EditPanelRow {
+                                        param,
+                                        value: param.value(recipe),
+                                    },
+                                ),
+                            },
+                            KeyValue::Look(field) => look_texts::text_for(
+                                code,
+                                LookText::Named {
+                                    field,
+                                    value: field.value(recipe),
+                                },
+                            ),
                         };
-                        if param == chosen { format!("▸ {row}") } else { row }
+                        if shown == chosen { format!("▸ {row}") } else { row }
                     })
                     .collect(),
             }
@@ -787,34 +837,40 @@ impl MainViewModel {
         result
     }
 
-    /// Chooses the parameter above (`delta` below zero) or below.
+    /// Chooses the value above (`delta` below zero) or below.
     pub fn edit_select(&mut self, delta: i32) -> ChangeSet {
         let classic = !self.workspace_layout_on();
-        self.select_param(|param| param.neighbour_listed(delta, classic))
+        self.select_value(|value| value.neighbour(delta, classic))
     }
 
-    /// Chooses the first parameter of the group above (`delta` below zero) or below.
+    /// Chooses the first value of the group above (`delta` below zero) or below.
     pub fn edit_select_group(&mut self, delta: i32) -> ChangeSet {
         let classic = !self.workspace_layout_on();
-        self.select_param(|param| param.neighbour_group_listed(delta, classic))
+        self.select_value(|value| value.neighbour_group(delta, classic))
     }
 
-    fn select_param(&mut self, to: impl FnOnce(EditParam) -> EditParam) -> ChangeSet {
+    fn select_value(&mut self, to: impl FnOnce(KeyValue) -> KeyValue) -> ChangeSet {
         let Some(session) = self.edit.session.as_mut().filter(|session| session.handle.is_some()) else {
             return ChangeSet::default();
         };
-        let param = to(session.param);
-        session.set_param(param);
+        let before = session.key_value();
+        let value = to(before);
+        session.set_key_value(value);
         // A held slider of another tab has left the screen.
-        let hidden = session
-            .drag
-            .as_ref()
-            .is_some_and(|drag| matches!(drag.held, Held::Param(EditParam::Mix(axis, _)) if axis != session.mix_axis));
+        let hidden = session.drag.as_ref().is_some_and(|drag| match drag.held {
+            Held::Param(EditParam::Mix(axis, _)) => axis != session.mix_axis,
+            Held::Look(LookField::Grade(range, _)) => range != session.grade_tab,
+            _ => false,
+        });
         let mut result = if hidden {
             self.interrupt_drag()
         } else {
             ChangeSet::default()
         };
+        // The grading tab and the marked row are no parameter: the panels are read again.
+        if matches!(before, KeyValue::Look(_)) || matches!(value, KeyValue::Look(_)) {
+            result.merge(self.crop_changed());
+        }
         result.merge(self.show_edit_status());
         result
     }
@@ -833,9 +889,14 @@ impl MainViewModel {
         result
     }
 
-    /// One step of the chosen parameter.
+    /// One step of the chosen value.
     pub fn edit_adjust(&mut self, delta: i32, large: bool) -> ChangeSet {
-        self.change_edit(Gesture::Step, |param, recipe| param.stepped(recipe, delta, large))
+        match self.chosen_look() {
+            Some(field) => self.change_held(Gesture::Step, Held::Look(field), move |_, recipe| {
+                field.stepped(recipe, delta, large)
+            }),
+            None => self.change_edit(Gesture::Step, |param, recipe| param.stepped(recipe, delta, large)),
+        }
     }
 
     /// Neither layout lists every value. Called on the change to one (`classic` or the workspace), so that the value the
@@ -845,7 +906,7 @@ impl MainViewModel {
             .edit
             .session
             .as_mut()
-            .filter(|session| !session.param.listed(classic))
+            .filter(|session| !KeyValue::walk(classic).contains(&session.key_value()))
         else {
             return ChangeSet::default();
         };
@@ -866,13 +927,18 @@ impl MainViewModel {
         } else {
             ChangeSet::default()
         };
-        result.merge(self.change_edit(Gesture::Step, move |param, recipe| {
-            if all {
-                reset_recipe(recipe, keeps_masks)
-            } else {
-                param.cleared(recipe)
-            }
-        }));
+        match self.chosen_look().filter(|_| !all) {
+            Some(field) => result.merge(self.change_held(Gesture::Step, Held::Look(field), move |_, recipe| {
+                field.set_to(recipe, field.neutral())
+            })),
+            None => result.merge(self.change_edit(Gesture::Step, move |param, recipe| {
+                if all {
+                    reset_recipe(recipe, keeps_masks)
+                } else {
+                    param.cleared(recipe)
+                }
+            })),
+        }
         result
     }
 
@@ -1000,10 +1066,7 @@ impl MainViewModel {
 
     /// Resets every value, the crop included, as one step (the reset button).
     pub fn edit_reset_all(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
-        let Some(param) = self.edit_param() else {
-            return ChangeSet::default();
-        };
-        if !self.choose_param(photo, folder_epoch, param) {
+        if !self.takes_commands_for(photo, folder_epoch) {
             return ChangeSet::default();
         }
         let keeps_masks = !self.workspace_layout_on();
@@ -1015,10 +1078,7 @@ impl MainViewModel {
     /// Turns the photo by `turns` quarter turns clockwise, as one step; refused like [`Self::edit_drag`]. The chosen
     /// parameter stays.
     pub fn edit_turn(&mut self, photo: &str, folder_epoch: i64, turns: i32) -> ChangeSet {
-        let Some(param) = self.edit_param() else {
-            return ChangeSet::default();
-        };
-        if !self.choose_param(photo, folder_epoch, param) {
+        if !self.takes_commands_for(photo, folder_epoch) {
             return ChangeSet::default();
         }
         self.change_edit(Gesture::Step, move |_, mut recipe| {
@@ -1439,6 +1499,10 @@ impl MainViewModel {
         };
         if let Some(session) = self.edit.session.as_mut() {
             session.grade_tab = range;
+            // The chosen value follows to the tab, as with the colour mix.
+            if let Some(LookField::Grade(_, axis)) = session.look {
+                session.look = Some(LookField::Grade(range, axis));
+            }
         }
         result.merge(self.crop_changed());
         result
@@ -1449,9 +1513,24 @@ impl MainViewModel {
         if !self.takes_commands_for(photo, folder_epoch) {
             return ChangeSet::default();
         }
+        self.choose_look(field);
         self.change_held(Gesture::Step, Held::Look(field), move |_, recipe| {
             field.set_to(recipe, value)
         })
+    }
+
+    /// The pointer used the slider of `field`: the keys change it now, as with a slider of a parameter. Calibration is
+    /// not walked by the keys and leaves the choice as it is.
+    fn choose_look(&mut self, field: LookField) {
+        if !KeyValue::walk(false).contains(&KeyValue::Look(field)) {
+            return;
+        }
+        if let Some(session) = self.edit.session.as_mut()
+            && session.look != Some(field)
+        {
+            session.set_key_value(KeyValue::Look(field));
+            self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        }
     }
 
     /// A colour grading or grain slider is dragged to `value`; [`Self::edit_drag_end`] ends it.
@@ -1459,6 +1538,7 @@ impl MainViewModel {
         if !self.takes_commands_for(photo, folder_epoch) {
             return ChangeSet::default();
         }
+        self.choose_look(field);
         let gesture = self.drag_gesture();
         self.change_held(gesture, Held::Look(field), move |_, recipe| field.set_to(recipe, value))
     }
@@ -2034,6 +2114,10 @@ impl MainViewModel {
         let Some(session) = self.edit.session.as_mut() else {
             return false;
         };
+        // The mark leaves the slider row.
+        if session.look.is_some() {
+            self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        }
         session.set_param(param);
         true
     }
@@ -2530,6 +2614,7 @@ impl MainViewModel {
         let mut session = Session {
             photo,
             param,
+            look: None,
             mix_axis,
             grade_tab: GradeRange::default(),
             curve_channel: CurveChannel::All,
@@ -2626,7 +2711,11 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let masking = session.masking.is_some();
-        let points = points_percent(session.param, &handle.recipe);
+        let points = points_percent(session.param, &handle.recipe).filter(|_| session.look.is_none());
+        let look = session.look.map(|field| LookText::EditStatus {
+            field,
+            value: field.value(&handle.recipe),
+        });
         let text = FeatureText::EditValue {
             param: session.param,
             value: session.param.value(&handle.recipe),
@@ -2661,9 +2750,10 @@ impl MainViewModel {
         }
         let text = self.with_ctx(|ctx| {
             let code = ctx.texts.code();
-            match points {
-                Some(percent) => curve_texts::text_for(code, CurveText::PointsStatus { percent }),
-                None => text_for(code, text),
+            match (look, points) {
+                (Some(look), _) => look_texts::text_for(code, look),
+                (None, Some(percent)) => curve_texts::text_for(code, CurveText::PointsStatus { percent }),
+                (None, None) => text_for(code, text),
             }
         });
         self.set_edit_status(text)
@@ -2735,11 +2825,13 @@ impl MainViewModel {
         let (photo, param, mix_axis) = (shown.to_owned(), session.param, session.mix_axis);
         let curve_channel = session.curve_channel;
         let grade_tab = session.grade_tab;
+        let look = session.look;
         let mut result = self.leave_edit_mode();
         result.merge(self.open_edit_session(photo, param, mix_axis));
         if let Some(session) = self.edit.session.as_mut() {
             session.curve_channel = curve_channel;
             session.grade_tab = grade_tab;
+            session.look = look;
         }
         result
     }

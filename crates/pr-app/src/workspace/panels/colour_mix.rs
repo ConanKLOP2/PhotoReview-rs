@@ -58,7 +58,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         edited: TABS.map(|(tab, _)| params(tab).any(|param| param.value(&recipe) != 0)),
         rows,
         sliders,
-        chosen: vm.edit_param(),
+        chosen: vm.chosen_param(),
         target: Some(target),
     }
 }

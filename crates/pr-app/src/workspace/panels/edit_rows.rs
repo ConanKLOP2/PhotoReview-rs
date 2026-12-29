@@ -87,7 +87,7 @@ pub(super) fn rows_of(
     recipe: &EditRecipe,
     params: impl Iterator<Item = EditParam>,
 ) -> (Vec<String>, Vec<SliderRow>) {
-    let chosen = vm.edit_param();
+    let chosen = vm.chosen_param();
     vm.with_ctx(|ctx| {
         params
             .map(|param| {

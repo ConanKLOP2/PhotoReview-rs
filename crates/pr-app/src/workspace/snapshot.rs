@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use pr_core::settings::workspace_settings::LayoutChoice;
 
 use crate::input::primitives::{PointD, RectD, SizeD};
-use crate::viewmodels::edit::EditParam;
+use crate::viewmodels::edit::{EditParam, KeyValue, LookField};
 use crate::viewmodels::main::{MainViewModel, Revisions};
+use crate::workspace::panels::look_rows::LookRow;
 
 use super::builder::{Built, GROUP_CROP, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, PanelBuilder, PanelUi};
 use super::frame::{FrameInfo, build_scene_in};
@@ -132,7 +133,7 @@ struct Composer<'a> {
     cache: &'a PanelCache,
     language: &'a str,
     /// The chosen parameter of [`FrameInfo`], which may be newer than the snapshots.
-    edit_param: Option<EditParam>,
+    edit_param: Option<KeyValue>,
     view: WorkspaceView,
     out: Composed,
 }
@@ -155,14 +156,31 @@ impl Composer<'_> {
     /// move the column under the pointer.
     fn may_reveal(&self, kind: PanelKind) -> bool {
         match self.cache.get(kind) {
-            Some(PanelSnapshot::Develop(snapshot)) => snapshot.chosen == self.edit_param,
-            Some(PanelSnapshot::ColourMix(snapshot)) => snapshot.chosen == self.edit_param,
-            Some(PanelSnapshot::Sharpness(snapshot)) => snapshot.chosen == self.edit_param,
-            Some(PanelSnapshot::Effects(snapshot)) => snapshot.chosen == self.edit_param,
-            Some(PanelSnapshot::Lens(snapshot)) => snapshot.chosen == self.edit_param,
-            Some(PanelSnapshot::Geometry(snapshot)) => snapshot.chosen == self.edit_param,
+            Some(PanelSnapshot::Develop(snapshot)) => self.is_chosen(snapshot.chosen),
+            Some(PanelSnapshot::ColourMix(snapshot)) => self.is_chosen(snapshot.chosen),
+            Some(PanelSnapshot::Sharpness(snapshot)) => self.is_chosen(snapshot.chosen),
+            Some(PanelSnapshot::Effects(snapshot)) => match look_chosen(&snapshot.grain) {
+                Some(field) => self.edit_param == Some(KeyValue::Look(field)),
+                None => self.is_chosen(snapshot.chosen),
+            },
+            Some(PanelSnapshot::Grading(snapshot)) => self.looks_current(&snapshot.rows),
+            Some(PanelSnapshot::Perspective(snapshot)) => self.looks_current(&snapshot.rows),
+            Some(PanelSnapshot::Lens(snapshot)) => self.is_chosen(snapshot.chosen),
+            Some(PanelSnapshot::Geometry(snapshot)) => self.is_chosen(snapshot.chosen),
             _ => true,
         }
+    }
+
+    /// `chosen`, the parameter a snapshot marks, is still the choice. Without one there is no row to bring into view.
+    fn is_chosen(&self, chosen: Option<EditParam>) -> bool {
+        match chosen {
+            Some(param) => self.edit_param == Some(KeyValue::Param(param)),
+            None => self.edit_param.is_none(),
+        }
+    }
+
+    fn looks_current(&self, rows: &[LookRow]) -> bool {
+        look_chosen(rows).is_none_or(|field| self.edit_param == Some(KeyValue::Look(field)))
     }
 
     fn add(&mut self, built: Built) {
@@ -271,6 +289,10 @@ impl Composer<'_> {
             _ => self.add(built),
         }
     }
+}
+
+fn look_chosen(rows: &[LookRow]) -> Option<LookField> {
+    rows.iter().find(|row| row.chosen).map(|row| row.field)
 }
 
 /// The edit overlay is not needed: the right column of Develop is on screen, with the values as its rows and the status

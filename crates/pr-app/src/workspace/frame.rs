@@ -6,7 +6,7 @@ use pr_core::settings::workspace_settings::LayoutChoice;
 use crate::input::primitives::{RectD, SizeD};
 use crate::input::review_command::PanelToggle;
 use crate::localization::workspace_texts::{self, WorkspaceText};
-use crate::viewmodels::edit::EditParam;
+use crate::viewmodels::edit::KeyValue;
 
 use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use super::scene::{IconKind, ItemKind, Scene, SceneItem, WidgetId};
@@ -62,7 +62,7 @@ pub struct FrameInfo {
     /// The guided upright tool is open: the photo takes the press.
     pub guiding: bool,
     /// The parameter the edit keys change; `None` outside edit mode.
-    pub edit_param: Option<EditParam>,
+    pub edit_param: Option<KeyValue>,
     /// The photo edit mode is on.
     pub edit_photo: Option<String>,
     /// The status line does not name the chosen value: it reads Before, or that the sensor development runs or failed.

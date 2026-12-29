@@ -40,7 +40,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     Snapshot {
         rows,
         sliders,
-        chosen: vm.edit_param(),
+        chosen: vm.chosen_param(),
         target: Some(target),
     }
 }

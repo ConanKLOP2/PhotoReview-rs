@@ -12,7 +12,7 @@ use pr_app::input::primitives::{PointD, PointerButton, RectD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::curve_texts::{self, CurveText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
-use pr_app::viewmodels::edit::EditParam;
+use pr_app::viewmodels::edit::{EditParam, KeyValue, LookField};
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::{
     Built, CHAR_WIDTH, GAP, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, LINE, PAD, PanelBuilder,
@@ -335,21 +335,29 @@ fn a_scroll_offset_survives_content_that_is_empty_for_a_moment() {
 /// The text and the slider of the chosen parameter are wholly inside their clip.
 pub(crate) fn chosen_row_on_screen(info: &FrameInfo, scene: &Scene) -> bool {
     const SLACK: f64 = 1e-9;
-    let Some(param) = info.edit_param else {
-        return false;
+    // As in `edit_rows` and `look_rows`: the low 8 bits of an id are the code; a parameter's text has 64 above its
+    // slider, a look slider is 160 and its text 192 plus its place.
+    let (owner, codes) = match info.edit_param {
+        Some(KeyValue::Param(param)) => {
+            let code = (0_u32..)
+                .zip(EditParam::ALL)
+                .find_map(|(code, other)| (other == param).then_some(code))
+                .expect("a parameter");
+            (edit_rows::panel_of(param).owner(), [code, 64 + code])
+        }
+        Some(KeyValue::Look(field)) => {
+            let at = (0_u32..)
+                .zip(LookField::ALL)
+                .find_map(|(at, other)| (other == field).then_some(at))
+                .expect("a slider");
+            (field.panel().owner(), [160 + at, 192 + at])
+        }
+        None => return false,
     };
-    let code = (0_u32..)
-        .zip(EditParam::ALL)
-        .find_map(|(code, other)| (other == param).then_some(code))
-        .expect("a parameter");
-    let owner = edit_rows::panel_of(param).owner();
-    // As in `edit_rows`: the low 8 bits of an id are the code, and a text has 64 above its slider.
     let mut rows = scene
         .items()
         .filter(|(item, _)| {
-            item.id.owner == owner
-                && item.id.index != HEADER_INDEX
-                && [code, 64 + code].contains(&(item.id.index & 0xFF))
+            item.id.owner == owner && item.id.index != HEADER_INDEX && codes.contains(&(item.id.index & 0xFF))
         })
         .peekable();
     rows.peek().is_some()
@@ -661,8 +669,8 @@ fn every_chosen_value_is_scrolled_into_view_at_each_size_and_language() {
     let sizes = [(320.0, 240.0), (960.0, 500.0), (1024.0, 720.0)];
     let mut uis: Vec<[PanelUi; 2]> = sizes.iter().map(|_| Default::default()).collect();
     // The workspace draws the tone curve: its three values are not walked.
-    for param in EditParam::ALL.into_iter().filter(|param| param.listed(false)) {
-        assert_eq!(env.vm.edit_param(), Some(param));
+    for value in KeyValue::walk(false) {
+        assert_eq!(env.vm.key_value(), Some(value));
         for (&(width, height), pair) in sizes.iter().zip(&mut uis) {
             for (language, ui) in ["en", "vi"].into_iter().zip(pair) {
                 let client = size(width, height);
@@ -673,7 +681,7 @@ fn every_chosen_value_is_scrolled_into_view_at_each_size_and_language() {
                 assert_eq!(
                     chosen_row_on_screen(&info, &composed.scene),
                     width > 320.0,
-                    "{param:?} {width}x{height} {language}"
+                    "{value:?} {width}x{height} {language}"
                 );
             }
         }

@@ -8,14 +8,14 @@ use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::input::key_id::KeyId;
-use pr_app::input::primitives::{KeyModifiers, PointD, RectD};
+use pr_app::input::primitives::{KeyModifiers, PointD, PointerButton, RectD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::ShortcutRouter;
 use pr_app::localization::curve_texts::{self, CurveText};
 use pr_app::viewmodels::edit::{CurveChannel, CurvePoint, EditParam};
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::PanelBuilder;
-use pr_app::workspace::interact::Outcome;
+use pr_app::workspace::interact::{Outcome, PointerEvent, PointerMachine};
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, curve};
 use pr_app::workspace::scene::{ItemKind, Scene, SceneItem};
 use pr_core::edit::recipe::{Curves, DevelopTone, EditRecipe, PointCurve};
@@ -638,7 +638,7 @@ fn the_items_lie_inside_the_panel_apart_from_each_other() {
         }
         let graph = graph(&snapshot(&env));
         assert_eq!((graph.rect.width, graph.rect.height), (220.0, 220.0));
-        assert!(graph.kind.is_interactive() && graph.kind.drags() && !graph.kind.takes_double_click());
+        assert!(graph.kind.is_interactive() && graph.kind.drags() && graph.kind.takes_double_click());
     }
 }
 
@@ -760,4 +760,83 @@ fn a_step_that_changes_nothing_still_redraws_the_graph_without_the_mark() {
     assert!(changes.metadata && changes.workspace, "{changes:?}");
     assert_eq!(env.vm.curve_selection(), None);
     assert_eq!(recipe(&env), limit);
+}
+
+fn double_click(env: &mut MainEnv) {
+    let shown = snapshot(env);
+    let item = graph(&shown);
+    assert!(send(env, &shown, Outcome::DoubleClick(item.id), item.rect));
+}
+
+#[test]
+fn a_double_click_on_the_graph_resets_the_shown_channel_and_can_be_undone() {
+    let red = curve_of(&[(0, 0), (5000, 6000), (10_000, 10_000)]);
+    let start = recipe_with(
+        [40, 0, 0],
+        Curves {
+            red: red.clone(),
+            ..Curves::default()
+        },
+    );
+    let (mut env, _) = editing(start.clone());
+
+    double_click(&mut env);
+    let without_all = recipe_with(
+        [0; 3],
+        Curves {
+            red,
+            ..Curves::default()
+        },
+    );
+    assert_eq!(recipe(&env), without_all, "the other channel stays");
+    assert_eq!(steps(&env), Some((2, 1)));
+    env.vm.edit_undo();
+    assert_eq!(recipe(&env), start);
+
+    // Nothing to reset: no step of its own.
+    env.vm.edit_redo();
+    double_click(&mut env);
+    assert_eq!(steps(&env), Some((2, 1)));
+}
+
+#[test]
+fn a_double_click_during_before_leaves_the_curve() {
+    let (mut env, _) = editing(older());
+    env.vm.toggle_before_after();
+    settle(&mut env);
+    double_click(&mut env);
+    assert_eq!(recipe(&env), older());
+    assert_eq!(steps(&env), None);
+}
+
+/// The two clicks of a double click as the window reports them: the first one adds a point, the second resets.
+#[test]
+fn the_pointer_machine_makes_a_double_click_of_two_presses_on_the_graph() {
+    let (mut env, _) = editing(EditRecipe::default());
+    let mut machine = PointerMachine::default();
+    for clicks in [1, 2] {
+        let shown = snapshot(&env);
+        let item = graph(&shown);
+        let at = place(&item, (2500, 7500));
+        let mut scene = Scene::default();
+        scene.push(item.clone());
+        let down = PointerEvent::Down {
+            button: PointerButton::Left,
+            clicks,
+            ctrl: false,
+            shift: false,
+        };
+        let pressed = machine.handle(&scene, down, at);
+        if clicks == 1 {
+            let released = machine.handle(&scene, PointerEvent::Up, at);
+            assert!(send(&mut env, &shown, released, item.rect));
+            assert_eq!(state(&env).points.len(), 3);
+        } else {
+            assert_eq!(pressed, Outcome::DoubleClick(item.id));
+            assert!(send(&mut env, &shown, pressed, item.rect));
+        }
+    }
+    assert_eq!(recipe(&env), EditRecipe::default());
+    // The point of the first click keeps its step, as the value of a first click on a slider does.
+    assert_eq!(steps(&env), Some((3, 2)));
 }

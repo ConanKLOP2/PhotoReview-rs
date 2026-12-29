@@ -54,7 +54,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     Snapshot {
         rows,
         sliders,
-        chosen: vm.edit_param(),
+        chosen: vm.chosen_param(),
         grain: look_rows::rows(vm, &recipe, &GRAIN),
         target: Some(target),
     }
@@ -104,6 +104,6 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
 pub fn keep_scroll(ui: &mut PanelUi, vm: &MainViewModel, action: &Action) {
     match action {
         Action::Vignette(action) => develop::keep_scroll(ui, vm, action),
-        Action::Grain { .. } => look_rows::keep_scroll(ui),
+        Action::Grain { .. } => look_rows::keep_scroll(ui, vm),
     }
 }
