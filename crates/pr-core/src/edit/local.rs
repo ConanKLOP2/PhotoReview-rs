@@ -21,10 +21,10 @@
 //! `v` is the smallest version the content needs: 1 linear and radial masks, 2 spots, 3 brush, 4 a mask that changes
 //! sharpness, noise or local contrast (`sharpness`, `noise`, `clarity` in its `tone`), 5 a mask with a `range` or
 //! the shape `{"type": "all"}`, 6 a mask of the shape `picture` or a removal, 7 more than 64 spots, 8 a mask that changes
-//! surface detail (`texture` in its `tone`), 9 a removal made for a camera profile (`camera_profile` in its `raw`). A
-//! build reads nothing
-//! above [`NEWEST_LOCALS_VERSION`], which rises only together with the code that draws the content. Another version, key
-//! or type, or more than a limit, makes the whole object [`Unreadable`]: nothing is ever left out of it. A number out of
+//! surface detail (`texture` in its `tone`), 9 a removal made for a camera profile (`camera_profile` in its `raw`), 10 a
+//! removal made at a sensor rendering above 0 (`rendering`, `base` in its `raw`). A build reads nothing above
+//! [`NEWEST_LOCALS_VERSION`], which rises only together with the code that draws the content. Another version, key or
+//! type, or more than a limit, makes the whole object [`Unreadable`]: nothing is ever left out of it. A number out of
 //! its range is clamped.
 //!
 //! A mask may have a `range`, which narrows it by the brightness or the colour of the photo (colours as
@@ -59,7 +59,7 @@ use super::recipe::{AI_NOISE_STRENGTH_MAX, EXPOSURE_LIMIT, RawRecipe, SLIDER_LIM
 use super::store::{Fingerprint, hex, unhex};
 
 /// The newest version of the stored form this build draws, so reads and writes.
-pub const NEWEST_LOCALS_VERSION: u32 = 9;
+pub const NEWEST_LOCALS_VERSION: u32 = 10;
 const VERSION_SPOTS: u32 = 2;
 const VERSION_BRUSH: u32 = 3;
 const VERSION_DETAIL: u32 = 4;
@@ -68,6 +68,8 @@ const VERSION_PICTURES: u32 = 6;
 const VERSION_MANY_SPOTS: u32 = 7;
 const VERSION_MASK_TEXTURE: u32 = 8;
 const VERSION_CAMERA_PROFILE: u32 = 9;
+/// A removal whose sensor values have a rendering.
+const VERSION_RAW_RENDERING: u32 = 10;
 /// Most spots a form below [`VERSION_MANY_SPOTS`] holds.
 const FEW_SPOTS: usize = 64;
 
@@ -125,6 +127,9 @@ const NOISE: &str = "noise";
 const RAW_KEYS: [&str; 6] = ["source", "exposure", "temperature", "tint", "recovery", "profile"];
 /// Of the sensor values of a removal, written only when there is one.
 const CAMERA_PROFILE: &str = "camera_profile";
+/// Of the sensor values of a removal, written only when the rendering is not the plain one.
+const RENDERING: &str = "rendering";
+const BASE_EXPOSURE: &str = "base";
 const ON: &str = "on";
 const INVERT: &str = "invert";
 const SHAPE: &str = "shape";
@@ -578,7 +583,9 @@ impl Locals {
 
     /// The smallest version that can hold the content.
     pub fn needed_version(&self) -> u32 {
-        if self
+        if self.removals.iter().any(|removal| removal.raw.clamped().rendering > 0) {
+            VERSION_RAW_RENDERING
+        } else if self
             .removals
             .iter()
             .any(|removal| removal.raw.clamped().camera_profile.is_some())
@@ -800,6 +807,12 @@ fn write_removal(removal: &Removal) -> Value {
         if let Some(key) = raw.camera_profile {
             fields.insert(CAMERA_PROFILE.to_owned(), key.to_hex().into());
         }
+        if raw.rendering > 0 {
+            fields.insert(RENDERING.to_owned(), raw.rendering.into());
+        }
+        if let Some(base) = raw.base_exposure {
+            fields.insert(BASE_EXPOSURE.to_owned(), base.into());
+        }
         value[RAW] = Value::Object(fields);
     }
     if let Some(of) = removal.made.of {
@@ -985,12 +998,22 @@ fn read_picture(value: &Value) -> Option<Picture> {
 }
 
 fn read_raw(value: &Value) -> Option<RawRecipe> {
-    let allowed: Vec<&str> = RAW_KEYS.iter().copied().chain([CAMERA_PROFILE]).collect();
+    let allowed: Vec<&str> = RAW_KEYS
+        .iter()
+        .copied()
+        .chain([CAMERA_PROFILE, RENDERING, BASE_EXPOSURE])
+        .collect();
     let fields = object(value, &allowed)?;
     let camera_profile = match fields.get(CAMERA_PROFILE) {
         None => None,
         Some(_) => Some(read_blob_key(fields, CAMERA_PROFILE)?),
     };
+    let optional = |key: &str| match fields.get(key) {
+        None => Some(None),
+        Some(_) => integer(fields, key, i32::MIN, i32::MAX).map(Some),
+    };
+    let rendering = optional(RENDERING)?.unwrap_or(0);
+    let base_exposure = optional(BASE_EXPOSURE)?;
     let mut values = [0; 6];
     for (value, key) in values.iter_mut().zip(RAW_KEYS) {
         *value = integer(fields, key, i32::MIN, i32::MAX)?;
@@ -1005,6 +1028,8 @@ fn read_raw(value: &Value) -> Option<RawRecipe> {
             recovery,
             profile,
             camera_profile,
+            rendering,
+            base_exposure,
         }
         .clamped(),
     )

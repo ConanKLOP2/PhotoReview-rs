@@ -97,6 +97,19 @@ impl EditHistory {
         }
     }
 
+    /// The camera match of `photo` was measured: every state that waited for it holds it, so that no step loses it.
+    pub fn fill_camera_match(&mut self, photo: &str, of: Fingerprint, found: i32) {
+        let Some(entry) = self.photos.get_mut(&ignore_case_key(photo)) else {
+            return;
+        };
+        if entry.of != of {
+            return;
+        }
+        for state in entry.states.iter_mut().filter(|state| state.raw.needs_camera_match()) {
+            state.raw.base_exposure = Some(found);
+        }
+    }
+
     /// The next notch of the wheel begins a step of its own.
     pub fn end_notches(&mut self) {
         for entry in self.photos.values_mut() {

@@ -140,7 +140,8 @@ pub fn placed_settings(recipe: &EditRecipe, frame: Option<&Frame>) -> (ToneSetti
     };
     let settings = ToneSettings {
         placed,
-        // Both are clamped and the first is 0 without a sensor development, so the sum is at most 500.
+        // Both are clamped and the first is 0 without a sensor development, so the sum is at most 500. The camera match
+        // (`raw.base_exposure`) is not added: Lightroom brightens a RAW by itself.
         exposure: recipe.exposure.saturating_add(raw.exposure),
         contrast: recipe.contrast,
         highlights: develop.highlights,

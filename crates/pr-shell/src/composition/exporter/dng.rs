@@ -19,7 +19,9 @@ use pr_platform_win::wic::export::ExportContent;
 use pr_platform_win::wic::export_dng::{DngContent, DngSpec};
 use pr_platform_win::wic::export_exif::ExportExif;
 
-use super::{WicJpegExporter, check, export_failure, look_of, process_failure, render_failure, sensor_profile};
+use super::{
+    WicJpegExporter, check, export_failure, look_of, matched, process_failure, render_failure, sensor_profile,
+};
 
 /// The name readers know the colours of the samples by. Not that of the camera: the samples are no longer its own.
 const CAMERA_MODEL: &str = "PhotoReviewRs linear sRGB";
@@ -137,6 +139,8 @@ impl WicJpegExporter {
         check(cancel)?;
         let sidecar = self.sidecar_texts(path)?;
         let (linear, decode, image, _) = self.decode_sensor(path, look.noise, false, cancel)?;
+        let matched = matched(linear, &decode, &image, look);
+        let look = &matched;
         let profile = sensor_profile(linear, &decode, &image, &look.raw)?;
         // Without sensor development `look.raw` is neutral.
         let base = make_base(&image, &look.raw, i64::MAX).map_err(process_failure)?;

@@ -495,10 +495,13 @@ fn a_profiled_base_of_an_srgb_camera_equals_the_base_without_a_profile() {
         make: "Maker".to_owned(),
         model: "Model 1".to_owned(),
     };
+    // A camera match goes through the same shoulder on both paths.
     let recipe = RawRecipe {
         source: 1,
         exposure: 50,
         temperature: 20,
+        rendering: 1,
+        base_exposure: Some(120),
         ..RawRecipe::default()
     };
     let image = LinearImage {

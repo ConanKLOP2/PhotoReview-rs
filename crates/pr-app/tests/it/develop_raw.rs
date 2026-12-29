@@ -4,7 +4,7 @@
 use crate::support;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -92,6 +92,9 @@ struct Linear {
     gate: Mutex<Option<Arc<Gate>>>,
     /// What the file says about its lens profile.
     profile: Mutex<ProfileState>,
+    /// The camera match of the file, and how often it was measured.
+    camera_match: AtomicI32,
+    matches: AtomicUsize,
 }
 
 impl Linear {
@@ -132,6 +135,11 @@ impl LinearRawDecoder for Linear {
 
     fn lens_profile(&self, _request: &DecodeRequest, _width: i32, _height: i32) -> ProfileState {
         lock(&self.profile).clone()
+    }
+
+    fn camera_exposure(&self, _request: &DecodeRequest, _image: &LinearImage) -> Option<i32> {
+        self.matches.fetch_add(1, Ordering::SeqCst);
+        Some(self.camera_match.load(Ordering::SeqCst))
     }
 }
 
@@ -362,6 +370,45 @@ fn the_preview_stays_with_a_mark_until_the_sensor_base_replaces_it() {
     assert_eq!(rig.state(), None);
     assert!(!rig.env.vm.workspace_frame_info().value_unnamed);
     assert_eq!(rig.decodes(), 1);
+}
+
+#[test]
+fn the_camera_match_is_measured_once_and_stored_with_the_edit() {
+    let mut rig = Rig::editing(&["a.cr3"], None);
+    rig.linear.camera_match.store(166, Ordering::SeqCst);
+
+    rig.toggle();
+    rig.settle();
+    let (photo, folder) = rig.target();
+    rig.env.vm.raw_set(&photo, folder, RawField::Exposure, 100);
+    rig.settle();
+
+    let raw = rig.env.vm.edit_recipe().expect("recipe").raw;
+    assert_eq!((raw.rendering, raw.base_exposure), (1, Some(166)));
+    assert_eq!(
+        lock(&rig.store.recipes).get("a.cr3").map(|recipe| recipe.raw),
+        Some(raw)
+    );
+    assert_eq!(rig.linear.matches.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.decodes(), 1);
+
+    // A step back to the switch keeps the match.
+    rig.env.vm.edit_undo();
+    rig.settle();
+    let raw = rig.env.vm.edit_recipe().expect("recipe").raw;
+    assert_eq!((raw.exposure, raw.base_exposure), (0, Some(166)));
+    assert_eq!(rig.linear.matches.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_stored_development_without_a_rendering_is_not_measured() {
+    let mut rig = Rig::new(&["a.cr3"], None, &[("a.cr3", from_sensor())]);
+    rig.linear.camera_match.store(166, Ordering::SeqCst);
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+
+    assert_eq!(rig.env.vm.edit_recipe().expect("recipe").raw, from_sensor().raw);
+    assert_eq!(rig.linear.matches.load(Ordering::SeqCst), 0);
 }
 
 #[test]

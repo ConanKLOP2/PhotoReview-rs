@@ -25,7 +25,7 @@ use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
 use pr_imaging::develop::auto::{AutoTone, SAMPLE_LONG_SIDE, auto_tone};
 use pr_imaging::develop::raw_base::{make_base, make_profiled_base};
-use pr_imaging::raw_linear::{Denoise, HighlightMode, load_camera_profile};
+use pr_imaging::raw_linear::{Denoise, HighlightMode, fill_camera_match, load_camera_profile};
 use pr_imaging::service::PreviewImageService;
 
 use super::edit::{with_auto_tone, with_grain_seed};
@@ -211,12 +211,16 @@ fn measure(
                 .decoder
                 .decode_camera(&request, HighlightMode::Blend, cancel)
                 .ok()?;
-            make_profiled_base(&image, &camera, &look.raw, &profile, SENSOR_PIXELS).ok()?
+            let mut raw = look.raw;
+            fill_camera_match(&*backend.decoder, &request, &image, &mut raw);
+            make_profiled_base(&image, &camera, &raw, &profile, SENSOR_PIXELS).ok()?
         } else {
             let mut image = backend
                 .decoder
                 .decode_linear(&request, HighlightMode::Blend, cancel)
                 .ok()?;
+            let mut raw = look.raw;
+            fill_camera_match(&*backend.decoder, &request, &image, &mut raw);
             if let Some(noise) = noise {
                 backend
                     .denoised
@@ -224,7 +228,7 @@ fn measure(
                     .mix(noise, &mut image, HighlightMode::Blend, cancel)
                     .ok()?;
             }
-            make_base(&image, &look.raw, SENSOR_PIXELS).ok()?
+            make_base(&image, &raw, SENSOR_PIXELS).ok()?
         };
         auto_tone(&base, look, cancel).ok()
     } else {
@@ -294,13 +298,20 @@ fn write_back(
         .map(|update| (update.target.path.as_str(), update))
         .collect();
     let targets: Vec<EditTarget> = updates.iter().map(|update| update.target.clone()).collect();
+    // A camera match measured after the write is no edit of the user: it does not stop the Undo, and it stays.
+    let measured = |mut recipe: EditRecipe, now: &EditRecipe| {
+        if recipe.raw.needs_camera_match() {
+            recipe.raw.base_exposure = now.raw.base_exposure;
+        }
+        recipe
+    };
     source
         .update_many(&targets, &|photo, now| {
             written
                 .get(photo.path.as_str())
                 // The store compares its values only: it never holds the masks.
-                .filter(|update| update.after.without_locals() == *now)
-                .map(|update| update.before.clone())
+                .filter(|update| measured(update.after.without_locals(), now) == *now)
+                .map(|update| measured(update.before.clone(), now))
         })
         .map(Some)
         .map_err(|error| error.to_string())

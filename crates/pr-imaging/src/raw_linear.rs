@@ -171,4 +171,25 @@ pub trait LinearRawDecoder: Send + Sync {
     fn lens_profile(&self, _request: &DecodeRequest, _width: i32, _height: i32) -> ProfileState {
         ProfileState::None
     }
+
+    /// The camera match of the file of `request`, whose sensor data is `image`
+    /// ([`camera_exposure`](crate::develop::camera_match::camera_exposure) against its largest embedded JPEG):
+    /// `Some(0)` without one; `None` on a failure that may pass (a busy file, no memory), so that it is measured again.
+    /// Reads the file and decodes the JPEG: call it on a worker only.
+    fn camera_exposure(&self, _request: &DecodeRequest, _image: &LinearImage) -> Option<i32> {
+        Some(0)
+    }
+}
+
+/// Measures the camera match `raw` still needs. `image` may be in the colours of the camera (a photo with a camera
+/// profile): its white balance keeps greys grey, so its luminance is close enough, and no second decode is made.
+pub fn fill_camera_match(
+    decoder: &dyn LinearRawDecoder,
+    request: &DecodeRequest,
+    image: &LinearImage,
+    raw: &mut pr_core::edit::recipe::RawRecipe,
+) {
+    if raw.needs_camera_match() {
+        raw.base_exposure = decoder.camera_exposure(request, image);
+    }
 }

@@ -1212,10 +1212,7 @@ impl MainViewModel {
             recipe.raw = if on {
                 RawRecipe::default()
             } else {
-                RawRecipe {
-                    source: 1,
-                    ..RawRecipe::default()
-                }
+                RawRecipe::switched_on()
             };
             recipe
         })
@@ -1363,10 +1360,7 @@ impl MainViewModel {
     pub(super) fn add_noise(&mut self, noise: AiNoise, develop: bool) -> ChangeSet {
         let change = move |mut recipe: EditRecipe| {
             if develop && !recipe.raw.is_on() {
-                recipe.raw = RawRecipe {
-                    source: 1,
-                    ..RawRecipe::default()
-                };
+                recipe.raw = RawRecipe::switched_on();
             }
             let mut named = noise.clone();
             // The strength is the user's: it may have moved while the job ran.
@@ -2153,6 +2147,45 @@ impl MainViewModel {
         // No save delay is left to end in the full render that the drag held back.
         if drag_ended {
             self.presenter.edit_settled();
+        }
+    }
+
+    /// A render measured the camera match of the photo in edit mode: the recipe holds it from now on. No history step
+    /// and no new render, as the picture on screen was made with it.
+    pub(super) fn adopt_camera_match(&mut self) -> ChangeSet {
+        if !self.deferred.is_empty() || self.batch_edit_running() {
+            return ChangeSet::default();
+        }
+        let Some(session) = self.edit.session.as_mut() else {
+            return ChangeSet::default();
+        };
+        let Some(handle) = session.handle.as_mut() else {
+            return ChangeSet::default();
+        };
+        if !handle.recipe.raw.needs_camera_match() {
+            return ChangeSet::default();
+        }
+        let Some(found) = self.presenter.camera_match(&session.photo) else {
+            return ChangeSet::default();
+        };
+        handle.recipe.raw.base_exposure = Some(found);
+        let dragging = session.drag.is_some();
+        if let Some(drag) = session.drag.as_mut()
+            && drag.start.raw.needs_camera_match()
+        {
+            drag.start.raw.base_exposure = Some(found);
+        }
+        session.dirty = true;
+        self.edit
+            .history
+            .fill_camera_match(&session.photo, handle.fingerprint, found);
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        if !dragging {
+            self.restart_edit_timer();
+        }
+        ChangeSet {
+            metadata: true,
+            ..ChangeSet::default()
         }
     }
 

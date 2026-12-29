@@ -49,7 +49,7 @@ use super::recipe::{
 /// The newest `process` this build reads. `ai_noise` (7) is read and kept but not rendered yet: no release may be made
 /// before view and export render it, or a stored strength would be shown and exported as noise without a warning. The
 /// same holds for `calibration` (8): no release may be made before view and export render it (K2).
-const NEWEST_PROCESS: u64 = 9;
+const NEWEST_PROCESS: u64 = 10;
 /// The `process` of a stored version with local adjustments. The builds before versions held them read 2 and would apply
 /// such a version with the adjustments the photo has.
 const VERSION_LOCALS_PROCESS: u64 = 3;
@@ -69,6 +69,8 @@ const AI_NOISE_PROCESS: u64 = 7;
 const CALIBRATION_PROCESS: u64 = 8;
 /// A build without camera profiles would show and export other colours.
 const CAMERA_PROFILE_PROCESS: u64 = 9;
+/// A build without [`RawRecipe::rendering`] would show and export the photo darker.
+const RAW_RENDERING_PROCESS: u64 = 10;
 
 const HIGHLIGHTS: &str = "highlights";
 const SHADOWS: &str = "shadows";
@@ -137,6 +139,9 @@ const RAW_EXPOSURE: &str = "raw_exposure";
 const RAW_TEMPERATURE: &str = "raw_temperature";
 const RAW_TINT: &str = "raw_tint";
 const RAW_RECOVERY: &str = "raw_recovery";
+const RAW_RENDERING: &str = "raw_rendering";
+/// Written whenever the camera match was measured, also as 0.
+const RAW_BASE: &str = "raw_base";
 const LENS_PROFILE: &str = "lens_profile";
 const CAMERA_PROFILE: &str = "camera_profile";
 const PROCESS: &str = "process";
@@ -159,7 +164,7 @@ const CALIBRATION_KEYS: [&str; 7] = [
     "blue_saturation",
     "shadow_tint",
 ];
-const KNOWN: [&str; 61] = [
+const KNOWN: [&str; 63] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -208,6 +213,8 @@ const KNOWN: [&str; 61] = [
     RAW_TEMPERATURE,
     RAW_TINT,
     RAW_RECOVERY,
+    RAW_RENDERING,
+    RAW_BASE,
     LENS_PROFILE,
     PROCESS,
     LOCALS,
@@ -324,6 +331,8 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
         recovery: value(RAW_RECOVERY)?,
         profile: value(LENS_PROFILE)?,
         camera_profile: read_camera_profile(fields)?,
+        rendering: value(RAW_RENDERING)?,
+        base_exposure: fields.get(RAW_BASE).map(integer).transpose()?,
     };
     Ok(DevelopSet {
         tone,
@@ -542,6 +551,7 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         (RAW_TEMPERATURE, raw.temperature),
         (RAW_TINT, raw.tint),
         (RAW_RECOVERY, raw.recovery),
+        (RAW_RENDERING, raw.rendering),
         (LENS_PROFILE, raw.profile),
     ] {
         if value == 0 {
@@ -590,6 +600,14 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
     }
     write_ai_noise(fields, ai_noise.as_deref());
     write_calibration(fields, tone.calibration);
+    match raw.base_exposure {
+        Some(base) => {
+            fields.insert(RAW_BASE.into(), base.into());
+        }
+        None => {
+            fields.remove(RAW_BASE);
+        }
+    }
     match raw.camera_profile {
         Some(key) => {
             fields.insert(CAMERA_PROFILE.into(), key.to_hex().into());
@@ -626,6 +644,7 @@ fn needed_process(set: &DevelopSet) -> u64 {
         (AiNoise::canonical(set.ai_noise.as_ref()).is_some(), AI_NOISE_PROCESS),
         (!set.tone.calibration.is_neutral(), CALIBRATION_PROCESS),
         (raw.camera_profile.is_some(), CAMERA_PROFILE_PROCESS),
+        (raw.rendering > 0, RAW_RENDERING_PROCESS),
     ]
     .into_iter()
     .filter_map(|(needed, process)| needed.then_some(process))
@@ -782,6 +801,8 @@ mod tests {
             recovery: 60,
             profile: 1,
             camera_profile: None,
+            rendering: 1,
+            base_exposure: Some(120),
         };
         DevelopSet {
             tone,
@@ -949,11 +970,11 @@ mod tests {
                 "dehaze": 34, "texture": -35, "grain": 53, "grain_size": -5, "grain_roughness": 6,
                 "grain_seed": 123456, "lens_distortion": -34, "lens_ca_red": 35, "lens_ca_blue": -36,
                 "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39, "lens_database": 1,
-                "raw_source": 1,
+                "raw_source": 1, "raw_rendering": 1, "raw_base": 120,
                 "raw_exposure": -150, "raw_temperature": 12, "raw_tint": -13, "raw_recovery": 60, "lens_profile": 1,
                 "persp_vertical": -1200, "persp_horizontal": 340, "persp_focal": 200, "persp_aspect": -40,
                 "persp_scale": 15, "persp_x": 7, "persp_y": -8,
-                "process": 6}"#,
+                "process": 10}"#,
         )
         .expect("json");
         assert_eq!(object, expected);
@@ -1192,7 +1213,7 @@ mod tests {
             json!({"curve": [1, 2, 3, 4]}),
             json!({"curve": [1, "2", 3]}),
             json!({"curve": 3}),
-            json!({"process": 10}),
+            json!({"process": 11}),
             json!({"process": "1"}),
             json!({"raw_source": "1"}),
             json!({"process": -1}),
@@ -1281,6 +1302,33 @@ mod tests {
             (raw.source, raw.exposure, raw.temperature, raw.recovery),
             (1, -300, 100, 0)
         );
+    }
+
+    #[test]
+    fn a_rendering_needs_process_ten_and_a_match_of_zero_is_kept() {
+        let mut set = DevelopSet {
+            raw: RawRecipe::switched_on(),
+            ..DevelopSet::default()
+        };
+        let pending = written(&set);
+        assert_eq!(
+            Value::Object(pending.clone()),
+            json!({"raw_source": 1, "raw_rendering": 1, "process": 10})
+        );
+        assert_eq!(read(&Value::Object(pending)).expect("readable"), set);
+        set.raw.base_exposure = Some(0);
+        let measured = written(&set);
+        assert_eq!(measured.get("raw_base"), Some(&json!(0)));
+        assert_eq!(read(&Value::Object(measured)).expect("readable"), set);
+    }
+
+    #[test]
+    fn a_stored_development_without_a_rendering_reads_as_the_plain_one() {
+        let raw = read(&json!({"raw_source": 1, "process": 3})).expect("readable").raw;
+        assert_eq!((raw.rendering, raw.base_exposure), (0, None));
+        assert!(!raw.needs_camera_match());
+        let wild = json!({"raw_source": 1, "raw_rendering": 1, "raw_base": 900, "process": 10});
+        assert_eq!(read(&wild).expect("readable").raw.base_exposure, Some(300));
     }
 
     #[test]

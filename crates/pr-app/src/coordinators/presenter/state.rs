@@ -931,6 +931,11 @@ impl ImagePresenter {
         self.develop.sensor_source(&self.clock)
     }
 
+    /// Rust-only: the camera match a render measured for `path`.
+    pub(crate) fn camera_match(&self, path: &str) -> Option<i32> {
+        self.develop.camera_match(path)
+    }
+
     /// Rust-only: see `DevelopLoader::retry_noise`.
     pub(crate) fn retry_noise(&mut self, path: &str, base: pr_core::edit::blob_store::BlobKey) -> bool {
         self.develop.retry_noise(path, base)

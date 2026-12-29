@@ -49,7 +49,7 @@ use pr_imaging::develop::{LensProfile, Look, ProfileState, RawRecipe, RenderScal
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use pr_imaging::raw_linear::{
     CAMERA_PROFILE_WITH_NOISE, CAMERA_SPACE_UNAVAILABLE_MESSAGE, CameraTag, Denoise, DenoisedError, DenoisedSource,
-    HighlightMode, LinearImage, LinearRawDecoder, load_camera_profile,
+    HighlightMode, LinearImage, LinearRawDecoder, fill_camera_match, load_camera_profile,
 };
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_imaging::watermark::{WatermarkRaster, stamp, stamp16};
@@ -346,6 +346,14 @@ fn base_failure(error: RawBaseError) -> ExportFailure {
     }
 }
 
+/// `look` with the camera match its sensor values still need, so that an export of a photo whose match was never stored
+/// is the picture the view shows.
+fn matched(linear: &dyn LinearRawDecoder, request: &DecodeRequest, image: &LinearImage, look: &Look) -> Look {
+    let mut look = look.clone();
+    fill_camera_match(linear, request, image, &mut look.raw);
+    look
+}
+
 /// The 8-bit base of the sensor data: with `profile` for data in the colours of the camera.
 fn base_of(
     image: &LinearImage,
@@ -623,11 +631,11 @@ impl WicJpegExporter {
         keep_file: bool,
         cancel: &CancelToken,
     ) -> Result<ReadPixels, ExportFailure> {
-        let recipe = &look.raw;
         let camera_profile = self.camera_profile_of(look)?;
         let (linear, request, image, tag) = self.decode_sensor(path, look.noise, camera_profile.is_some(), cancel)?;
-        let profile = sensor_profile(linear, &request, &image, recipe)?;
-        let base = base_of(&image, tag.as_ref(), recipe, camera_profile.as_ref())?;
+        let recipe = matched(linear, &request, &image, look).raw;
+        let profile = sensor_profile(linear, &request, &image, &recipe)?;
+        let base = base_of(&image, tag.as_ref(), &recipe, camera_profile.as_ref())?;
         drop(image);
         check(cancel)?;
         let bytes = if keep_file {
@@ -1002,7 +1010,9 @@ impl WicJpegExporter {
         check(cancel)?;
         let sidecar = self.sidecar_texts(path)?;
         let camera_profile = self.camera_profile_of(&request.edit)?;
-        let (_, _, image, tag) = self.decode_sensor(path, request.edit.noise, camera_profile.is_some(), cancel)?;
+        let (linear, decode, image, tag) =
+            self.decode_sensor(path, request.edit.noise, camera_profile.is_some(), cancel)?;
+        let look = matched(linear, &decode, &image, &request.edit);
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
         let exif = self.exif_of(path, &sidecar, &source)?;
@@ -1011,12 +1021,12 @@ impl WicJpegExporter {
         stage(ExportStage::Processing);
         check(cancel)?;
         let mut picture = match &camera_profile {
-            None => make_base16(image, &request.edit),
+            None => make_base16(image, &look),
             Some(profile) => {
                 let camera = tag
                     .as_ref()
                     .ok_or_else(|| ExportFailure::Decode(CAMERA_SPACE_UNAVAILABLE_MESSAGE.to_owned()))?;
-                make_profiled_base16(image, camera, &request.edit, profile)
+                make_profiled_base16(image, camera, &look, profile)
             }
         }
         .map_err(base_failure)?;

@@ -26,7 +26,7 @@ use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout}
 
 use super::RawRecipe;
 use super::lut::{srgb_to_linear, white_balance_stops};
-use super::raw_base::{decode, encode};
+use super::raw_base::{Shoulder, decode, encode};
 use super::render::{for_each_band, unpremultiply};
 
 /// The longest long side of a [`RangeMap`].
@@ -319,11 +319,19 @@ fn neutralise(bgr: &mut [u8], raw: RawRecipe) {
         return;
     }
     let exposure = f64::from(raw.exposure) / 100.0;
+    // The gain lies under the shoulder of a camera match, which stays in the map.
+    let shoulder = Shoulder::of_recipe(&raw);
     let tables = white_balance_stops(raw.temperature, raw.tint).map(|stop| {
         let gain = (exposure + stop).exp2();
         std::array::from_fn::<u8, 256, _>(|value| {
+            let shaped = value as f64 / 255.0;
+            let linear = decode(shoulder.map_or(shaped, |shoulder| shoulder.remove(shaped))) / gain;
+            let neutral = shoulder.map_or_else(
+                || encode(linear.min(1.0)),
+                |shoulder| shoulder.apply(encode(linear)).min(1.0),
+            );
             // In `0..=1`.
-            (encode((decode(value as f64 / 255.0) / gain).min(1.0)) * 255.0).round() as u8
+            (neutral * 255.0).round() as u8
         })
     });
     for pixel in bgr.chunks_exact_mut(CHANNELS) {

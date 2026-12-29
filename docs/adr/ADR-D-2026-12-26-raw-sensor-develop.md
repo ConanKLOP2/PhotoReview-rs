@@ -34,3 +34,14 @@ The estimate column is the admission estimate at the time of the run (16 B/px fo
 - Later sliders work on 8 bit; there is no Kelvin scale; an area clipped in all three colours stays grey until temperature or tint moves it.
 - Colours differ from the camera preview, and a distortion the camera corrected there comes back.
 - Tried with synthetic data only, never with a camera file.
+
+## Addendum 2026-12-29: brightness (rendering 1)
+
+The neutral base is a median 1.66 EV darker than the camera's embedded JPEG (9 real files, range +0.59 to +2.43), because white is the sensor saturation point and nothing is brightened.
+
+- `raw_rendering` 0 (and every stored recipe without it) renders as before, byte for byte. Switching sensor development on stores rendering 1, at `process` 10.
+- `raw_base` is the camera match of one photo: the median over grid cells of log2 (luminance of the largest embedded JPEG / neutral base), 0..=3 EV; no JPEG or any failure gives 0. That ratio is of the encoded pictures, so the developed picture is then measured again and the value corrected (three rounds, at most one megapixel). On nine CC0 RAW files of seven makes the median difference to the camera JPEG went from 1.66 EV and dE 15.0 to 0.00 EV and dE 3.6. The render worker measures it on the sensor data it decoded anyway, and edit mode writes it into the recipe without a history step. A recipe still without it (photo left before the render) is measured again by whoever develops it, an export included.
+- Rendering 1 multiplies by `2^raw_base` and applies a shoulder above the encoded value 0.5 that keeps the old display white at white.
+- No preset, paste or batch carries it; the XMP sidecar does not add it to `Exposure2012`.
+- With a camera profile chosen before the match was measured, the data decoded in the colours of the camera is measured as if it were sRGB (white balanced greys stay grey), so that no second decode is made; the value is approximate for strongly coloured scenes.
+- A removal made at rendering 1 is stored in locals version 10. Range maps take the exposure and white balance out from under the shoulder.
