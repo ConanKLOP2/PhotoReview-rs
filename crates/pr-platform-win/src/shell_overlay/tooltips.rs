@@ -20,7 +20,7 @@ use crate::win32::api::{kernel32, user32};
 use crate::win32::comctl::common_controls;
 use crate::win32::control_constants::{
     ICC_BAR_CLASSES, TTM_ADDTOOL, TTM_GETTOOLCOUNT, TTM_SETDELAYTIME, TTM_SETMAXTIPWIDTH, TTM_SETTIPBKCOLOR,
-    TTM_SETTIPTEXTCOLOR, TTS_ALWAYSTIP, TTS_NOPREFIX,
+    TTM_SETTIPTEXTCOLOR, TTM_UPDATETIPTEXT, TTS_ALWAYSTIP, TTS_NOPREFIX,
 };
 use crate::win32::dialog_native::{user32 as dialog_user32, uxtheme};
 use crate::win32::messages::{WS_EX_TOPMOST, WS_POPUP};
@@ -294,9 +294,10 @@ impl NativeTooltipHost {
 
 impl OverlayTooltips for NativeTooltipHost {
     /// C# `Sync`. After `dispose`: nothing. `dpi_scale <= 0` is `1`. The same list at the same DPI: nothing (compared with record equality, element by
-    /// element). Otherwise: `TTM_DELTOOL` for every old tool from the last to the first; when the DPI changed, store it and send
-    /// `TTM_SETMAXTIPWIDTH(round_ties_even(MAX_WIDTH_DIP * dpi))`; store the new list; `TTM_ADDTOOL` for each (the control copies the text, so the
-    /// temporary UTF-16 buffer is freed right after the call).
+    /// element). Rust-only: C# deleted and added every tool again; here the leading tools that [`tool_update`] keeps stay registered. The others get
+    /// `TTM_DELTOOL` from the last to the first; when the DPI changed, store it and send `TTM_SETMAXTIPWIDTH(round_ties_even(MAX_WIDTH_DIP * dpi))`;
+    /// `TTM_UPDATETIPTEXT` for a kept tool whose text changed; `TTM_ADDTOOL` for the rest (the control copies the text, so the temporary UTF-16
+    /// buffer is freed right after the call).
     fn sync(&self, tools: &[OverlayTooltip], dpi_scale: f64) {
         let tip = self.tip.get();
         if tip == 0 {
@@ -305,14 +306,14 @@ impl OverlayTooltips for NativeTooltipHost {
         // `dpi_scale <= 0` (NaN is not `<= 0`, like in C#).
         let dpi = if dpi_scale <= 0.0 { 1.0 } else { dpi_scale };
         // No `RefCell` borrow is held across a `send_message`: the control can notify the owner while a tool is added.
-        let old_count = {
+        let (old_count, update) = {
             let current = self.tools.borrow();
             if tools_unchanged(&current, self.dpi.get(), tools, dpi) {
                 return;
             }
-            current.len()
+            (current.len(), tool_update(&current, tools, dpi == self.dpi.get()))
         };
-        for index in (0..old_count).rev() {
+        for index in (update.keep..old_count).rev() {
             let mut old = self.tool_info(index, RectD::default(), 1.0, core::ptr::null_mut());
             // SAFETY: TTM_DELTOOL takes a `TTTOOLINFOW` in lParam; `old` is a live local with `cbSize`, `hwnd` and `uId` set (no text is read).
             let _removed =
@@ -325,14 +326,19 @@ impl OverlayTooltips for NativeTooltipHost {
             let _previous = unsafe { dialog_user32::send_message(tip, TTM_SETMAXTIPWIDTH, 0, width) };
         }
         *self.tools.borrow_mut() = tools.to_vec();
-        for (index, tool) in tools.iter().enumerate() {
+        let retext = update.retext.iter().map(|&index| (TTM_UPDATETIPTEXT, index));
+        let add = (update.keep..tools.len()).map(|index| (TTM_ADDTOOL, index));
+        for (message, index) in retext.chain(add) {
+            let Some(tool) = tools.get(index) else {
+                continue;
+            };
             // The control copies the text during the call; the buffer (cut at the first NUL by the control, like the C# marshalling) is dropped right after it.
             let mut text = to_utf16z(&tool.text);
             let mut info = self.tool_info(index, tool.bounds, dpi, text.as_mut_ptr());
-            // SAFETY: TTM_ADDTOOL takes a `TTTOOLINFOW` in lParam; `info` is a live local with `cbSize` set whose `lpszText` points at `text`, a live
-            // NUL-terminated buffer that outlives the call (the control copies it).
-            let _added =
-                unsafe { dialog_user32::send_message(tip, TTM_ADDTOOL, 0, &mut info as *mut TTTOOLINFOW as Lparam) };
+            // SAFETY: TTM_ADDTOOL and TTM_UPDATETIPTEXT take a `TTTOOLINFOW` in lParam; `info` is a live local with `cbSize` set whose `lpszText`
+            // points at `text`, a live NUL-terminated buffer that outlives the call (the control copies it).
+            let _sent =
+                unsafe { dialog_user32::send_message(tip, message, 0, &mut info as *mut TTTOOLINFOW as Lparam) };
         }
     }
 
@@ -421,6 +427,36 @@ pub fn tool_rect_pixels(bounds: RectD, dpi: f64) -> (i32, i32, i32, i32) {
 /// C# `Same(tools)` plus the DPI test of `Sync`: true when nothing needs rebuilding (`dpi_scale` already normalized, same count, every element equal).
 pub fn tools_unchanged(old: &[OverlayTooltip], old_dpi: f64, new: &[OverlayTooltip], new_dpi: f64) -> bool {
     new_dpi == old_dpi && new.len() == old.len() && new.iter().zip(old).all(|(a, b)| a == b)
+}
+
+/// Rust-only: what a `sync` has to tell the control.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ToolUpdate {
+    /// How many leading tools stay registered; every old one after them is deleted and every new one after them added.
+    pub keep: usize,
+    /// Indexes of kept tools whose text changed.
+    pub retext: Vec<usize>,
+}
+
+/// The messages that turn the control's tools `old` into `new`. Pure.
+///
+/// Where rectangles overlap the control picks the tool registered last, and `TTM_DELTOOL` moves the last registered tool
+/// into the freed place. So only a leading run with the same ids and bounds can stay: deleting the others from the last one
+/// and adding them again in list order leaves the order of a full rebuild. Without `same_dpi` nothing stays.
+pub fn tool_update(old: &[OverlayTooltip], new: &[OverlayTooltip], same_dpi: bool) -> ToolUpdate {
+    if !same_dpi {
+        return ToolUpdate::default();
+    }
+    let keep = old
+        .iter()
+        .zip(new)
+        .take_while(|(a, b)| a.id == b.id && a.bounds == b.bounds)
+        .count();
+    let retext = (0..keep)
+        .zip(old.iter().zip(new))
+        .filter_map(|(index, (a, b))| (a.text != b.text).then_some(index))
+        .collect();
+    ToolUpdate { keep, retext }
 }
 
 /// The one poster seam for non-`Send` UI-thread jobs lives in `host::main_window::core` (the trait `LocalPoster`, the alias `LocalJob` and the
