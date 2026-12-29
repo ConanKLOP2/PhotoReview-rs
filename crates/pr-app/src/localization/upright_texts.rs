@@ -1,5 +1,6 @@
-//! Rust-only, no C# counterpart: the texts of the guided upright tool, in English and Vietnamese.
+//! Rust-only, no C# counterpart: the texts of the guided and the automatic upright, in English and Vietnamese.
 
+use pr_imaging::develop::auto_upright::AutoUprightMode;
 use pr_imaging::develop::upright::GuideError;
 
 /// One sentence or label.
@@ -15,6 +16,11 @@ pub enum UprightText {
     Count(usize),
     /// Why the lines give no values.
     Error(GuideError),
+    /// The three buttons of the automatic upright.
+    AutoButton(AutoUprightMode),
+    AutoWeak,
+    AutoStraight,
+    AutoUnreadable,
 }
 
 /// The text for a language code (`"vi"`, `"vi-VN"`, any case = Vietnamese; everything else English).
@@ -42,6 +48,14 @@ fn english(text: UprightText) -> String {
             GuideError::OutOfRange => "The lines ask for more than the sliders give",
             GuideError::Inconsistent => "No correction makes every line straight",
         },
+        UprightText::AutoButton(mode) => match mode {
+            AutoUprightMode::Level => "Auto level",
+            AutoUprightMode::Vertical => "Auto vertical",
+            AutoUprightMode::Full => "Auto full",
+        },
+        UprightText::AutoWeak => "No clear enough lines in this photo: nothing was changed",
+        UprightText::AutoStraight => "The lines in this photo are straight already",
+        UprightText::AutoUnreadable => "Auto upright could not read this photo",
     }
     .to_owned()
 }
@@ -62,6 +76,14 @@ fn vietnamese(text: UprightText) -> String {
             GuideError::OutOfRange => "Các đường cần chỉnh quá giới hạn của thanh trượt",
             GuideError::Inconsistent => "Không cách chỉnh nào làm mọi đường thẳng được",
         },
+        UprightText::AutoButton(mode) => match mode {
+            AutoUprightMode::Level => "Tự cân ngang",
+            AutoUprightMode::Vertical => "Tự dựng đứng",
+            AutoUprightMode::Full => "Tự chỉnh cả hai",
+        },
+        UprightText::AutoWeak => "Ảnh không có đường đủ rõ: giữ nguyên",
+        UprightText::AutoStraight => "Các đường trong ảnh đã thẳng sẵn",
+        UprightText::AutoUnreadable => "Tự chỉnh phối cảnh không đọc được ảnh này",
     }
     .to_owned()
 }

@@ -742,17 +742,29 @@ fn the_buttons_of_the_panel_open_clear_and_finish() {
             .map(|(_, text, active)| (text, active))
             .collect()
     };
-    assert_eq!(names(&env, "en"), [("Guided upright".to_owned(), false)]);
+    let automatic = |texts: [&str; 3]| texts.map(|text| (text.to_owned(), false));
+    assert_eq!(
+        names(&env, "en"),
+        [
+            automatic(["Auto level", "Auto vertical", "Auto full"]).as_slice(),
+            &[("Guided upright".to_owned(), false)],
+        ]
+        .concat()
+    );
 
     click(&mut env, "Guided upright");
     assert!(env.vm.is_guiding());
     assert_eq!(
         names(&env, "vi"),
         [
-            ("Kẻ đường dẫn".to_owned(), true),
-            ("Xong".to_owned(), false),
-            ("Xóa đường".to_owned(), false),
+            automatic(["Tự cân ngang", "Tự dựng đứng", "Tự chỉnh cả hai"]).as_slice(),
+            &[
+                ("Kẻ đường dẫn".to_owned(), true),
+                ("Xong".to_owned(), false),
+                ("Xóa đường".to_owned(), false),
+            ],
         ]
+        .concat()
     );
     draw(&mut env, LEFT);
     click(&mut env, "Clear lines");
