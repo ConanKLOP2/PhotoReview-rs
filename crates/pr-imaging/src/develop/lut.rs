@@ -143,6 +143,7 @@ pub fn point_curve_samples(curve: &PointCurve) -> [f32; 256] {
 }
 
 /// A point of a [`Spline`] with its slope.
+#[derive(PartialEq)]
 struct Knot {
     x: f64,
     y: f64,
@@ -151,6 +152,7 @@ struct Knot {
 
 /// A monotone cubic Hermite spline through free points (Fritsch and Butland): between two points it stays between their
 /// outputs. The end slopes are the end secants; before the first point and after the last one the output is flat.
+#[derive(PartialEq)]
 struct Spline {
     knots: Vec<Knot>,
 }
@@ -303,6 +305,11 @@ impl Shape {
             all: None,
             channels: [None, None, None],
         }
+    }
+
+    /// The channels `a` and `b` (as [`curve_value`] counts them) have the same curve of their own.
+    pub(super) fn same_channel_curve(&self, a: usize, b: usize) -> bool {
+        self.channels.get(a) == self.channels.get(b)
     }
 
     /// Steps 1 to 7 of the module text without the curve of the channel, for the encoded and unclipped value `encoded`.

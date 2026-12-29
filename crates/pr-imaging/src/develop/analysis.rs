@@ -333,12 +333,20 @@ impl Haze {
         check(cancel)?;
         let (width, height) = plane_dimensions_within(source.width, source.height, HAZE_LONG_SIDE);
         let layout = source.layout;
-        let channel = |channel: usize| {
-            value_plane(&source, width, height, cancel, |pixel| {
-                pixel_channel(layout, pixel, channel)
-            })
-        };
-        let colours = [channel(0)?, channel(1)?, channel(2)?];
+        let averaged = value_planes(&source, width, height, cancel, |pixel| {
+            std::array::from_fn::<u8, 3, _>(|channel| pixel_channel(layout, pixel, channel))
+        })?;
+        let mut colours = [
+            zeroed::<u8>(width * height)?,
+            zeroed::<u8>(width * height)?,
+            zeroed::<u8>(width * height)?,
+        ];
+        for (channel, plane) in colours.iter_mut().enumerate() {
+            for (to, from) in plane.iter_mut().zip(&averaged) {
+                *to = from[channel];
+            }
+        }
+        drop(averaged);
         // The window of the dark channel grows with the plane: 8 samples each way at the full long side.
         let patch = ((8 * width.max(height) + HAZE_LONG_SIDE / 2) / HAZE_LONG_SIDE).max(1);
 
@@ -965,7 +973,22 @@ fn value_plane(
     cancel: &CancelToken,
     value: impl Fn(&[u8]) -> u8 + Sync,
 ) -> Result<Vec<u8>, AnalysisError> {
-    let mut plane = zeroed::<u8>(width * height)?;
+    value_planes(source, width, height, cancel, |pixel| [value(pixel)]).map(Vec::into_flattened)
+}
+
+/// [`value_plane`] of `N` values of each pixel at once.
+fn value_planes<const N: usize>(
+    source: &Source<'_>,
+    width: usize,
+    height: usize,
+    cancel: &CancelToken,
+    value: impl Fn(&[u8]) -> [u8; N] + Sync,
+) -> Result<Vec<[u8; N]>, AnalysisError> {
+    let mut plane = Vec::new();
+    plane
+        .try_reserve_exact(width * height)
+        .map_err(|_| AnalysisError::Memory)?;
+    plane.resize(width * height, [0; N]);
     let pixels = i64::try_from(source.width as u64 * source.height as u64).unwrap_or(i64::MAX);
     for_each_band(&mut plane, width, pixels, cancel, |first_row, band| {
         average_rows(source, width, height, first_row, band, &value);
@@ -978,13 +1001,13 @@ fn value_plane(
 /// Fills `band`, whole rows of the `width` x `height` plane starting at `first_row`. Every source pixel counts in proportion
 /// to the area it shares with a sample, in integers: in units of `1 / width` of a source pixel across, a pixel is `width`
 /// long and a sample `source.width`; the same down.
-fn average_rows(
+fn average_rows<const N: usize>(
     source: &Source<'_>,
     width: usize,
     height: usize,
     first_row: usize,
-    band: &mut [u8],
-    value: &impl Fn(&[u8]) -> u8,
+    band: &mut [[u8; N]],
+    value: &impl Fn(&[u8]) -> [u8; N],
 ) {
     // `chunks_exact_mut(0)` panics.
     if width == 0 || width > PLANE_LONG_SIDE || height == 0 {
@@ -993,12 +1016,12 @@ fn average_rows(
     let (across, down) = (source.width as u64, source.height as u64);
     let (columns, rows) = (width as u64, height as u64);
     let area = (across * down).max(1);
-    let mut all = [0u64; PLANE_LONG_SIDE];
+    let mut all = [[0u64; N]; PLANE_LONG_SIDE];
     let sums = &mut all[..width];
     for (row, line) in band.chunks_exact_mut(width).enumerate() {
         let top = (first_row + row) as u64 * down;
         let bottom = top + down;
-        sums.fill(0);
+        sums.fill([0; N]);
         for y in top / rows..bottom.div_ceil(rows) {
             let weight = ((y + 1) * rows).min(bottom) - (y * rows).max(top);
             let start = (y as usize).saturating_mul(source.stride);
@@ -1008,24 +1031,32 @@ fn average_rows(
             // The sample being filled and how much of it is left.
             let (mut sample, mut room) = (0, across);
             for pixel in pixels.chunks_exact(PIXEL) {
-                let value = u64::from(value(pixel)) * weight;
+                let value = value(pixel).map(|value| u64::from(value) * weight);
                 if columns < room {
-                    sums[sample] += value * columns;
+                    add_share(&mut sums[sample], value, columns);
                     room -= columns;
                 } else {
-                    sums[sample] += value * room;
+                    add_share(&mut sums[sample], value, room);
                     sample += 1;
                     let rest = columns - room;
                     if rest > 0 {
-                        sums[sample] += value * rest;
+                        add_share(&mut sums[sample], value, rest);
                     }
                     room = across - rest;
                 }
             }
         }
-        for (to, &sum) in line.iter_mut().zip(sums.iter()) {
-            *to = u8::try_from((sum + area / 2) / area).unwrap_or(u8::MAX);
+        for (to, sum) in line.iter_mut().zip(sums.iter()) {
+            *to = sum.map(|sum| u8::try_from((sum + area / 2) / area).unwrap_or(u8::MAX));
         }
+    }
+}
+
+/// Adds `share` times each of `values` to `sums`.
+#[inline]
+fn add_share<const N: usize>(sums: &mut [u64; N], values: [u64; N], share: u64) {
+    for (sum, value) in sums.iter_mut().zip(values) {
+        *sum += value * share;
     }
 }
 
@@ -1084,6 +1115,37 @@ mod tests {
     }
 
     #[test]
+    fn three_channels_averaged_at_once_are_those_averaged_one_by_one() {
+        for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
+            // Over the size at which the plane is made by several threads.
+            let (across, down) = (1283, 911);
+            let bytes: Vec<u8> = (0..across * down * 4_usize)
+                .map(|index| (index.wrapping_mul(2_654_435_761) >> 11) as u8)
+                .collect();
+            let source = Source {
+                bytes: &bytes,
+                stride: across * 4,
+                width: across,
+                height: down,
+                layout,
+            };
+            let cancel = CancelToken::none();
+            let (width, height) = (512, 363);
+            let together = value_planes(&source, width, height, &cancel, |pixel| {
+                std::array::from_fn::<u8, 3, _>(|channel| pixel_channel(layout, pixel, channel))
+            })
+            .unwrap();
+            for channel in 0..3 {
+                let alone = value_plane(&source, width, height, &cancel, |pixel| {
+                    pixel_channel(layout, pixel, channel)
+                })
+                .unwrap();
+                assert!(alone == together.iter().map(|sample| sample[channel]).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    #[test]
     fn a_sample_takes_each_pixel_by_the_area_they_share() {
         let bytes = grey(&[0, 90, 255]);
         let source = Source {
@@ -1093,10 +1155,10 @@ mod tests {
             height: 1,
             layout: PixelLayout::Bgr32,
         };
-        let mut across = [0u8; 2];
-        let grey_level = |pixel: &[u8]| pixel_luma(PixelLayout::Bgr32, pixel);
+        let mut across = [[0u8]; 2];
+        let grey_level = |pixel: &[u8]| [pixel_luma(PixelLayout::Bgr32, pixel)];
         average_rows(&source, 2, 1, 0, &mut across, &grey_level);
-        assert_eq!(across, [30, 200]);
+        assert_eq!(across, [[30], [200]]);
 
         let source = Source {
             bytes: &bytes,
@@ -1105,9 +1167,9 @@ mod tests {
             height: 3,
             layout: PixelLayout::Bgr32,
         };
-        let mut down = [0u8; 2];
+        let mut down = [[0u8]; 2];
         average_rows(&source, 1, 2, 0, &mut down, &grey_level);
-        assert_eq!(down, [30, 200]);
+        assert_eq!(down, [[30], [200]]);
     }
 
     #[test]
@@ -1126,12 +1188,12 @@ mod tests {
         assert_eq!((across, down), (1024, 683));
 
         let shared = luma_plane(&source, across, down, &CancelToken::none()).expect("plane");
-        let mut alone = vec![0u8; across * down];
+        let mut alone = vec![[0u8]; across * down];
         average_rows(&source, across, down, 0, &mut alone, &|pixel: &[u8]| {
-            pixel_luma(PixelLayout::Bgr32, pixel)
+            [pixel_luma(PixelLayout::Bgr32, pixel)]
         });
 
-        assert_eq!(shared, alone);
+        assert_eq!(shared, alone.into_flattened());
     }
 
     #[test]

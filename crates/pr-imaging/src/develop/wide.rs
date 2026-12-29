@@ -91,16 +91,26 @@ impl WideLut {
     /// [`super::lut::ToneLut::from_look`].
     pub fn from_look(tone: &ToneRecipe, develop: &DevelopTone) -> Self {
         let (stops, shape) = look_curves(tone, develop);
-        let channels = std::array::from_fn(|channel| {
-            let gain = stops[channel].exp2();
-            let nodes: Vec<f64> = (0..NODES)
-                .map(|node| {
-                    let input = f64::from(node * NODE_STEP) / f64::from(WIDE_WHITE);
-                    curve_value(&shape, channel, gain, input)
-                })
-                .collect();
-            table_of(&nodes)
-        });
+        let gains = stops.map(f64::exp2);
+        let mut channels: [Vec<u8>; 3] = Default::default();
+        for channel in 0..3 {
+            // A channel that gets what an earlier one got has its table.
+            let like = (0..channel).find(|&earlier| {
+                gains[earlier].to_bits() == gains[channel].to_bits() && shape.same_channel_curve(earlier, channel)
+            });
+            channels[channel] = match like {
+                Some(earlier) => channels[earlier].clone(),
+                None => {
+                    let nodes: Vec<f64> = (0..NODES)
+                        .map(|node| {
+                            let input = f64::from(node * NODE_STEP) / f64::from(WIDE_WHITE);
+                            curve_value(&shape, channel, gains[channel], input)
+                        })
+                        .collect();
+                    table_of(&nodes)
+                }
+            };
+        }
         Self { channels }
     }
 
@@ -161,6 +171,49 @@ mod tests {
         }
         for value in [f32::MIN, f32::NEG_INFINITY, 1e6, f32::MAX, f32::INFINITY] {
             assert_eq!(to_wide(value), rounded(value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_shared_channel_table_is_the_one_the_channel_would_get_alone() {
+        use pr_core::edit::recipe::{Curves, PointCurve};
+
+        let plain = DevelopTone {
+            highlights: -40,
+            shadows: 30,
+            curve: [-10, 0, 10],
+            ..DevelopTone::default()
+        };
+        let point = |y| PointCurve(vec![(0, 0), (128, y), (255, 255)]);
+        let curved = DevelopTone {
+            curves: Some(std::sync::Arc::new(Curves {
+                blue: point(90),
+                green: point(150),
+                red: point(90),
+                ..Curves::default()
+            })),
+            ..plain.clone()
+        };
+        for develop in [plain, curved] {
+            for (temperature, tint) in [(0, 0), (20, 0), (0, -30), (20, -30)] {
+                let tone = ToneRecipe {
+                    exposure: 70,
+                    temperature,
+                    tint,
+                    contrast: 15,
+                };
+                let (stops, shape) = look_curves(&tone, &develop);
+                let table = WideLut::from_look(&tone, &develop);
+                for (channel, found) in table.channels.iter().enumerate() {
+                    let nodes: Vec<f64> = (0..NODES)
+                        .map(|node| {
+                            let input = f64::from(node * NODE_STEP) / f64::from(WIDE_WHITE);
+                            curve_value(&shape, channel, stops[channel].exp2(), input)
+                        })
+                        .collect();
+                    assert!(*found == table_of(&nodes), "{temperature} {tint} channel {channel}");
+                }
+            }
         }
     }
 

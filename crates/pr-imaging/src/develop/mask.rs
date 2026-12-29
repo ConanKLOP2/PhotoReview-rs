@@ -150,7 +150,18 @@ impl LocalTable {
         let exposure = f64::from(exposure) / 100.0;
         let mut rows = Vec::new();
         rows.try_reserve_exact(3 * STRENGTHS * NODES)?;
-        for balance in white_balance_stops(temperature, tint) {
+        let linear: Vec<f64> = (0..=WIDE_MAX)
+            .step_by(usize::from(NODE_STEP))
+            .map(|input| srgb_to_linear(f64::from(input) / f64::from(WIDE_WHITE)))
+            .collect();
+        let balances = white_balance_stops(temperature, tint);
+        for (channel, balance) in balances.into_iter().enumerate() {
+            // A channel with the balance of an earlier one has its rows.
+            if let Some(like) = balances[..channel].iter().position(|&earlier| earlier == balance) {
+                let start = like * STRENGTHS * NODES;
+                rows.extend_from_within(start..start + STRENGTHS * NODES);
+                continue;
+            }
             for step in 0..STRENGTHS {
                 let strength = step as f64 / (STRENGTHS - 1) as f64;
                 let curve = LocalCurve {
@@ -162,8 +173,8 @@ impl LocalTable {
                     blacks: blacks * strength,
                     slope: 1.0 + contrast * strength,
                 };
-                rows.extend((0..=WIDE_MAX).step_by(usize::from(NODE_STEP)).map(|input| {
-                    let value = curve.at(f64::from(input) / f64::from(WIDE_WHITE));
+                rows.extend(linear.iter().map(|&input| {
+                    let value = curve.at(input);
                     // Not negative, and clipped to the wide range first.
                     (value * f64::from(WIDE_WHITE)).round().min(f64::from(WIDE_MAX)) as u16
                 }));
@@ -217,9 +228,9 @@ struct LocalCurve {
 }
 
 impl LocalCurve {
-    /// The encoded value (1 is white) of the encoded value `input`. Never falls when `input` rises.
+    /// The encoded value (1 is white) of the linear value `input`. Never falls when `input` rises.
     fn at(&self, input: f64) -> f64 {
-        let mut s = linear_to_srgb(srgb_to_linear(input) * self.gain);
+        let mut s = linear_to_srgb(input * self.gain);
         if self.highlights < 0.0 && s > 0.5 {
             let reach = 2.0 - 1.0 / (self.white - 0.5);
             let over = s - 0.5;
@@ -1247,4 +1258,50 @@ fn composed(under: u8, top: u8, erase: bool) -> u8 {
         under + (top * (255 - under) + 127) / 255
     };
     u8::try_from(value).unwrap_or(u8::MAX)
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    #[test]
+    fn the_rows_are_those_of_every_channel_computed_alone() {
+        for (temperature, tint) in [(0, 0), (20, 0), (0, -30), (20, -30)] {
+            let tone = MaskTone {
+                exposure: 60,
+                temperature,
+                tint,
+                contrast: 20,
+                highlights: -30,
+                shadows: 40,
+                whites: 10,
+                blacks: -15,
+                ..MaskTone::default()
+            };
+            let mut expected = Vec::new();
+            for balance in white_balance_stops(temperature, tint) {
+                for step in 0..STRENGTHS {
+                    let strength = step as f64 / (STRENGTHS - 1) as f64;
+                    let curve = LocalCurve {
+                        gain: ((0.6 + balance) * strength).exp2(),
+                        white: linear_to_srgb((0.6 * strength).exp2()).max(1.0),
+                        highlights: -0.3 * strength,
+                        shadows: 0.4 * strength,
+                        whites: 0.1 * strength,
+                        blacks: -0.15 * strength,
+                        slope: 1.0 + 0.2 * strength,
+                    };
+                    for input in (0..=WIDE_MAX).step_by(usize::from(NODE_STEP)) {
+                        let linear = srgb_to_linear(f64::from(input) / f64::from(WIDE_WHITE));
+                        let value = curve.at(linear) * f64::from(WIDE_WHITE);
+                        expected.push(value.round().min(f64::from(WIDE_MAX)) as u16);
+                    }
+                }
+            }
+
+            let table = LocalTable::of(tone).unwrap().unwrap();
+
+            assert!(table.rows == expected, "{temperature} {tint}");
+        }
+    }
 }
