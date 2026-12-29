@@ -180,16 +180,15 @@ pub trait LinearRawDecoder: Send + Sync {
     }
 }
 
-/// Measures the camera match `raw` still needs. Data in the colours of the camera (`camera_space`) cannot be compared
-/// with the JPEG, so the recipe stays as it is then.
+/// Measures the camera match `raw` still needs. `image` may be in the colours of the camera (a photo with a camera
+/// profile): its white balance keeps greys grey, so its luminance is close enough, and no second decode is made.
 pub fn fill_camera_match(
     decoder: &dyn LinearRawDecoder,
     request: &DecodeRequest,
     image: &LinearImage,
-    camera_space: bool,
     raw: &mut pr_core::edit::recipe::RawRecipe,
 ) {
-    if raw.needs_camera_match() && !camera_space {
+    if raw.needs_camera_match() {
         raw.base_exposure = Some(decoder.camera_exposure(request, image));
     }
 }

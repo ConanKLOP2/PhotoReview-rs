@@ -80,7 +80,7 @@ impl WicJpegExporter {
         let sidecar = self.sidecar_texts(path)?;
         let camera_profile = self.camera_profile_of(look)?;
         let (linear, decode, image, tag) = self.decode_sensor(path, look.noise, camera_profile.is_some(), cancel)?;
-        let matched = matched(linear, &decode, &image, tag.as_ref(), look);
+        let matched = matched(linear, &decode, &image, look);
         let look = &matched;
         let profile = sensor_profile(linear, &decode, &image, &look.raw)?;
         // Both the gain plane (a sixteenth of the pixels) and the base are made while the sensor data is held, which is

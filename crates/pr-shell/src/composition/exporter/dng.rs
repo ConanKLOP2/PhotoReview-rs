@@ -139,7 +139,7 @@ impl WicJpegExporter {
         check(cancel)?;
         let sidecar = self.sidecar_texts(path)?;
         let (linear, decode, image, _) = self.decode_sensor(path, look.noise, false, cancel)?;
-        let matched = matched(linear, &decode, &image, None, look);
+        let matched = matched(linear, &decode, &image, look);
         let look = &matched;
         let profile = sensor_profile(linear, &decode, &image, &look.raw)?;
         // Without sensor development `look.raw` is neutral.

@@ -43,4 +43,5 @@ The neutral base is a median 1.66 EV darker than the camera's embedded JPEG (9 r
 - `raw_base` is the camera match of one photo: the median over grid cells of log2 (luminance of the largest embedded JPEG / neutral base), 0..=3 EV; no JPEG or any failure gives 0. The render worker measures it on the sensor data it decoded anyway, and edit mode writes it into the recipe without a history step. A recipe still without it (photo left before the render) is measured again by whoever develops it, an export included.
 - Rendering 1 multiplies by `2^raw_base` and applies a shoulder above the encoded value 0.5 that keeps the old display white at white.
 - No preset, paste or batch carries it; the XMP sidecar does not add it to `Exposure2012`.
-- Data in the colours of the camera (a camera profile) is not compared with the JPEG: a match missing then renders as 0 until the profile is off.
+- With a camera profile chosen before the match was measured, the data decoded in the colours of the camera is measured as if it were sRGB (white balanced greys stay grey), so that no second decode is made; the value is approximate for strongly coloured scenes.
+- A removal made at rendering 1 is stored in locals version 10. Range maps take the exposure and white balance out from under the shoulder.

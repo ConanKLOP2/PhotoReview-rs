@@ -231,9 +231,6 @@ struct ProfiledLinear {
     codec: Arc<dyn PlatformImageCodec>,
 }
 
-/// Longer side the embedded JPEG is decoded to for the camera match.
-const CAMERA_MATCH_SIDE: i32 = 1024;
-
 impl LinearRawDecoder for ProfiledLinear {
     fn decode_linear(
         &self,
@@ -263,7 +260,8 @@ impl LinearRawDecoder for ProfiledLinear {
     }
 
     fn camera_exposure(&self, request: &DecodeRequest, image: &LinearImage) -> i32 {
-        let preview = DecodeRequest::new(&request.path, CAMERA_MATCH_SIDE).with_priority(request.priority);
+        // Unbounded, so that the largest preview is taken: a box would pick the smallest one that covers it.
+        let preview = DecodeRequest::new(&request.path, 0).with_priority(request.priority);
         match self.camera_jpeg.decode(&preview) {
             Ok(decoded) => self
                 .codec

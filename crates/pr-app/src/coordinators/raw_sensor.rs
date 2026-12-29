@@ -505,14 +505,15 @@ impl RawSensor {
             return Err(SensorError::Canceled);
         }
         // Measured on the data already decoded: no second sensor decode.
-        if values.raw.needs_camera_match() && held.camera.is_none() {
+        if values.raw.needs_camera_match() {
             let request = DecodeRequest::with_box(path, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Viewer);
-            fill_camera_match(&*self.backend.decoder, &request, &held.image, false, &mut values.raw);
-            if cancel.is_canceled() {
-                return Err(SensorError::Canceled);
-            }
+            fill_camera_match(&*self.backend.decoder, &request, &held.image, &mut values.raw);
+            // Kept before the cancel check: a replaced job does not throw the measurement away.
             if let Some(found) = values.raw.base_exposure {
                 self.remember_match(key, found);
+            }
+            if cancel.is_canceled() {
+                return Err(SensorError::Canceled);
             }
         }
         let pixels = match (&camera_profile, &held.camera) {

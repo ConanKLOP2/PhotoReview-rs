@@ -161,13 +161,13 @@ fn spots_and_brush_round_trip_for_a_build_that_draws_them() {
 
 #[test]
 fn brush_masks_are_stored_as_version_3_and_nothing_newer_is_read() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 9);
+    assert_eq!(NEWEST_LOCALS_VERSION, 10);
     let text = everything().encode().expect("encode");
     assert_eq!(document(&everything())["v"], 3);
     assert_eq!(Locals::decode(text.as_bytes()), Ok(everything()));
     assert_eq!(Locals::decode_for(text.as_bytes(), 2), Err(Unreadable));
     assert_eq!(everything().encode_for(2), Err(EncodeError::Unsupported(3)));
-    assert_eq!(Locals::decode(br#"{"v":10}"#), Err(Unreadable));
+    assert_eq!(Locals::decode(br#"{"v":11}"#), Err(Unreadable));
 }
 
 #[test]

@@ -7,6 +7,7 @@ use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Range, RangeKind, Shap
 use pr_core::edit::recipe::{AiNoise, EditRecipe};
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::camera_match::camera_exposure;
+use pr_imaging::develop::range::RangeMap;
 use pr_imaging::develop::raw_base::{
     RawBaseError, RawRecipe, RgbU16, blend_linear, make_base, make_base16, reduce_linear, reduce_rgb16,
     sensor_values_only,
@@ -803,6 +804,25 @@ fn the_camera_match_is_the_brightness_of_the_jpeg_over_the_neutral_base() {
     // Never darker, and nothing to compare gives nothing.
     assert_eq!(camera_exposure(&sensor, &jpeg(brighter(-1.0))), 0);
     assert_eq!(camera_exposure(&sensor, &jpeg(255)), 0);
-    let dim = image(64, 48, 1.0, &[[700; 3]; 64 * 48]);
+    let dim = image(64, 48, 1.0, &[[1_500; 3]; 64 * 48]);
     assert_eq!(camera_exposure(&dim, &jpeg(230)), 300);
+}
+
+#[test]
+fn a_range_map_of_a_matched_base_does_not_move_with_the_exposure() {
+    // A midtone that the camera match lifts into the shoulder.
+    let sensor = image(16, 16, 1.0, &[[13_107; 3]; 256]);
+    let colour = |settings: RawRecipe| {
+        let base = make_base(&sensor, &settings, i64::MAX).expect("base");
+        let map = RangeMap::of(&base, &settings).expect("map");
+        map.range_color_at(8.0, 8.0, (16, 16))[0]
+    };
+    let resting = colour(matched(166, 0));
+    for exposure in [-100, 100] {
+        let moved = colour(RawRecipe {
+            exposure,
+            ..matched(166, 0)
+        });
+        assert!(moved.abs_diff(resting) <= 2, "{exposure}: {moved} != {resting}");
+    }
 }

@@ -55,11 +55,16 @@ pub const SHOULDER_KNEE: f64 = 0.5;
 /// The highlight shoulder of a camera match: `knee + x / (1 + bend x)` for `x` above the knee, which leaves the knee
 /// with slope 1 and takes `encode(gain)` to 1.
 #[derive(Debug, Clone, Copy)]
-struct Shoulder {
+pub(super) struct Shoulder {
     bend: f64,
 }
 
 impl Shoulder {
+    /// The shoulder `recipe` renders through; `None` without a camera match.
+    pub(super) fn of_recipe(recipe: &RawRecipe) -> Option<Self> {
+        Self::of(base_stops(recipe).exp2())
+    }
+
     /// `None` for a gain that brightens nothing.
     fn of(gain: f64) -> Option<Self> {
         let top = encode(gain) - SHOULDER_KNEE;
@@ -69,12 +74,22 @@ impl Shoulder {
         })
     }
 
-    fn apply(self, encoded: f64) -> f64 {
+    pub(super) fn apply(self, encoded: f64) -> f64 {
         if encoded <= SHOULDER_KNEE {
             return encoded;
         }
         let above = encoded - SHOULDER_KNEE;
         SHOULDER_KNEE + above / (1.0 + self.bend * above)
+    }
+
+    /// The inverse of [`Self::apply`] for a value up to 1.
+    pub(super) fn remove(self, shaped: f64) -> f64 {
+        if shaped <= SHOULDER_KNEE {
+            return shaped;
+        }
+        // `bend` is below `1 / (1 - knee)`, so the divisor stays positive.
+        let above = shaped - SHOULDER_KNEE;
+        SHOULDER_KNEE + above / (1.0 - self.bend * above)
     }
 }
 

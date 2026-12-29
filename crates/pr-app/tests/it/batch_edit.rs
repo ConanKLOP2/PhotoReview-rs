@@ -22,7 +22,7 @@ use pr_app::viewmodels::main::{AppBackupHost, SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::local::Locals;
 use pr_core::edit::preset::PresetValues;
-use pr_core::edit::recipe::{DevelopTone, EditRecipe, Geometry, Grain, LensRecipe};
+use pr_core::edit::recipe::{DevelopTone, EditRecipe, Geometry, Grain, LensRecipe, RawRecipe};
 use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
@@ -373,6 +373,24 @@ fn the_pasted_look_is_exported_and_the_old_one_after_undo() {
     rig.undo();
     rig.undo();
     assert_eq!(rig.edits.writes(), 2, "one level");
+}
+
+#[test]
+fn a_camera_match_measured_after_a_paste_is_kept_by_its_undo() {
+    let mut rig = Rig::new();
+    let mut waiting = second();
+    waiting.raw = RawRecipe::switched_on();
+    rig.edits.set("1.jpg", waiting.clone());
+    rig.apply(&EditAction::Paste);
+    let mut measured = rig.edits.recipe("1.jpg");
+    measured.raw.base_exposure = Some(120);
+    rig.edits.set("1.jpg", measured);
+
+    rig.undo();
+
+    waiting.raw.base_exposure = Some(120);
+    assert_eq!(rig.edits.recipe("1.jpg"), waiting);
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::undo_summary("en", 2, 0, 0));
 }
 
 #[test]

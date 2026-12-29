@@ -348,15 +348,9 @@ fn base_failure(error: RawBaseError) -> ExportFailure {
 
 /// `look` with the camera match its sensor values still need, so that an export of a photo whose match was never stored
 /// is the picture the view shows.
-fn matched(
-    linear: &dyn LinearRawDecoder,
-    request: &DecodeRequest,
-    image: &LinearImage,
-    camera: Option<&CameraTag>,
-    look: &Look,
-) -> Look {
+fn matched(linear: &dyn LinearRawDecoder, request: &DecodeRequest, image: &LinearImage, look: &Look) -> Look {
     let mut look = look.clone();
-    fill_camera_match(linear, request, image, camera.is_some(), &mut look.raw);
+    fill_camera_match(linear, request, image, &mut look.raw);
     look
 }
 
@@ -639,7 +633,7 @@ impl WicJpegExporter {
     ) -> Result<ReadPixels, ExportFailure> {
         let camera_profile = self.camera_profile_of(look)?;
         let (linear, request, image, tag) = self.decode_sensor(path, look.noise, camera_profile.is_some(), cancel)?;
-        let recipe = matched(linear, &request, &image, tag.as_ref(), look).raw;
+        let recipe = matched(linear, &request, &image, look).raw;
         let profile = sensor_profile(linear, &request, &image, &recipe)?;
         let base = base_of(&image, tag.as_ref(), &recipe, camera_profile.as_ref())?;
         drop(image);
@@ -1018,7 +1012,7 @@ impl WicJpegExporter {
         let camera_profile = self.camera_profile_of(&request.edit)?;
         let (linear, decode, image, tag) =
             self.decode_sensor(path, request.edit.noise, camera_profile.is_some(), cancel)?;
-        let look = matched(linear, &decode, &image, tag.as_ref(), &request.edit);
+        let look = matched(linear, &decode, &image, &request.edit);
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
         let exif = self.exif_of(path, &sidecar, &source)?;
