@@ -117,6 +117,7 @@ pub fn removal_raw_moved(made: RawRecipe, now: RawRecipe) -> bool {
         || made.camera_profile != now.camera_profile
         || (made.exposure - now.exposure).abs() > 100
         || (made.recovery > 0) != (now.recovery > 0)
+        || (made.base_exposure.unwrap_or(0) - now.base_exposure.unwrap_or(0)).abs() > 100
 }
 
 fn overlaps(a: (Point, Point), b: (Point, Point)) -> bool {

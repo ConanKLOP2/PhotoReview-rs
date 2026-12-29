@@ -125,6 +125,9 @@ const NOISE: &str = "noise";
 const RAW_KEYS: [&str; 6] = ["source", "exposure", "temperature", "tint", "recovery", "profile"];
 /// Of the sensor values of a removal, written only when there is one.
 const CAMERA_PROFILE: &str = "camera_profile";
+/// Of the sensor values of a removal, written only when the rendering is not the plain one.
+const RENDERING: &str = "rendering";
+const BASE_EXPOSURE: &str = "base";
 const ON: &str = "on";
 const INVERT: &str = "invert";
 const SHAPE: &str = "shape";
@@ -800,6 +803,12 @@ fn write_removal(removal: &Removal) -> Value {
         if let Some(key) = raw.camera_profile {
             fields.insert(CAMERA_PROFILE.to_owned(), key.to_hex().into());
         }
+        if raw.rendering > 0 {
+            fields.insert(RENDERING.to_owned(), raw.rendering.into());
+        }
+        if let Some(base) = raw.base_exposure {
+            fields.insert(BASE_EXPOSURE.to_owned(), base.into());
+        }
         value[RAW] = Value::Object(fields);
     }
     if let Some(of) = removal.made.of {
@@ -985,12 +994,22 @@ fn read_picture(value: &Value) -> Option<Picture> {
 }
 
 fn read_raw(value: &Value) -> Option<RawRecipe> {
-    let allowed: Vec<&str> = RAW_KEYS.iter().copied().chain([CAMERA_PROFILE]).collect();
+    let allowed: Vec<&str> = RAW_KEYS
+        .iter()
+        .copied()
+        .chain([CAMERA_PROFILE, RENDERING, BASE_EXPOSURE])
+        .collect();
     let fields = object(value, &allowed)?;
     let camera_profile = match fields.get(CAMERA_PROFILE) {
         None => None,
         Some(_) => Some(read_blob_key(fields, CAMERA_PROFILE)?),
     };
+    let optional = |key: &str| match fields.get(key) {
+        None => Some(None),
+        Some(_) => integer(fields, key, i32::MIN, i32::MAX).map(Some),
+    };
+    let rendering = optional(RENDERING)?.unwrap_or(0);
+    let base_exposure = optional(BASE_EXPOSURE)?;
     let mut values = [0; 6];
     for (value, key) in values.iter_mut().zip(RAW_KEYS) {
         *value = integer(fields, key, i32::MIN, i32::MAX)?;
@@ -1005,6 +1024,8 @@ fn read_raw(value: &Value) -> Option<RawRecipe> {
             recovery,
             profile,
             camera_profile,
+            rendering,
+            base_exposure,
         }
         .clamped(),
     )

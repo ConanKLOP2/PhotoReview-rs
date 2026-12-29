@@ -721,6 +721,24 @@ fn the_vignette_and_the_grain_are_written_on_their_scales() {
 }
 
 #[test]
+fn the_camera_match_is_not_added_to_the_exposure() {
+    let mut recipe = EditRecipe {
+        exposure: 50,
+        raw: RawRecipe {
+            exposure: 25,
+            base_exposure: Some(166),
+            ..RawRecipe::switched_on()
+        },
+        ..EditRecipe::default()
+    };
+    let with = placed_settings(&recipe, None).0.exposure;
+    recipe.raw.base_exposure = None;
+
+    assert_eq!(with, 75);
+    assert_eq!(placed_settings(&recipe, None).0.exposure, 75);
+}
+
+#[test]
 fn the_exposure_of_a_sensor_development_is_added() {
     let mut recipe = EditRecipe {
         exposure: -50,

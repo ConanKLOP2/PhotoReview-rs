@@ -353,7 +353,7 @@ fn unknown_keys_inside_develop_survive_a_replacement() {
 fn a_preset_of_a_newer_process_is_not_offered_and_not_replaced() {
     let f = Fixture::new();
     f.put(
-        br#"{"version":1,"presets":[{"name":"new","develop":{"process":10,"stamp":{}}},
+        br#"{"version":1,"presets":[{"name":"new","develop":{"process":11,"stamp":{}}},
           {"name":"NEW","exposure":1},{"name":"b"}]}"#,
     );
     let before = f.text();
@@ -367,7 +367,7 @@ fn a_preset_of_a_newer_process_is_not_offered_and_not_replaced() {
     assert_eq!(f.text(), before);
     // The other presets can still be saved, and it stays.
     save(&store, "c", values(1, 0, 0, 0));
-    assert_eq!(json(&f.text())["presets"][0]["develop"]["process"], 10);
+    assert_eq!(json(&f.text())["presets"][0]["develop"]["process"], 11);
 }
 
 #[test]
@@ -1194,4 +1194,25 @@ fn the_grain_seed_comes_from_the_start_of_the_hash_and_is_never_zero() {
     assert_eq!(grain.seed, 77);
     assert_eq!(grain.seeded(5).seed, 77);
     assert_eq!(Grain::default().seeded(5), Grain::default());
+}
+
+/// The camera match belongs to one photo: each target keeps its own, or measures its own.
+#[test]
+fn a_preset_and_a_paste_never_carry_the_camera_match_of_another_photo() {
+    let of = |base_exposure| EditRecipe {
+        exposure: 30,
+        raw: RawRecipe {
+            base_exposure,
+            ..RawRecipe::switched_on()
+        },
+        ..EditRecipe::default()
+    };
+    let source = of(Some(200));
+    let mut clipboard = EditClipboard::default();
+    clipboard.copy(&source);
+
+    for target in [of(Some(80)), of(None), EditRecipe::default()] {
+        assert_eq!(PresetValues::of(&source).apply_to(&target).raw, target.raw);
+        assert_eq!(clipboard.paste(&target).expect("copied").raw, target.raw);
+    }
 }

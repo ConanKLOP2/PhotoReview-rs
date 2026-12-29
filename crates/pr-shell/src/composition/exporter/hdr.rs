@@ -21,7 +21,8 @@ use pr_platform_win::wic::export_exif::ExportExif;
 use pr_platform_win::wic::export_gainmap::GainMapContent;
 
 use super::{
-    WicJpegExporter, base_of, check, export_failure, look_of, process_failure, reduced, render_failure, sensor_profile,
+    WicJpegExporter, base_of, check, export_failure, look_of, matched, process_failure, reduced, render_failure,
+    sensor_profile,
 };
 
 const GAIN_QUALITY: i32 = 90;
@@ -79,6 +80,8 @@ impl WicJpegExporter {
         let sidecar = self.sidecar_texts(path)?;
         let camera_profile = self.camera_profile_of(look)?;
         let (linear, decode, image, tag) = self.decode_sensor(path, look.noise, camera_profile.is_some(), cancel)?;
+        let matched = matched(linear, &decode, &image, tag.as_ref(), look);
+        let look = &matched;
         let profile = sensor_profile(linear, &decode, &image, &look.raw)?;
         // Both the gain plane (a sixteenth of the pixels) and the base are made while the sensor data is held, which is
         // then released: the peak is that of the JPEG export and the small plane.

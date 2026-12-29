@@ -1480,6 +1480,11 @@ impl DevelopLoader {
         }
     }
 
+    /// The camera match measured for `photo`; `None` before a render of it measured one.
+    pub(crate) fn camera_match(&self, photo: &str) -> Option<i32> {
+        self.sensor.as_ref()?.camera_match(&ignore_case_key(photo))
+    }
+
     /// What is to be said about the sensor development of the photo on screen.
     pub(crate) fn raw_state(&self, clock: &GenerationClock) -> Option<RawState> {
         let sensor = self.sensor.as_ref()?;

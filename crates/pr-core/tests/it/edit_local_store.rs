@@ -233,7 +233,7 @@ fn only_files_named_nowhere_in_edits_are_removed() {
             // Of a newer process, and removed: it can still be brought back.
             entry(
                 "3.jpg",
-                &format!(r#""id":2,"removed":true,"develop":{{"locals":"{versioned}","process":10}}"#)
+                &format!(r#""id":2,"removed":true,"develop":{{"locals":"{versioned}","process":11}}"#)
             ),
         ),
     );

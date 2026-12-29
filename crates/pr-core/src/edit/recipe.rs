@@ -45,6 +45,8 @@ pub const LENS_MIDPOINT_LIMIT: i32 = 50;
 pub const RAW_EXPOSURE_LIMIT: i32 = 300;
 /// Largest highlight recovery of a sensor development.
 pub const RAW_RECOVERY_LIMIT: i32 = 100;
+/// Largest camera match, hundredths of an EV.
+pub const RAW_BASE_LIMIT: i32 = 300;
 
 /// The ranges of [`Grading`]: shadows, midtones, highlights and the whole picture.
 pub const GRADING_RANGES: usize = 4;
@@ -623,6 +625,13 @@ pub struct RawRecipe {
     /// The camera profile (DCP) the photo is developed with: the file in `edit-blobs`, which also holds its name and
     /// copyright. No preset and no paste carries it.
     pub camera_profile: Option<BlobKey>,
+    /// How the sensor data is rendered. 0: the plain curve (every recipe stored before this value). 1: with
+    /// [`Self::base_exposure`] and a highlight shoulder. No preset and no paste carries it.
+    pub rendering: i32,
+    /// The camera match of this one photo, hundredths of an EV, `0..=`[`RAW_BASE_LIMIT`]: how much brighter the JPEG
+    /// of the camera is than the neutral base. `None`: not measured yet, or `rendering` is 0. No preset and no paste
+    /// carries it, and no XMP sidecar holds it.
+    pub base_exposure: Option<i32>,
 }
 
 impl RawRecipe {
@@ -641,7 +650,28 @@ impl RawRecipe {
             recovery: self.recovery.clamp(0, RAW_RECOVERY_LIMIT),
             profile: self.profile.clamp(0, 1),
             camera_profile: self.camera_profile,
+            rendering: self.rendering.clamp(0, 1),
+            base_exposure: self
+                .base_exposure
+                .filter(|_| self.rendering > 0)
+                .map(|base| base.clamp(0, RAW_BASE_LIMIT)),
         }
+    }
+
+    /// Sensor development as it is switched on for a photo now: neutral values, the camera match still to measure.
+    #[must_use]
+    pub fn switched_on() -> Self {
+        Self {
+            source: 1,
+            rendering: 1,
+            ..Self::default()
+        }
+    }
+
+    /// The camera match of this recipe is still to be measured.
+    #[must_use]
+    pub fn needs_camera_match(&self) -> bool {
+        self.is_on() && self.rendering > 0 && self.base_exposure.is_none()
     }
 
     /// The photo is developed from its sensor data.

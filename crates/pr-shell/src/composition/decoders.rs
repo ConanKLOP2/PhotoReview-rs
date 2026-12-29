@@ -14,12 +14,14 @@ use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::DecodeRequest;
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
+use pr_imaging::develop::camera_match::camera_exposure;
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
 use pr_imaging::factory::DecoderProvider;
 use pr_imaging::memory_headroom::MemoryInfoSource;
 use pr_imaging::raw_linear::{
     CameraTag, Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearOptions, LinearRawDecoder,
 };
+use pr_imaging_raw::decoder::{RawDecoder, RawDecoderOptions};
 use pr_imaging_raw::dng_opcodes::read_lens_profile;
 use pr_imaging_raw::header_source::SourceRawHeaderSource;
 use pr_imaging_raw::registry::RawContainerReaderRegistry;
@@ -176,6 +178,20 @@ pub fn linear_decoder(deps: &DecoderDeps) -> Arc<dyn LinearRawDecoder> {
         )
         .with_shared_file_read(),
         source_reader: Arc::clone(&deps.source_reader),
+        codec: Arc::clone(&deps.codec),
+        camera_jpeg: RawDecoder::with_options(
+            Arc::new(TurboJpegDecoder::native(
+                Arc::clone(&deps.codec),
+                Arc::clone(&deps.fine_scaler),
+                Arc::clone(&deps.memory_info),
+                Arc::clone(&deps.turbojpeg_texts),
+            )),
+            // No fallback: only an embedded JPEG is a camera match.
+            RawDecoderOptions {
+                source_reader: Some(Arc::clone(&deps.source_reader)),
+                ..RawDecoderOptions::default()
+            },
+        ),
     })
 }
 
@@ -210,7 +226,13 @@ pub fn raw_frames(deps: &DecoderDeps) -> RawFrames {
 struct ProfiledLinear {
     sensor: LibRawDecoder,
     source_reader: Arc<dyn SourceReader>,
+    /// The embedded JPEG of a RAW, for the camera match.
+    camera_jpeg: RawDecoder,
+    codec: Arc<dyn PlatformImageCodec>,
 }
+
+/// Longer side the embedded JPEG is decoded to for the camera match.
+const CAMERA_MATCH_SIDE: i32 = 1024;
 
 impl LinearRawDecoder for ProfiledLinear {
     fn decode_linear(
@@ -238,6 +260,23 @@ impl LinearRawDecoder for ProfiledLinear {
         cancel: &CancelToken,
     ) -> Result<(LinearImage, CameraTag), DecodeError> {
         self.sensor.decode_camera(request, highlight, cancel)
+    }
+
+    fn camera_exposure(&self, request: &DecodeRequest, image: &LinearImage) -> i32 {
+        let preview = DecodeRequest::new(&request.path, CAMERA_MATCH_SIDE).with_priority(request.priority);
+        match self.camera_jpeg.decode(&preview) {
+            Ok(decoded) => self
+                .codec
+                .to_pixels(decoded.platform_image())
+                .ok()
+                .and_then(|lease| lease.pixels().map(|jpeg| camera_exposure(image, jpeg)))
+                .unwrap_or(0),
+            Err(error) => {
+                let detail = error.message();
+                AppLog::global().info(&format!("No camera match for a RAW: {detail}"));
+                0
+            }
+        }
     }
 
     fn lens_profile(&self, request: &DecodeRequest, width: i32, height: i32) -> ProfileState {

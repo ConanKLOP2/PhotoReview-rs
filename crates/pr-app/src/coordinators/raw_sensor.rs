@@ -39,7 +39,7 @@ use pr_imaging::memory_headroom::{MemoryInfoSource, has_headroom_from};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::raw_linear::{
     CAMERA_PROFILE_WITH_NOISE, CAMERA_SPACE_UNAVAILABLE_MESSAGE, CameraTag, Denoise, DenoisedError, DenoisedSource,
-    HighlightMode, LinearImage, LinearRawDecoder, load_camera_profile,
+    HighlightMode, LinearImage, LinearRawDecoder, fill_camera_match, load_camera_profile,
 };
 
 use crate::misc::app_log::AppLog;
@@ -56,6 +56,8 @@ const THUMBNAIL_PIXELS: i64 = 320 * 320;
 const MAX_THUMBNAILS: usize = 256;
 /// Most photos whose lens profile is remembered.
 const MAX_PROFILES: usize = 256;
+/// Most photos whose camera match is remembered.
+const MAX_MATCHES: usize = 256;
 /// Most camera profiles kept read.
 const MAX_CAMERA_PROFILES: usize = 4;
 /// Bytes per sensor pixel a base at full size, its copy without spots and the render need beside the sensor data itself.
@@ -240,6 +242,8 @@ pub(crate) struct RawSensor {
     thumbnails: Mutex<Vec<Thumbnail>>,
     /// Photo key and what its file says about its lens profile, oldest first. Locked after `slot`, never before it.
     profiles: Mutex<Vec<(String, ProfileState)>>,
+    /// Photo key and its camera match, oldest first: measured once, until the edit holds it. Never locked with another.
+    matches: Mutex<Vec<(String, i32)>>,
     /// The camera profiles read, oldest first. A key names its content, so one that was read stays good.
     camera_profiles: Mutex<Vec<(BlobKey, Arc<CameraProfile>)>>,
 }
@@ -263,6 +267,7 @@ impl RawSensor {
             decoding: Mutex::new(()),
             thumbnails: Mutex::default(),
             profiles: Mutex::default(),
+            matches: Mutex::default(),
             camera_profiles: Mutex::default(),
         }
     }
@@ -277,6 +282,32 @@ impl RawSensor {
 
     fn profiles(&self) -> std::sync::MutexGuard<'_, Vec<(String, ProfileState)>> {
         self.profiles.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn matches(&self) -> std::sync::MutexGuard<'_, Vec<(String, i32)>> {
+        self.matches.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The camera match measured for `key` in this session.
+    pub(crate) fn camera_match(&self, key: &str) -> Option<i32> {
+        self.matches().iter().find(|(of, _)| of == key).map(|&(_, found)| found)
+    }
+
+    fn remember_match(&self, key: &str, found: i32) {
+        let mut matches = self.matches();
+        matches.retain(|(of, _)| of != key);
+        if matches.len() >= MAX_MATCHES {
+            matches.remove(0);
+        }
+        matches.push((key.to_owned(), found));
+    }
+
+    /// `values` with the camera match measured before, when they still need one.
+    fn matched(&self, key: &str, mut values: BaseValues) -> BaseValues {
+        if values.raw.needs_camera_match() {
+            values.raw.base_exposure = self.camera_match(key);
+        }
+        values
     }
 
     fn camera_profiles(&self) -> std::sync::MutexGuard<'_, Vec<(BlobKey, Arc<CameraProfile>)>> {
@@ -338,6 +369,7 @@ impl RawSensor {
         drop(slot);
         self.thumbnails().retain(|(of, ..)| of != key);
         self.profiles().retain(|(of, _)| of != key);
+        self.matches().retain(|(of, _)| of != key);
     }
 
     /// Files were renamed (old key to new key): the pixels are the same.
@@ -354,6 +386,14 @@ impl RawSensor {
             }
         }
         drop(thumbnails);
+        let mut matches = self.matches();
+        matches.retain(|(key, _)| moved.contains_key(key) || !moved.values().any(|(new, _)| new == key));
+        for (key, _) in matches.iter_mut() {
+            if let Some((new, _)) = moved.get(key.as_str()) {
+                key.clone_from(new);
+            }
+        }
+        drop(matches);
         let mut profiles = self.profiles();
         // What was known under a new name belonged to another file.
         profiles.retain(|(key, _)| moved.contains_key(key) || !moved.values().any(|(new, _)| new == key));
@@ -407,9 +447,10 @@ impl RawSensor {
         key: &str,
         values: &BaseValues,
     ) -> Option<(Arc<PixelBuffer>, Option<Arc<LensProfile>>)> {
+        let values = self.matched(key, *values);
         self.thumbnails()
             .iter()
-            .find(|(of, with, ..)| of == key && with.same_base(values))
+            .find(|(of, with, ..)| of == key && with.same_base(&values))
             .map(|(.., pixels, profile)| (Arc::clone(pixels), profile.clone()))
     }
 
@@ -428,6 +469,7 @@ impl RawSensor {
         if let Some(reason) = &self.backend.unavailable {
             return Err(SensorError::Failed(reason.clone()));
         }
+        let mut values = self.matched(key, values);
         let profiled = values.raw.camera_profile;
         let camera_space = profiled.is_some();
         if camera_space && Denoise::visible(values.noise).is_some() {
@@ -461,6 +503,17 @@ impl RawSensor {
         };
         if cancel.is_canceled() {
             return Err(SensorError::Canceled);
+        }
+        // Measured on the data already decoded: no second sensor decode.
+        if values.raw.needs_camera_match() && held.camera.is_none() {
+            let request = DecodeRequest::with_box(path, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Viewer);
+            fill_camera_match(&*self.backend.decoder, &request, &held.image, false, &mut values.raw);
+            if cancel.is_canceled() {
+                return Err(SensorError::Canceled);
+            }
+            if let Some(found) = values.raw.base_exposure {
+                self.remember_match(key, found);
+            }
         }
         let pixels = match (&camera_profile, &held.camera) {
             (None, _) => make_base(&held.image, &values.raw, max_pixels),

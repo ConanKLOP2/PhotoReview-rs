@@ -15,6 +15,8 @@
 //!
 //! - `EV`: median over the cells of `log2(luminance of the JPEG / luminance of the base)`; positive = the JPEG is
 //!   brighter. Cells near black or white in either picture are left out.
+//! - `match`: the camera match the app measures ([`camera_exposure`]), in EV; `EV r1`, `white % r1`, `dE r1`: the same
+//!   numbers for the base of rendering 1 with that match.
 //! - `L*`: 5th, 50th and 95th percentile of the cells.
 //! - `white %` / `black %`: pixels with a channel at 255 / with all channels at 0.
 //! - `dE`: CIEDE2000 between the cells, median and 95th percentile.
@@ -26,6 +28,7 @@ use std::sync::Arc;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::DecodeRequest;
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::develop::camera_match::camera_exposure;
 use pr_imaging::develop::raw_base::{RawRecipe, make_base};
 use pr_imaging::memory_headroom::{MemoryInfo, MemoryInfoSource};
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
@@ -311,16 +314,39 @@ fn decoders() -> Option<Decoders> {
     })
 }
 
-fn neutral_base(decoders: &Decoders, path: &Path) -> Result<PixelBuffer, String> {
-    let linear = decoders
+fn sensor_data(decoders: &Decoders, path: &Path) -> Result<LinearImage, String> {
+    decoders
         .sensor
         .decode_linear(&DecodeRequest::new(path, 0), HighlightMode::Blend, &CancelToken::new())
-        .map_err(|error| format!("sensor decode: {error}"))?;
+        .map_err(|error| format!("sensor decode: {error}"))
+}
+
+fn neutral_base(decoders: &Decoders, path: &Path) -> Result<PixelBuffer, String> {
+    let linear = sensor_data(decoders, path)?;
     make_base(&linear, &neutral_recipe(), i64::MAX).map_err(|error| format!("base: {error}"))
 }
 
-/// The base and the numbers of one RAW file.
-fn measure_file(decoders: &Decoders, path: &Path) -> Result<(PixelBuffer, i32, i32, Comparison), String> {
+/// The base of rendering 1 with the camera match `exposure`.
+fn matched_base(linear: &LinearImage, exposure: i32) -> Result<PixelBuffer, String> {
+    let recipe = RawRecipe {
+        base_exposure: Some(exposure),
+        ..RawRecipe::switched_on()
+    };
+    make_base(linear, &recipe, i64::MAX).map_err(|error| format!("base: {error}"))
+}
+
+/// The numbers of one RAW file.
+struct Measured {
+    base: PixelBuffer,
+    jpeg_width: i32,
+    jpeg_height: i32,
+    neutral: Comparison,
+    /// The camera match of the app, hundredths of an EV, and the numbers of rendering 1 with it.
+    exposure: i32,
+    matched: Comparison,
+}
+
+fn measure_file(decoders: &Decoders, path: &Path) -> Result<Measured, String> {
     let image = decoders
         .camera
         .decode(&DecodeRequest::new(path, 0))
@@ -333,9 +359,17 @@ fn measure_file(decoders: &Decoders, path: &Path) -> Result<(PixelBuffer, i32, i
         .to_pixels(image.platform_image())
         .map_err(|error| format!("camera JPEG pixels: {error}"))?;
     let jpeg = lease.pixels().ok_or("camera JPEG without pixels")?;
-    let base = neutral_base(decoders, path)?;
-    let comparison = compare(&base, jpeg);
-    Ok((base, jpeg.width(), jpeg.height(), comparison))
+    let linear = sensor_data(decoders, path)?;
+    let base = make_base(&linear, &neutral_recipe(), i64::MAX).map_err(|error| format!("base: {error}"))?;
+    let exposure = camera_exposure(&linear, jpeg);
+    Ok(Measured {
+        neutral: compare(&base, jpeg),
+        matched: compare(&matched_base(&linear, exposure)?, jpeg),
+        jpeg_width: jpeg.width(),
+        jpeg_height: jpeg.height(),
+        exposure,
+        base,
+    })
 }
 
 fn raw_files(dir: &Path) -> Vec<PathBuf> {
@@ -360,10 +394,11 @@ fn measure_neutral_base_against_the_camera_jpeg() {
     assert!(!files.is_empty(), "no RAW file in the folder of {DIR_VAR}");
 
     println!(
-        "\n| file | base | JPEG | EV | L* base 5/50/95 | L* JPEG 5/50/95 | white % base/JPEG | black % base/JPEG | dE median | dE p95 |"
+        "\n| file | base | JPEG | EV | L* base 5/50/95 | L* JPEG 5/50/95 | white % base/JPEG | black % base/JPEG | dE median | dE p95 | match | EV r1 | white % r1 | dE r1 |"
     );
-    println!("| --- | --- | --- | ---: | --- | --- | --- | --- | ---: | ---: |");
+    println!("| --- | --- | --- | ---: | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
     let (mut evs, mut deltas) = (Vec::new(), Vec::new());
+    let (mut matched_evs, mut matched_deltas) = (Vec::new(), Vec::new());
     // One after the other: a full-size base and its sensor data are large.
     for (index, path) in files.iter().enumerate() {
         let extension = path
@@ -372,9 +407,16 @@ fn measure_neutral_base_against_the_camera_jpeg() {
             .unwrap_or_default();
         let label = format!("{} .{extension}", index + 1);
         match measure_file(&decoders, path) {
-            Ok((base, jpeg_width, jpeg_height, c)) => {
+            Ok(Measured {
+                base,
+                jpeg_width,
+                jpeg_height,
+                neutral: c,
+                exposure,
+                matched,
+            }) => {
                 println!(
-                    "| {label} | {}x{} | {jpeg_width}x{jpeg_height} | {:+.2} | {:.0}/{:.0}/{:.0} | {:.0}/{:.0}/{:.0} | {:.2}/{:.2} | {:.2}/{:.2} | {:.1} | {:.1} |",
+                    "| {label} | {}x{} | {jpeg_width}x{jpeg_height} | {:+.2} | {:.0}/{:.0}/{:.0} | {:.0}/{:.0}/{:.0} | {:.2}/{:.2} | {:.2}/{:.2} | {:.1} | {:.1} | {:+.2} | {:+.2} | {:.2} | {:.1} |",
                     base.width(),
                     base.height(),
                     c.ev,
@@ -390,7 +432,13 @@ fn measure_neutral_base_against_the_camera_jpeg() {
                     c.jpeg_black,
                     c.delta_median,
                     c.delta_p95,
+                    f64::from(exposure) / 100.0,
+                    matched.ev,
+                    matched.base_white,
+                    matched.delta_median,
                 );
+                matched_evs.extend(Some(matched.ev).filter(|ev| ev.is_finite()));
+                matched_deltas.push(matched.delta_median);
                 evs.extend(Some(c.ev).filter(|ev| ev.is_finite()));
                 deltas.push(c.delta_median);
             }
@@ -406,6 +454,11 @@ fn measure_neutral_base_against_the_camera_jpeg() {
         deltas.len(),
         percentile(&mut evs, 0.5),
         percentile(&mut deltas, 0.5)
+    );
+    println!(
+        "rendering 1: EV {:+.2}, dE {:.1}",
+        percentile(&mut matched_evs, 0.5),
+        percentile(&mut matched_deltas, 0.5)
     );
 }
 
@@ -552,9 +605,12 @@ fn a_synthetic_dng_with_a_preview_half_a_stop_brighter_is_reported_as_half_a_sto
     assert!(write_grey_dng(&root, &path, brighter(centre_grey(&base), 0.5)));
     let before = std::fs::read(&path).expect("read the DNG");
 
-    let (_, width, height, result) = measure_file(&decoders, &path).expect("measure the synthetic DNG");
+    let measured = measure_file(&decoders, &path).expect("measure the synthetic DNG");
+    let result = measured.neutral;
 
-    assert_eq!((width, height), (160, 96));
+    assert_eq!((measured.jpeg_width, measured.jpeg_height), (160, 96));
+    assert!((measured.exposure - 50).abs() <= 5, "{}", measured.exposure);
+    assert!(measured.matched.ev.abs() <= 0.05, "{:?}", measured.matched);
     assert!((result.ev - 0.5).abs() <= 0.05, "{result:?}");
     assert_eq!(std::fs::read(&path).expect("read the DNG again"), before);
 }

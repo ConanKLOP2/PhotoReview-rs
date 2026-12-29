@@ -7,6 +7,11 @@
 //! like that decode; then recovery, which is the highlights slider of [`super::lut`] moved down by it, told how far above
 //! white this photo and exposure can reach.
 //!
+//! With [`RawRecipe::rendering`] 1 the light is also multiplied by `2^base_exposure` (the camera match of the photo), and
+//! the encoded value goes through a shoulder before the recovery: unchanged up to [`SHOULDER_KNEE`], then compressed so
+//! that the light that was display white before the camera match is display white after it. A match not measured yet
+//! renders as 0.
+//!
 //! Every channel is developed on its own, so highlights clipped in all three colours stay grey only at neutral white
 //! balance (temperature and tint 0). Otherwise they take on its cast, and recovery, which pulls the channels with the
 //! smaller gains further down, makes that cast stronger.
@@ -43,6 +48,40 @@ const PIXEL: usize = BYTES_PER_PIXEL as usize;
 const SAMPLES: usize = 3;
 
 const ENTRIES: usize = 4096;
+
+/// Encoded value up to which a camera match renders exactly as the plain curve.
+pub const SHOULDER_KNEE: f64 = 0.5;
+
+/// The highlight shoulder of a camera match: `knee + x / (1 + bend x)` for `x` above the knee, which leaves the knee
+/// with slope 1 and takes `encode(gain)` to 1.
+#[derive(Debug, Clone, Copy)]
+struct Shoulder {
+    bend: f64,
+}
+
+impl Shoulder {
+    /// `None` for a gain that brightens nothing.
+    fn of(gain: f64) -> Option<Self> {
+        let top = encode(gain) - SHOULDER_KNEE;
+        let room = 1.0 - SHOULDER_KNEE;
+        (gain > 1.0).then(|| Self {
+            bend: 1.0 / room - 1.0 / top,
+        })
+    }
+
+    fn apply(self, encoded: f64) -> f64 {
+        if encoded <= SHOULDER_KNEE {
+            return encoded;
+        }
+        let above = encoded - SHOULDER_KNEE;
+        SHOULDER_KNEE + above / (1.0 + self.bend * above)
+    }
+}
+
+/// The camera match of a clamped recipe in stops.
+fn base_stops(recipe: &RawRecipe) -> f64 {
+    f64::from(recipe.base_exposure.unwrap_or(0)) / 100.0
+}
 
 /// Why [`make_base`] gave no picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,7 +315,7 @@ pub fn sensor_gains(raw: &RawRecipe) -> SensorGains {
     let raw = raw.clamped();
     let [blue, green, red] = white_balance_stops(raw.temperature, raw.tint).map(f64::exp2);
     SensorGains {
-        exposure: (f64::from(raw.exposure) / 100.0).exp2(),
+        exposure: (f64::from(raw.exposure) / 100.0 + base_stops(&raw)).exp2(),
         rgb: [red, green, blue],
     }
 }
@@ -286,6 +325,7 @@ struct Development {
     shape: Shape,
     /// The linear gain of each channel in the order blue, green, red.
     gains: [f64; 3],
+    shoulder: Option<Shoulder>,
 }
 
 impl Development {
@@ -295,16 +335,24 @@ impl Development {
         let exposure = f64::from(recipe.exposure) / 100.0;
         let stops = white_balance_stops(recipe.temperature, recipe.tint);
         let largest = stops.into_iter().fold(f64::NEG_INFINITY, f64::max);
-        let white = encode(scale * (exposure + largest).exp2()).max(1.0);
+        let base = base_stops(&recipe);
+        let shoulder = Shoulder::of(base.exp2());
+        let brightest = encode(scale * (exposure + base + largest).exp2());
+        let white = shoulder
+            .map_or(brightest, |shoulder| shoulder.apply(brightest))
+            .max(1.0);
         Self {
             shape: Shape::highlights_only(white, -recipe.recovery),
-            gains: stops.map(|stop| scale * (exposure + stop).exp2()),
+            gains: stops.map(|stop| scale * (exposure + base + stop).exp2()),
+            shoulder,
         }
     }
 
     /// The encoded value, `0..=1`, of the sample `share` of 65535 in a channel of `gain`.
     fn value(&self, share: f64, gain: f64) -> f64 {
-        self.shape.tone(encode(share * gain))
+        let encoded = encode(share * gain);
+        self.shape
+            .tone(self.shoulder.map_or(encoded, |shoulder| shoulder.apply(encoded)))
     }
 }
 

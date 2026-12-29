@@ -6,6 +6,7 @@ use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Range, RangeKind, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::{AiNoise, EditRecipe};
 use pr_core::sync::CancelToken;
+use pr_imaging::develop::camera_match::camera_exposure;
 use pr_imaging::develop::raw_base::{
     RawBaseError, RawRecipe, RgbU16, blend_linear, make_base, make_base16, reduce_linear, reduce_rgb16,
     sensor_values_only,
@@ -32,6 +33,8 @@ fn recipe(exposure: i32, temperature: i32, tint: i32, recovery: i32) -> RawRecip
         recovery,
         profile: 0,
         camera_profile: None,
+        rendering: 0,
+        base_exposure: None,
     }
 }
 
@@ -244,6 +247,8 @@ fn source_zero_gives_the_neutral_picture_and_values_are_clamped() {
         recovery: -5,
         profile: -1,
         camera_profile: None,
+        rendering: -1,
+        base_exposure: Some(900),
     };
     assert_eq!(wild.clamped(), recipe(300, -100, 100, 0));
 }
@@ -715,4 +720,89 @@ fn a_look_names_the_denoised_picture_only_with_the_sensor_data_and_keeps_16_bits
     edit.raw = RawRecipe::default();
     assert_eq!(Look::of(&edit).noise, None);
     assert!(Look::of(&edit).is_neutral());
+}
+
+// ------------------------------------------------------------------------------------------------ the camera match
+
+/// Rendering 1 with a camera match of `base` hundredths of an EV.
+fn matched(base: i32, recovery: i32) -> RawRecipe {
+    RawRecipe {
+        rendering: 1,
+        base_exposure: Some(base),
+        ..recipe(0, 0, 0, recovery)
+    }
+}
+
+#[test]
+fn rendering_zero_ignores_a_camera_match_and_a_match_of_zero_is_the_plain_curve() {
+    let plain = bytes_of(&make_base(&ramp(2.0), &recipe(0, 0, 0, 20), i64::MAX).expect("plain"));
+    let old = RawRecipe {
+        base_exposure: Some(200),
+        ..recipe(0, 0, 0, 20)
+    };
+
+    for settings in [old, matched(0, 20)] {
+        let base = bytes_of(&make_base(&ramp(2.0), &settings, i64::MAX).expect("base"));
+        assert!(base == plain, "{settings:?}");
+    }
+}
+
+#[test]
+fn a_camera_match_brightens_shadows_as_exposure_does_and_keeps_highlights_below_white() {
+    // Encoded values below the knee: the same as the plain curve with that exposure.
+    for sample in [200, 2_000, 4_000] {
+        assert_eq!(
+            grey(sample, 1.0, matched(166, 0)),
+            grey(sample, 1.0, recipe(166, 0, 0, 0)),
+            "{sample}"
+        );
+    }
+    let mut last = 0;
+    for sample in (0..=u16::MAX).step_by(257) {
+        let value = grey(sample, 1.0, matched(166, 0));
+        assert!(value >= last, "{sample}: {value} < {last}");
+        last = value;
+    }
+    // 90 % of display white: clipped by the plain gain, not by the shoulder.
+    assert_eq!(grey(58_982, 1.0, recipe(166, 0, 0, 0)), 255);
+    assert!(grey(58_982, 1.0, matched(166, 0)) < 255);
+    assert!(grey(58_982, 1.0, matched(300, 0)) < 255);
+    // Display white stays white, and highlight data above it comes back with recovery.
+    assert_eq!(grey(32_768, 2.0, matched(166, 0)), 255);
+    assert!(grey(40_000, 2.0, matched(166, 100)) < 255);
+}
+
+#[test]
+fn every_depth_and_size_of_a_matched_base_agrees() {
+    for settings in [matched(166, 0), matched(300, 60)] {
+        let base = make_base(&ramp(2.0), &settings, i64::MAX).expect("base");
+        let deep = make_base16(ramp(2.0), &sensor_look(settings)).expect("picture");
+        assert_within_one_level(&deep, &base, &format!("{settings:?}"));
+        let flat = image(2, 2, 1.0, &[[30_000; 3]; 4]);
+        let reduced = make_base(&flat, &settings, 1).expect("reduced");
+        assert_eq!(bytes_of(&reduced)[0], grey(30_000, 1.0, settings));
+    }
+}
+
+#[test]
+fn the_camera_match_is_the_brightness_of_the_jpeg_over_the_neutral_base() {
+    let sensor = image(64, 48, 1.0, &[[11_796; 3]; 64 * 48]);
+    let neutral = grey(11_796, 1.0, recipe(0, 0, 0, 0));
+    let jpeg = |value: u8| {
+        let mut picture = PixelBuffer::allocate(32, 24, PixelLayout::Bgr32).expect("jpeg");
+        for pixel in picture.bytes_mut().expect("bytes").chunks_exact_mut(4) {
+            pixel.copy_from_slice(&[value, value, value, 255]);
+        }
+        picture
+    };
+    let linear = |value: u8| ((f64::from(value) / 255.0 + 0.055) / 1.055).powf(2.4);
+    let brighter =
+        |stops: f64| ((1.055 * (linear(neutral) * stops.exp2()).powf(1.0 / 2.4) - 0.055) * 255.0).round() as u8;
+
+    assert!((camera_exposure(&sensor, &jpeg(brighter(1.0))) - 100).abs() <= 3);
+    // Never darker, and nothing to compare gives nothing.
+    assert_eq!(camera_exposure(&sensor, &jpeg(brighter(-1.0))), 0);
+    assert_eq!(camera_exposure(&sensor, &jpeg(255)), 0);
+    let dim = image(64, 48, 1.0, &[[700; 3]; 64 * 48]);
+    assert_eq!(camera_exposure(&dim, &jpeg(230)), 300);
 }
