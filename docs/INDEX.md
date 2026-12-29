@@ -14,6 +14,7 @@ One row per document (or per folder where a folder is one document set). Check t
 | [`../README.md`](../README.md) | Project summary, status and links to the plan | First visit to the repo |
 | [`PLAN.md`](PLAN.md) | Phases, gates, stack (Vietnamese) | Planning / picking next work |
 | [`LIGHTROOM-PLAN.md`](LIGHTROOM-PLAN.md) | Lightroom-style features (rating, library, compare, edit): shared design, ordered PRs, open decisions; state of the second and third rounds (ADRs of 2026-12-26); what the round of 2026-12-28 leaves out; what the AI tools ([ADR](adr/ADR-D-2026-12-26-local-ai.md)), Auto and the portrait tools ([ADR](adr/ADR-D-2026-12-27-portrait-and-auto.md)) leave out | Before working on any of these features |
+| [`LIGHTROOM-GAPS-PLAN.md`](LIGHTROOM-GAPS-PLAN.md) | What is still missing compared with Lightroom, in proposed order, and what needs the owner | Before starting one of those features |
 | [`WORKSPACE-PLAN.md`](WORKSPACE-PLAN.md) | Switchable workspace layout (panels, grid, filmstrip, sliders): decisions, ordered PRs W1 to W17, defaults | Before working on the workspace layout |
 | [`DEVELOP-PLAN.md`](DEVELOP-PLAN.md) | More Develop controls, curve, turn, straighten, History panel: formulas, file format, ordered PRs D1 to D16 | Before working on edits or their rendering |
 | [`MULTISELECT-PLAN.md`](MULTISELECT-PLAN.md) | Selecting several photos and batch actions: safety rules, types, ordered PRs S1 to S13 | Before working on selection or batch actions |
