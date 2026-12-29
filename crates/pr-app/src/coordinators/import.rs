@@ -204,6 +204,21 @@ impl ImportRun {
             }
         }
         self.next += 1;
+        self.skip_held_sidecars();
+    }
+
+    /// Passes over the sidecars whose photo or video was not copied, reporting them.
+    fn skip_held_sidecars(&mut self) {
+        while let Some(item) = self.plan.copies.get(self.next) {
+            let made = |copy: &usize| self.made.get(*copy).copied().unwrap_or(false);
+            if item.needs.iter().all(made) {
+                return;
+            }
+            self.tally
+                .failed
+                .push((item.source.clone(), ImportFailure::PhotoFailed));
+            self.next += 1;
+        }
     }
 
     /// The report: copies not reached are counted, and a file equal to one that was not copied is not "there".

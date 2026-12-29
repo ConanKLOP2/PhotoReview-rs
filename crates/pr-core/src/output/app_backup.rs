@@ -531,7 +531,10 @@ impl Writer<'_> {
         }
         let name = format!("{BLOBS_DIR}/{key}.blob");
         let destination = self.folder.join(&name);
-        let (hash, length) = copy_stream(self.file_system, source, &destination)?;
+        let (hash, length) = copy_stream(self.file_system, source, &destination).inspect_err(|_| {
+            // Not listed yet, so `discard` does not know it.
+            let _ = self.file_system.delete(&destination);
+        })?;
         if hash != key {
             self.file_system.delete(&destination)?;
             return Ok(false);
@@ -584,6 +587,44 @@ impl Writer<'_> {
             }
         }
         Ok(wanted_locals.len() + wanted_blobs.len())
+    }
+
+    /// Writes the files of `documents` and last the manifest. Returns what was taken and how many named files could
+    /// not be.
+    fn write(
+        &mut self,
+        paths: &AppPaths,
+        documents: &[(Part, Map<String, Value>)],
+        now: DateTimeUtc,
+    ) -> Result<(Counts, usize), BackupError> {
+        let mut counts = Counts::default();
+        let mut missing_files = 0;
+        for (part, fields) in documents {
+            if self.cancel.is_canceled() {
+                break;
+            }
+            counts.add_store(*part, fields);
+            let text = serde_json::to_string_pretty(fields).map_err(io::Error::other)?;
+            self.text(part.file_name().to_owned(), &text)?;
+            if *part == Part::Edits {
+                missing_files = self.edit_files(paths, fields, &mut counts)?;
+            }
+        }
+        // Without a manifest the folder is not a backup, so nothing half written is ever taken for one.
+        if self.cancel.is_canceled() {
+            return Err(BackupError::Canceled);
+        }
+        let manifest = json!({
+            "format": FORMAT,
+            "app_version": env!("CARGO_PKG_VERSION"),
+            "created": now.to_json(),
+            "counts": counts.to_json(),
+            "files": self.files,
+        });
+        let text = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
+        self.file_system
+            .write_all_text_atomic(&self.folder.join(MANIFEST), &text, true)?;
+        Ok((counts, missing_files))
     }
 
     /// Removes what this writer made, and the folders that are then empty: a file someone else put there stays.
@@ -647,33 +688,7 @@ pub fn export_cancellable(
         files: Vec::new(),
         cancel,
     };
-    let mut counts = Counts::default();
-    let mut missing_files = 0;
-    for (part, fields) in &documents {
-        if cancel.is_canceled() {
-            break;
-        }
-        counts.add_store(*part, fields);
-        let text = serde_json::to_string_pretty(fields).map_err(io::Error::other)?;
-        writer.text(part.file_name().to_owned(), &text)?;
-        if *part == Part::Edits {
-            missing_files = writer.edit_files(paths, fields, &mut counts)?;
-        }
-    }
-    // Without a manifest the folder is not a backup, so nothing half written is ever taken for one.
-    if cancel.is_canceled() {
-        writer.discard();
-        return Err(BackupError::Canceled);
-    }
-    let manifest = json!({
-        "format": FORMAT,
-        "app_version": env!("CARGO_PKG_VERSION"),
-        "created": now.to_json(),
-        "counts": counts.to_json(),
-        "files": writer.files,
-    });
-    let text = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
-    file_system.write_all_text_atomic(&writer.folder.join(MANIFEST), &text, true)?;
+    let (counts, missing_files) = writer.write(paths, &documents, now).inspect_err(|_| writer.discard())?;
     Ok(ExportReport {
         folder: writer.folder,
         counts,

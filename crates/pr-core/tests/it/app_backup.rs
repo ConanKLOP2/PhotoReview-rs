@@ -467,6 +467,8 @@ struct Sweeping {
     watched_reads: AtomicUsize,
     /// Cancelled at the first write.
     cancel_on_write: Option<CancelToken>,
+    /// A file whose reads fail, and one whose write fails.
+    broken: PathBuf,
 }
 
 impl FileSystem for Sweeping {
@@ -489,6 +491,9 @@ impl FileSystem for Sweeping {
         PhysicalFileSystem.delete(path)
     }
     fn open_read_shared(&self, path: &Path, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {
+        if path == self.broken {
+            return Err(io::Error::other("broken"));
+        }
         if path == self.watched {
             self.watched_reads.fetch_add(1, Ordering::SeqCst);
         }
@@ -505,6 +510,9 @@ impl FileSystem for Sweeping {
     fn write_all_text_atomic(&self, path: &Path, text: &str, durable: bool) -> io::Result<()> {
         if let Some(cancel) = &self.cancel_on_write {
             cancel.cancel();
+        }
+        if self.broken.file_name() == path.file_name() {
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
         }
         PhysicalFileSystem.write_all_text_atomic(path, text, durable)
     }
@@ -536,6 +544,7 @@ fn files_swept_between_their_copy_and_the_write_of_the_edits_are_put_back() {
         watched: PathBuf::new(),
         watched_reads: AtomicUsize::new(0),
         cancel_on_write: None,
+        broken: PathBuf::new(),
     });
     let file_system: Arc<dyn FileSystem> = sweeping.clone();
     // With a file here, the dry run reads it once and the change a second time.
@@ -563,6 +572,7 @@ fn the_backup_is_not_read_again_under_the_lock_for_files_that_are_there() {
         watched: folder.join("edit-locals").join(format!("{}.json", key.to_hex())),
         watched_reads: AtomicUsize::new(0),
         cancel_on_write: None,
+        broken: PathBuf::new(),
     });
     let file_system: Arc<dyn FileSystem> = counting.clone();
     let planned = plan(&disk(), &b.paths, &folder, None).expect("plan");
@@ -736,6 +746,7 @@ fn a_cancelled_export_leaves_no_folder_of_its_own() {
         watched: PathBuf::new(),
         watched_reads: AtomicUsize::new(0),
         cancel_on_write: Some(cancel.clone()),
+        broken: PathBuf::new(),
     });
 
     let result = export_cancellable(&cancelling, &a.paths, &chosen, now(), &cancel);
@@ -746,6 +757,39 @@ fn a_cancelled_export_leaves_no_folder_of_its_own() {
         .map(|entry| entry.expect("entry").file_name())
         .collect();
     assert_eq!(left, ["theirs.txt"]);
+}
+
+#[test]
+fn an_export_that_fails_leaves_no_folder_of_its_own() {
+    let root = TempRoot::new("backup");
+    let a = Profile::new(&root, "a");
+    let key = a.fill();
+    let patch = a.locals().get_with(&a.blobs(), key).expect("locals").removals[0].patch;
+    let chosen = root.path().join("chosen");
+    fs::create_dir_all(&chosen).expect("chosen");
+    fs::write(chosen.join("theirs.txt"), b"kept").expect("theirs");
+
+    // The copy of a picture, after its new file was made; then the last write of all.
+    for broken in [a.blobs().path(patch), PathBuf::from("manifest.json")] {
+        let failing: Arc<dyn FileSystem> = Arc::new(Sweeping {
+            edits: PathBuf::new(),
+            doomed: Vec::new(),
+            reads: AtomicUsize::new(0),
+            watched: PathBuf::new(),
+            watched_reads: AtomicUsize::new(0),
+            cancel_on_write: None,
+            broken: broken.clone(),
+        });
+
+        let result = export(&failing, &a.paths, &chosen, now());
+
+        assert!(matches!(result, Err(BackupError::Io(_))), "{broken:?}: {result:?}");
+        let left: Vec<_> = fs::read_dir(&chosen)
+            .expect("chosen")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(left, ["theirs.txt"], "{broken:?}");
+    }
 }
 
 #[test]

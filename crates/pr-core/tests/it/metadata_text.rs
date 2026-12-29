@@ -1187,3 +1187,18 @@ fn the_marks_of_an_export_are_those_of_the_sidecar_else_of_the_jpeg() {
     let structured = document("", "<dc:subject>one</dc:subject>");
     assert!(export_marks(r"C:\p\a.jpg", Some(structured.as_bytes()), &jpeg).is_err());
 }
+
+#[test]
+fn keywords_of_a_jpeg_that_are_not_understood_are_not_dropped_silently() {
+    let packet = document(r#"xmp:Rating="5""#, "<dc:subject>one</dc:subject>");
+    let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    payload.extend_from_slice(packet.as_bytes());
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    jpeg.extend_from_slice(&u16::try_from(payload.len() + 2).expect("short").to_be_bytes());
+    jpeg.extend_from_slice(&payload);
+    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+
+    let marks = export_marks(r"C:\p\a.jpg", None, &jpeg);
+
+    assert!(marks.is_err(), "{marks:?}");
+}

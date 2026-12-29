@@ -686,3 +686,26 @@ fn patch_jpeg_camera_data_that_may_point_behind_the_image_is_refused() {
     let grown = [&marked[..at], added, &marked[at..]].concat();
     assert_eq!(verify_jpeg_patch(&marked, &grown), Err(JpegXmpError::Unverified));
 }
+
+#[test]
+fn patch_jpeg_exif_naming_the_same_long_table_again_and_again_is_refused() {
+    // Entries may share one table, so a 64 KiB block can name far more values than it holds.
+    const COUNT: u16 = 16_000;
+    let mut tiff = b"MM\0*\0\0\0\x08".to_vec();
+    let tags = [0x0111_u16, 0x0117, 0x0111, 0x0117, 0x0111, 0x0117];
+    let entries = u16::try_from(tags.len()).unwrap();
+    let data = 8 + 2 + u32::from(entries) * 12 + 4;
+    tiff.extend_from_slice(&entries.to_be_bytes());
+    for tag in tags {
+        tiff.extend_from_slice(&tag.to_be_bytes());
+        tiff.extend_from_slice(&3_u16.to_be_bytes());
+        tiff.extend_from_slice(&u32::from(COUNT).to_be_bytes());
+        tiff.extend_from_slice(&data.to_be_bytes());
+    }
+    tiff.extend_from_slice(&[0; 4]);
+    tiff.resize(tiff.len() + usize::from(COUNT) * 2, 0);
+    let exif = segment(0xE1, &[b"Exif\0\0".as_slice(), &tiff].concat());
+    let file = jpeg(&[exif], b"data behind the image");
+
+    assert_eq!(apply(&file, &stars(3)), Err(JpegXmpError::MakerNote));
+}
