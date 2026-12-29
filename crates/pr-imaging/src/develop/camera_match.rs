@@ -20,14 +20,22 @@ const RANGE: std::ops::RangeInclusive<f64> = 0.005..=0.9;
 /// Most pixels of the base that is measured.
 const BASE_PIXELS: i64 = 1_000_000;
 
-/// The camera match in EV, not clamped; `None` when the two pictures give none.
+/// Times the developed picture is measured again. The first value is a ratio of the encoded pictures, while the recipe
+/// applies it to the light before the curve and the shoulder, so it falls short; each round closes what is left.
+const REFINEMENTS: usize = 3;
+
+/// The camera match in EV of the neutral base, not clamped; `None` when the two pictures give none.
 #[must_use]
 pub fn camera_match_stops(image: &LinearImage, jpeg: &PixelBuffer) -> Option<f64> {
     let neutral = RawRecipe {
         source: 1,
         ..RawRecipe::default()
     };
-    let base = make_base(image, &neutral, BASE_PIXELS).ok()?;
+    stops_to(&make_base(image, &neutral, BASE_PIXELS).ok()?, jpeg)
+}
+
+/// How much brighter `jpeg` is than `base`, in EV.
+fn stops_to(base: &PixelBuffer, jpeg: &PixelBuffer) -> Option<f64> {
     let aspect = f64::from(jpeg.width()) / f64::from(jpeg.height());
     let short = |ratio: f64| ((GRID as f64 * ratio).round() as usize).clamp(1, GRID);
     let (across, down) = if aspect >= 1.0 {
@@ -35,7 +43,7 @@ pub fn camera_match_stops(image: &LinearImage, jpeg: &PixelBuffer) -> Option<f64
     } else {
         (short(aspect), GRID)
     };
-    let from = cells(&base, aspect, across, down)?;
+    let from = cells(base, aspect, across, down)?;
     let to = cells(jpeg, aspect, across, down)?;
     let mut stops: Vec<f64> = from
         .into_iter()
@@ -50,14 +58,32 @@ pub fn camera_match_stops(image: &LinearImage, jpeg: &PixelBuffer) -> Option<f64
     stops.get(stops.len() / 2).copied()
 }
 
-/// [`camera_match_stops`] as [`RawRecipe::base_exposure`] holds it: hundredths of an EV, never darkening, at most
-/// [`RAW_BASE_LIMIT`]; 0 without a match.
+/// [`RawRecipe::base_exposure`] with which the picture developed with rendering 1 is as bright as `jpeg`: hundredths of
+/// an EV, never darkening, at most [`RAW_BASE_LIMIT`]; 0 without a match.
 #[must_use]
 pub fn camera_exposure(image: &LinearImage, jpeg: &PixelBuffer) -> i32 {
-    camera_match_stops(image, jpeg).map_or(0, |stops| {
-        // Clamped to the range first, so the conversion cannot truncate.
-        (stops * 100.0).clamp(0.0, f64::from(RAW_BASE_LIMIT)).round() as i32
-    })
+    // Clamped to the range first, so the conversion cannot truncate.
+    let held = |stops: f64| (stops * 100.0).clamp(0.0, f64::from(RAW_BASE_LIMIT)).round() as i32;
+    let mut exposure = camera_match_stops(image, jpeg).map_or(0, held);
+    for _ in 0..REFINEMENTS {
+        if exposure == 0 {
+            break;
+        }
+        let recipe = RawRecipe {
+            source: 1,
+            rendering: 1,
+            base_exposure: Some(exposure),
+            ..RawRecipe::default()
+        };
+        let Some(left) = make_base(image, &recipe, BASE_PIXELS)
+            .ok()
+            .and_then(|base| stops_to(&base, jpeg))
+        else {
+            break;
+        };
+        exposure = held(f64::from(exposure) / 100.0 + left);
+    }
+    exposure
 }
 
 /// The mean linear luminance of the cells of `picture` (`Bgr32`), cut at the centre to the shape `aspect`.

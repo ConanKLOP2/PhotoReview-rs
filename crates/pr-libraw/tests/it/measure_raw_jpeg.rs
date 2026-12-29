@@ -609,7 +609,8 @@ fn a_synthetic_dng_with_a_preview_half_a_stop_brighter_is_reported_as_half_a_sto
     let result = measured.neutral;
 
     assert_eq!((measured.jpeg_width, measured.jpeg_height), (160, 96));
-    assert!((measured.exposure - 50).abs() <= 5, "{}", measured.exposure);
+    // A gain on the light, not the 0.5 EV between the encoded pictures.
+    assert!((30..=60).contains(&measured.exposure), "{}", measured.exposure);
     assert!(measured.matched.ev.abs() <= 0.05, "{:?}", measured.matched);
     assert!((result.ev - 0.5).abs() <= 0.05, "{result:?}");
     assert_eq!(std::fs::read(&path).expect("read the DNG again"), before);

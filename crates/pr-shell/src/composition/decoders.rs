@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pr_core::abstractions::{FileSystem, SourceReadPriority, SourceReader};
+use pr_core::abstractions::{FileSystem, NullLog, SourceReadPriority, SourceReader};
 use pr_core::catalog::types::get_extension;
 use pr_core::edit::blob_store::{BlobKey, BlobStore};
 use pr_core::metadata::RawFrame;
@@ -17,6 +17,7 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
 use pr_imaging::develop::camera_match::camera_exposure;
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
 use pr_imaging::factory::DecoderProvider;
+use pr_imaging::fallback::FallbackImageDecoder;
 use pr_imaging::memory_headroom::MemoryInfoSource;
 use pr_imaging::raw_linear::{
     CameraTag, Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearOptions, LinearRawDecoder,
@@ -180,13 +181,24 @@ pub fn linear_decoder(deps: &DecoderDeps) -> Arc<dyn LinearRawDecoder> {
         source_reader: Arc::clone(&deps.source_reader),
         codec: Arc::clone(&deps.codec),
         camera_jpeg: RawDecoder::with_options(
-            Arc::new(TurboJpegDecoder::native(
-                Arc::clone(&deps.codec),
-                Arc::clone(&deps.fine_scaler),
-                Arc::clone(&deps.memory_info),
-                Arc::clone(&deps.turbojpeg_texts),
+            // TurboJPEG refuses a preview with an embedded ICC profile (an Adobe RGB camera); WIC converts it to sRGB.
+            Arc::new(FallbackImageDecoder::new(
+                Arc::new(TurboJpegDecoder::native(
+                    Arc::clone(&deps.codec),
+                    Arc::clone(&deps.fine_scaler),
+                    Arc::clone(&deps.memory_info),
+                    Arc::clone(&deps.turbojpeg_texts),
+                )),
+                DecoderBackend::TurboJpeg,
+                Arc::new(WicDirectDecoder::new(
+                    Arc::clone(&deps.codec),
+                    None,
+                    Arc::clone(&deps.memory_info),
+                )),
+                Arc::new(NullLog),
+                None,
             )),
-            // No fallback: only an embedded JPEG is a camera match.
+            // No RAW preview fallback: only an embedded JPEG is a camera match.
             RawDecoderOptions {
                 source_reader: Some(Arc::clone(&deps.source_reader)),
                 ..RawDecoderOptions::default()
