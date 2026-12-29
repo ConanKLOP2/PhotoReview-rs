@@ -244,6 +244,12 @@ fn build_found(found: &FoundRow, language: &str, out: &mut PanelBuilder<'_>) {
         (view.offline, SearchText::Offline { count: view.offline }),
         (view.unsearched, SearchText::Unsearched { count: view.unsearched }),
         (view.undecided, SearchText::Undecided { count: view.undecided }),
+        (
+            view.without_texts,
+            SearchText::WithoutTexts {
+                count: view.without_texts,
+            },
+        ),
         (found.changed, SearchText::Changed { count: found.changed }),
     ] {
         if count > 0 {

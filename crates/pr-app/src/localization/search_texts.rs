@@ -110,6 +110,10 @@ pub enum SearchText<'a> {
     Undecided {
         count: usize,
     },
+    /// Photos whose index was made before it held title, caption and creator.
+    WithoutTexts {
+        count: usize,
+    },
     NotInLibrary {
         folder: &'a str,
     },
@@ -367,6 +371,14 @@ pub fn text(code: &str, sentence: SearchText<'_>) -> String {
                 &format!("Số ảnh không xét được: {count}"),
             )
         }
+        T::WithoutTexts { count } => {
+            let count = grouped(code, count);
+            pick(
+                code,
+                &format!("Texts not indexed: {count}; update those folders"),
+                &format!("Chưa lập chỉ mục chữ: {count}; hãy cập nhật các thư mục đó"),
+            )
+        }
         T::NotInLibrary { folder } => pick(
             code,
             &format!("Not in the library, so not searched: {folder}"),
@@ -444,6 +456,9 @@ pub fn field(code: &str, field: RuleField) -> String {
         RuleField::Flag => pick(code, "Flag", "Cờ"),
         RuleField::Label => pick(code, "Colour label", "Nhãn màu"),
         RuleField::Keyword => pick(code, "Keyword", "Từ khoá"),
+        RuleField::Title => pick(code, "Title", "Tiêu đề"),
+        RuleField::Caption => pick(code, "Caption", "Chú thích"),
+        RuleField::Creator => pick(code, "Creator", "Tác giả"),
         RuleField::Camera => pick(code, "Camera", "Máy ảnh"),
         RuleField::Lens => pick(code, "Lens", "Ống kính"),
         RuleField::Iso => pick(code, "ISO", "ISO"),
@@ -476,7 +491,7 @@ pub fn operator(code: &str, rule: &Rule) -> String {
         | Rule::Lens(_) => one_of(),
         Rule::Iso(IsoRule::Between(..)) | Rule::Captured(CapturedRule::Between(..)) => between(),
         Rule::Captured(CapturedRule::LastDays(_)) => pick(code, "last days", "số ngày gần đây"),
-        Rule::NameContains(_) => pick(code, "contains", "chứa"),
+        Rule::NameContains(_) | Rule::Text(..) => pick(code, "contains", "chứa"),
         Rule::FolderUnder(_) => pick(code, "inside", "nằm trong"),
         Rule::Kind(_) | Rule::Edited(_) | Rule::Collection(_) => pick(code, "is", "là"),
         Rule::MissingExif => pick(code, "yes", "đúng"),
@@ -507,7 +522,9 @@ pub fn typed_value(rule: &Rule) -> String {
         Rule::Captured(CapturedRule::Between(first, last)) => format!("{}, {}", day(*first), day(*last)),
         Rule::Captured(CapturedRule::Days(days)) => join(days.iter().map(|at| day(*at))),
         Rule::Captured(CapturedRule::LastDays(days)) => days.get().to_string(),
-        Rule::NameContains(text) | Rule::FolderUnder(text) | Rule::Collection(text) => text.clone(),
+        Rule::NameContains(text) | Rule::Text(_, text) | Rule::FolderUnder(text) | Rule::Collection(text) => {
+            text.clone()
+        }
         Rule::Flag(_) | Rule::Kind(_) | Rule::Edited(_) | Rule::MissingExif => String::new(),
     }
 }
@@ -539,6 +556,7 @@ pub fn value(code: &str, rule: &Rule) -> String {
 /// What the box that asks for the value of `rule` says.
 pub fn value_prompt(code: &str, rule: &Rule) -> String {
     match rule {
+        Rule::Text(..) => pick(code, "Text to find", "Chữ cần tìm"),
         Rule::Rating(_) => pick(
             code,
             "Stars 0 to 5, commas between several",

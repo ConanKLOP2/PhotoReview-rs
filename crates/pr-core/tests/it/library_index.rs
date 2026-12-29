@@ -12,7 +12,8 @@ use pr_core::library::index::{
     Shard, Staleness, diff, shard_file_name,
 };
 use pr_core::library::json_store::{JsonStore, StoreError};
-use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
+use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, SearchTexts, Stars, Texts, XmpMeta};
+use pr_core::metadata::TextField;
 use pr_core::time::DateTimeUtc;
 use pr_test_support::{LogLevel, RecordingLog, TempRoot};
 
@@ -73,7 +74,17 @@ fn xmp() -> XmpMeta {
         flag: FlagValue::Pick,
         label: Some("Red".to_owned()),
         keywords: vec!["Sea".to_owned(), "Port".to_owned()].into(),
+        texts: words("Harbour", "Boats at dawn", &["Ann", "Bo"]),
     }
+}
+
+fn words(title: &str, caption: &str, creators: &[&str]) -> Texts {
+    let mut texts = SearchTexts::default();
+    texts.set(TextField::Title, &[title.to_owned()]);
+    texts.set(TextField::Caption, &[caption.to_owned()]);
+    let creators: Vec<String> = creators.iter().map(|name| (*name).to_owned()).collect();
+    texts.set(TextField::Creator, &creators);
+    Texts::from(texts)
 }
 
 /// The index after a scan of `photos` in which every read succeeded.
@@ -518,4 +529,41 @@ fn a_shard_head_is_read_without_its_photos() {
     let other = fixture.index_dir.join("other.json");
     fs::copy(&file, &other).expect("copy");
     assert_eq!(fixture.store.read_shard_head(&other).expect("read"), None);
+}
+
+/// A record as an index made before texts were stored holds it.
+const OLD_SHARD: &str = r#"{"version":1,"folder":"D:\\Photos","marks":{"jpegXmp":false},
+"photos":[{"n":"a.jpg","s":10,"t":1,"r":4},{"n":"b.jpg","s":20,"t":2,"tx":{}}]}"#;
+
+#[test]
+fn an_index_without_texts_says_they_are_unknown_and_reads_them_again() {
+    let fixture = Fixture::new();
+    fixture.put_shard(OLD_SHARD);
+    let old = fixture.store.read_shard(FOLDER).expect("read").expect("shard");
+    let texts = |record: &PhotoRecord| record.meta().xmp.ready().expect("read").texts.clone();
+    assert_eq!(texts(&old.photos[0]), Texts::Unknown);
+    assert_eq!(texts(&old.photos[1]), Texts::None);
+
+    let listing = complete(vec![photo("a.jpg", 10, 1), photo("b.jpg", 20, 2)]);
+    let plan = diff(Some(&old), &listing, OFF);
+    assert_eq!(plan.read, [0]);
+    // A scan that stops here keeps what the index knew.
+    assert!(!plan.records[0].is_unread());
+    assert_eq!(plan.records[0].meta(), old.photos[0].meta());
+}
+
+#[test]
+fn stored_texts_are_cut_to_their_limits() {
+    let fixture = Fixture::new();
+    let mut shard = scanned(vec![photo("a.jpg", 10, 1)], OFF);
+    let long = "\u{1ec7}".repeat(2000);
+    shard.photos[0].set_xmp(&XmpMeta {
+        texts: words(&long, &long, &[long.as_str(), "second"]),
+        ..xmp()
+    });
+    fixture.store.write_shard(&shard).expect("write");
+    let written = fs::read_to_string(fixture.shard_file(FOLDER)).expect("shard");
+    // 384 + 768 + 256 bytes of text and no more, each cut between characters; the second creator does not fit.
+    assert_eq!(written.matches('\u{1ec7}').count(), 128 + 256 + 85);
+    assert!(!written.contains("second"));
 }

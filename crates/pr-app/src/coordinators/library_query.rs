@@ -87,6 +87,8 @@ pub struct LibraryQueryResult {
     pub not_read: usize,
     /// Read photos for which a rule has no answer (an edit that cannot be told).
     pub undecided: usize,
+    /// Read photos a text rule could not look at: their index was made before it held texts.
+    pub without_texts: usize,
     /// Hits of the stored index whose files are gone.
     pub missing: usize,
     /// Hits of the stored index under a root that is not there now.
@@ -125,6 +127,7 @@ enum Verdict {
     Miss,
     NotRead,
     Undecided,
+    WithoutTexts,
 }
 
 impl Context<'_> {
@@ -141,6 +144,7 @@ impl Context<'_> {
             MatchState::NoMatch => Verdict::Miss,
             _ if meta.is_none() => Verdict::NotRead,
             MatchState::Match => Verdict::Hit,
+            MatchState::Pending if self.request.query.searches_texts() && !record.has_texts() => Verdict::WithoutTexts,
             MatchState::Pending => Verdict::Undecided,
         }
     }
@@ -194,6 +198,7 @@ impl Context<'_> {
         // Both count the same photos.
         kept.not_read = kept.not_read.max(other.not_read);
         kept.undecided = kept.undecided.max(other.undecided);
+        kept.without_texts = kept.without_texts.max(other.without_texts);
         match (&mut kept.found, other.found) {
             (Some(found), Some(more)) => {
                 found.records.extend(more.records);
@@ -210,6 +215,7 @@ struct ShardHits {
     found: Option<Candidates>,
     not_read: usize,
     undecided: usize,
+    without_texts: usize,
 }
 
 impl ShardHits {
@@ -382,6 +388,7 @@ impl LibraryQueryRunner {
                 result.offline += found.photos();
                 result.not_read += found.not_read;
                 result.undecided += found.undecided;
+                result.without_texts += found.without_texts;
                 continue;
             }
             // The index of a folder that was deleted or renamed stays.
@@ -430,6 +437,7 @@ impl LibraryQueryRunner {
         for RealFolder { folder, hits, .. } in folders_hit {
             result.not_read += hits.not_read;
             result.undecided += hits.undecided;
+            result.without_texts += hits.without_texts;
             candidates.extend(hits.found.map(|found| Candidates { folder, ..found }));
         }
         Ok(candidates)
@@ -452,6 +460,7 @@ impl LibraryQueryRunner {
         let mut hits = 0;
         let mut not_read = 0;
         let mut undecided = 0;
+        let mut without_texts = 0;
         let mut kept = Vec::new();
         for (first, second) in context.photos_of(&names) {
             let Some(&record) = records.get(first) else {
@@ -474,6 +483,7 @@ impl LibraryQueryRunner {
                 Verdict::Miss => {}
                 Verdict::NotRead => not_read += 1,
                 Verdict::Undecided => undecided += 1,
+                Verdict::WithoutTexts => without_texts += 1,
             }
         }
         ShardHits {
@@ -484,6 +494,7 @@ impl LibraryQueryRunner {
             }),
             not_read,
             undecided,
+            without_texts,
         }
     }
 
@@ -554,7 +565,9 @@ impl LibraryQueryRunner {
                     .get(&ignore_case_key(name))
                     .into_iter()
                     .flatten()
-                    .find(|record| !record.is_unread() && stamps.is_some_and(|stamps| record.matches(&stamps)));
+                    .find(|record| !record.is_unread() && stamps.is_some_and(|stamps| record.matches(&stamps)))
+                    // A text rule reads a file whose stored values lack the texts.
+                    .filter(|record| record.has_texts() || !context.request.query.searches_texts());
                 let record = match current {
                     Some(&record) => record.clone(),
                     None => {
@@ -603,6 +616,7 @@ impl LibraryQueryRunner {
                 Verdict::Miss => {}
                 Verdict::NotRead => result.not_read += 1,
                 Verdict::Undecided => result.undecided += 1,
+                Verdict::WithoutTexts => result.without_texts += 1,
             }
         }
         // A photo of which no file is listed any more.

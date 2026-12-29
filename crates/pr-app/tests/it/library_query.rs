@@ -22,7 +22,7 @@ use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::{
     FolderListing, LibraryStore, ListedPhoto, SettingsMarks, Shard, Staleness, diff, is_within, shard_file_name,
 };
-use pr_core::library::meta::{CaptureDay, ExifMeta, Loaded, PhotoMeta, Stars, XmpMeta};
+use pr_core::library::meta::{CaptureDay, ExifMeta, Loaded, PhotoMeta, Stars, TextSearch, XmpMeta};
 use pr_core::library::query::{MatchMode, PhotoKind, Query, RatingRule, Rule};
 use pr_core::metadata::{LabelNames, Rating, XmpChange};
 use pr_core::model::RawPairMode;
@@ -313,6 +313,30 @@ fn an_unread_photo_is_counted_and_never_a_hit() {
     assert!(result.photos.is_empty());
     assert_eq!(result.not_read, 2);
     assert!(fixture.source.take().is_empty());
+}
+
+#[test]
+fn a_text_search_counts_photos_of_an_older_index_until_their_folder_is_updated() {
+    let fixture = Fixture::new("query-texts");
+    fixture.add("a.jpg", b"a");
+    fixture.scan();
+    // The index as a version before stored texts left it.
+    let files = fixture.store.shard_files().expect("shards");
+    let text = std::fs::read_to_string(&files[0]).expect("shard");
+    assert!(text.contains(r#","tx":{}"#), "{text}");
+    std::fs::write(&files[0], text.replace(r#","tx":{}"#, "")).expect("write");
+
+    let by_title = request(vec![Rule::Text(TextSearch::Title, "sea".to_owned())]);
+    let result = fixture.run(&by_title);
+    assert!(result.photos.is_empty());
+    assert_eq!((result.without_texts, result.undecided, result.not_read), (1, 0, 0));
+    // Other conditions answer as before and read nothing.
+    assert_eq!(fixture.run(&three_stars()).photos.len(), 1);
+    assert!(fixture.source.take().is_empty());
+
+    fixture.scan();
+    let result = fixture.run(&by_title);
+    assert_eq!(result.without_texts, 0);
 }
 
 #[test]

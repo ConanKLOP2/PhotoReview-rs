@@ -14,6 +14,8 @@ Rust-only, workspace layout only.
 
 ## Saved filters (smart collections)
 
+- Title, caption and creator: the conditions "contains" (OrdinalIgnoreCase, for the creator in one name), also over the open folder. Values come from where the rating does: the sidecar, else XMP inside a JPEG while that switch is on; the Info panel's per-field fallback to the JPEG is not followed. Kept and searched: the first 384 bytes of the title, 768 of the caption and 256 of all creators together (UTF-8), so at most 1,408 bytes a photo in memory and in the index (twice that on disk if every character is escaped; 8 bytes for a photo without texts), and the size limit of an index file is 192 MiB. A record made before (no `tx`) has unknown texts: a text condition counts it as "texts not indexed" instead of answering, and the next update of the folder reads it again (P-633, P-634). The MCP server does not read the index or the saved filters.
+
 - `searches.json`, one level of all or any. An item with anything this build does not know is kept, listed and never run: dropping a rule would widen the result just before a batch delete.
 - A photo that was not read is never a hit. A filter without a hit keeps the view.
 - A library search picks hits from the index, then lists each hit folder once, reads changed files again and asks the query again. It never writes the index. At most 20,000 results, a RAW+JPEG pair counting as one. A search that needs an unreadable `edits.json` or `collections.json` does not run.

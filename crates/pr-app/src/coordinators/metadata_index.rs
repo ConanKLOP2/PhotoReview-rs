@@ -33,7 +33,7 @@ use std::time::Duration;
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path, is_video_path};
 use pr_core::file_actions::rename::PathKeyMap;
-use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
+use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, Texts, XmpMeta};
 use pr_core::metadata::{
     Flag, Label, LabelNames, XmpChange, XmpMetadata, metadata_key, read, read_jpeg_xmp, read_listed_sidecar,
     read_photo_sidecar, read_photo_xmp, try_read_jpeg_xmp,
@@ -100,6 +100,7 @@ fn xmp_meta(values: &XmpMetadata, names: &LabelNames) -> XmpMeta {
         flag: values.flag.map_or(FlagValue::Unknown, flag_value),
         label: values.label.as_ref().map(|label| names.text_of(label).to_owned()),
         keywords: Arc::clone(&values.keywords),
+        texts: values.text.as_deref().map_or(Texts::None, Texts::of),
     }
 }
 
@@ -591,7 +592,9 @@ impl MetadataIndex {
             if entry.meta.exif.ready().is_none() {
                 entry.meta.exif.clone_from(&meta.exif);
             }
-            if !outdated && entry.meta.xmp.ready().is_none() {
+            // Values of an older index lack the texts: the next request reads the file for all of them.
+            let complete = meta.xmp.ready().is_none_or(|xmp| xmp.texts != Texts::Unknown);
+            if !outdated && complete && entry.meta.xmp.ready().is_none() {
                 entry.meta.xmp.clone_from(&meta.xmp);
             }
         }

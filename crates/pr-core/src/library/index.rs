@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::json_store::{JsonStore, StoreError};
-use super::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
+use super::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, SearchTexts, Stars, Texts, XmpMeta};
 use crate::abstractions::{FileStat, FileSystem, Log};
 use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_supported_with};
 use crate::edit::export_name::{EXPORT_FOLDER, MERGED_FOLDER};
@@ -40,8 +40,9 @@ pub const MAX_DEPTH: usize = 16;
 pub const MAX_PHOTOS_PER_FOLDER: usize = 50_000;
 
 const VERSION: u64 = 1;
-/// [`MAX_PHOTOS_PER_FOLDER`] records with long names and lens texts can pass the default limit of [`JsonStore`].
-const MAX_SHARD_BYTES: u64 = 64 * 1024 * 1024;
+/// [`MAX_PHOTOS_PER_FOLDER`] records with long names and lens texts can pass the default limit of [`JsonStore`]. The
+/// searched texts add at most 1,408 bytes a photo, twice that when every character has to be escaped.
+const MAX_SHARD_BYTES: u64 = 192 * 1024 * 1024;
 
 /// The settings the stored values depend on. With another value the photos it affects are read again.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +134,9 @@ pub struct PhotoRecord {
     label: Option<String>,
     #[serde(rename = "k", default, skip_serializing_if = "Vec::is_empty")]
     keywords: Vec<String>,
+    /// Title, caption and creator; `None` in a record made before they were read, which is not "none".
+    #[serde(rename = "tx", default, skip_serializing_if = "Option::is_none")]
+    texts: Option<SearchTexts>,
     #[serde(rename = "u", default, skip_serializing_if = "is_false")]
     unread: bool,
 }
@@ -158,6 +162,11 @@ impl PhotoRecord {
 
     pub fn is_unread(&self) -> bool {
         self.unread
+    }
+
+    /// Whether title, caption and creator are known. A read record without them is from an older index.
+    pub fn has_texts(&self) -> bool {
+        self.texts.is_some()
     }
 
     /// Bytes of the file when it was listed; 0 when that was not known.
@@ -191,6 +200,7 @@ impl PhotoRecord {
             },
             label: self.label.clone(),
             keywords: self.keywords.clone().into(),
+            texts: self.texts.clone().map_or(Texts::Unknown, Texts::from),
         };
         PhotoMeta {
             exif: Loaded::Ready(exif),
@@ -209,7 +219,7 @@ impl PhotoRecord {
         self.unread = false;
     }
 
-    /// Replaces rating, flag, label and keywords. An unread record stays unread.
+    /// Replaces rating, flag, label, keywords and texts. An unread record stays unread.
     pub fn set_xmp(&mut self, xmp: &XmpMeta) {
         self.rating = xmp.rating.value();
         self.flag = match xmp.flag {
@@ -220,6 +230,7 @@ impl PhotoRecord {
         };
         self.label.clone_from(&xmp.label);
         self.keywords = xmp.keywords.to_vec();
+        self.texts = xmp.texts.stored();
     }
 
     /// Lays a change that was written to the file over the values.
@@ -248,8 +259,15 @@ impl PhotoRecord {
                     }
                 }
             }
-            // The index holds no text property.
-            XmpChange::Text(_) => {}
+            // A write gives the changes it made, without conditions; with one, what the file holds is not known.
+            XmpChange::Text(edit) if !edit.only_if.is_empty() => self.texts = None,
+            XmpChange::Text(edit) => {
+                if let Some(texts) = &mut self.texts {
+                    for (field, values) in &edit.set {
+                        texts.set(*field, values);
+                    }
+                }
+            }
         }
     }
 
@@ -326,8 +344,8 @@ impl Shard {
 /// What a scan of one folder has to do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScanPlan {
-    /// The photos of the folder after this scan, by name. Those in [`read`](Self::read) are unread until the caller
-    /// fills them, so the list can be written at any point of the scan.
+    /// The photos of the folder after this scan, by name. Those in [`read`](Self::read) are unread, or lack only their
+    /// texts, until the caller fills them, so the list can be written at any point of the scan.
     pub records: Vec<PhotoRecord>,
     /// Indices into [`records`](Self::records) of the photos to read.
     pub read: Vec<usize>,
@@ -350,8 +368,8 @@ fn take(stored: &mut HashMap<String, Vec<usize>>, records: &[PhotoRecord], name:
 /// Compares the stored index of a folder (`None`: no usable one) with a listing of it.
 ///
 /// A record is kept when it was read, size and time of the photo and of its sidecar are unchanged, and no setting it
-/// depends on changed. After an interrupted listing the stored photos that were not listed stay. A full folder keeps
-/// the photos it already holds before it takes new ones.
+/// depends on changed; one without texts is read once more. After an interrupted listing the stored photos that were not
+/// listed stay. A full folder keeps the photos it already holds before it takes new ones.
 pub fn diff(old: Option<&Shard>, listing: &FolderListing, marks: SettingsMarks) -> ScanPlan {
     let previous = old.map_or(&[][..], |shard| shard.photos.as_slice());
     let marks_changed = old.is_some_and(|shard| shard.marks != marks);
@@ -387,7 +405,8 @@ pub fn diff(old: Option<&Shard>, listing: &FolderListing, marks: SettingsMarks) 
                 Some(record) => {
                     let mut record = record.clone();
                     record.name.clone_from(&photo.name);
-                    (record, false)
+                    let read = !record.has_texts();
+                    (record, read)
                 }
                 None => (PhotoRecord::unread(photo.name.clone(), photo.stamps), true),
             }

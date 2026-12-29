@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 
 use super::index::moved_path;
 use super::json_store::{JsonStore, StoreError};
-use super::meta::{CaptureDay, FlagValue, Stars};
+use super::meta::{CaptureDay, FlagValue, Stars, TextSearch};
 use super::query::{CapturedRule, IsoRule, LastDays, MatchMode, PhotoKind, Query, RatingRule, Rule};
 use super::view::{SortKey, SortSpec};
 use crate::abstractions::FileSystem;
@@ -568,6 +568,9 @@ fn parse_rule(value: &Value) -> Option<Rule> {
         }
         ("exif", "missing") => Rule::MissingExif,
         ("name", "contains") => Rule::NameContains(text(one()?)?),
+        ("title", "contains") => Rule::Text(TextSearch::Title, text(one()?)?),
+        ("caption", "contains") => Rule::Text(TextSearch::Caption, text(one()?)?),
+        ("creator", "contains") => Rule::Text(TextSearch::Creator, text(one()?)?),
         ("folder", "under") => Rule::FolderUnder(text(one()?)?),
         ("kind", "is") => Rule::Kind(match one()?.as_str()? {
             "jpeg" => PhotoKind::Jpeg,
@@ -687,6 +690,14 @@ fn rule_json(rule: &Rule) -> Value {
         Rule::Captured(CapturedRule::LastDays(days)) => one("captured", "lastDays", days.get().into()),
         Rule::MissingExif => json!({FIELD: "exif", OP: "missing"}),
         Rule::NameContains(part) => one("name", "contains", part.as_str().into()),
+        Rule::Text(field, part) => {
+            let field = match field {
+                TextSearch::Title => "title",
+                TextSearch::Caption => "caption",
+                TextSearch::Creator => "creator",
+            };
+            one(field, "contains", part.as_str().into())
+        }
         Rule::FolderUnder(folder) => one("folder", "under", folder.as_str().into()),
         Rule::Kind(kind) => {
             let kind = match kind {

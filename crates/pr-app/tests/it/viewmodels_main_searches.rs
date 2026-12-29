@@ -19,11 +19,11 @@ use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, f
 use pr_app::workspace::scene::{ItemKind, WidgetId};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
-use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
+use pr_core::library::meta::{ExifMeta, SearchTexts, Stars, TextSearch, XmpMeta};
 use pr_core::library::query::{MatchMode, Query, RatingRule, Rule};
 use pr_core::library::searches::{SavedSearch, Scope, SearchEntry, SearchStore};
 use pr_core::library::view::{Filter, SortKey, SortSpec};
-use pr_core::metadata::LabelNames;
+use pr_core::metadata::{LabelNames, TextField};
 
 use crate::support;
 use support::main_env::MainEnv;
@@ -46,8 +46,13 @@ impl MetadataSource for Source {
 
     fn xmp(&self, photo: &str, _names: &LabelNames) -> XmpMeta {
         let stars = lock(&self.stars).get(&MainEnv::leaf(photo)).copied().unwrap_or(0);
+        let mut texts = SearchTexts::default();
+        if MainEnv::leaf(photo) == "2.jpg" {
+            texts.set(TextField::Caption, &["Boats at dawn".to_owned()]);
+        }
         XmpMeta {
             rating: Stars::from_value(i64::from(stars)),
+            texts: texts.into(),
             ..XmpMeta::default()
         }
     }
@@ -418,6 +423,21 @@ fn the_editor_builds_a_filter_and_refuses_a_value_it_cannot_use() {
     assert_eq!(rig.stored(), [low]);
     rig.show("Low");
     assert_eq!(rig.listed(), ["2.jpg", "4.jpg"]);
+}
+
+#[test]
+fn a_caption_condition_built_in_the_editor_is_saved_and_narrows_the_folder() {
+    let mut rig = Rig::new(&[]);
+    rig.run(SearchAction::New);
+    rig.answer(Some(" DAWN "));
+    rig.run(SearchAction::Add(RuleField::Caption));
+    rig.answer(Some("Dawn"));
+    rig.run(SearchAction::SaveDraft);
+
+    let saved = search("Dawn", Rule::Text(TextSearch::Caption, "DAWN".to_owned()));
+    assert_eq!(rig.stored(), [saved]);
+    rig.show("Dawn");
+    assert_eq!(rig.listed(), ["2.jpg"]);
 }
 
 #[test]
