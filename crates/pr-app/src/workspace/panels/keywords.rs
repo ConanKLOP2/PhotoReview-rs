@@ -80,7 +80,7 @@ struct Counted {
 /// the photo on screen or a rating: they change neither.
 type CountKey = (i64, i32, u64, usize, u64, u64);
 
-/// The words of the folder, for the suggestions, and those of the selection.
+/// The words of the folder, for the suggestions (the most used first), and those of the selection.
 #[derive(Debug, Default)]
 pub struct State {
     /// Folder load and keyword revision the words were counted for.
@@ -208,13 +208,10 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     let suggestions = if counted.refused {
         Vec::new()
     } else {
-        let mut used: Vec<&(String, usize)> = state
+        state
             .words
             .iter()
             .filter(|(word, _)| !counted.everywhere.contains(&ignore_case_key(word)))
-            .collect();
-        used.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| compare_natural(&a.0, &b.0)));
-        used.into_iter()
             .take(MAX_SUGGESTIONS)
             .map(|(word, _)| word.clone())
             .collect()
@@ -343,7 +340,9 @@ pub fn want(vm: &mut MainViewModel, visible: bool) -> ChangeSet {
     let words_revision = vm.keyword_values_revision();
     let counted = Some((revisions.folder, words_revision));
     if vm.panel_states().keywords.counted != counted {
-        let words = vm.folder_keywords();
+        let mut words = vm.folder_keywords();
+        // The order of the suggestions, sorted once: a read only filters it.
+        words.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| compare_natural(&a.0, &b.0)));
         let state = &mut vm.panel_states_mut().keywords;
         state.counted = counted;
         state.recounts = state.recounts.wrapping_add(1);

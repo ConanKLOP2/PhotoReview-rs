@@ -115,6 +115,8 @@ pub struct Revisions {
     pub library: u64,
     /// The selected photos.
     pub selection: u64,
+    /// The edit history of the photo in edit mode; 0 without one. A drag does not change it.
+    pub history: u64,
     /// Data of the panels' workers, one counter per [`PanelKind`].
     pub panels: PanelRevisions,
 }
@@ -343,6 +345,7 @@ impl MainViewModel {
             language: self.workspace.language_rev,
             library: self.workspace.library_rev,
             selection: self.selection.revision,
+            history: self.edit_history_stamp(),
             panels: self.workspace.panels_rev,
         }
     }

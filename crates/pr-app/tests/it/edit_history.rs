@@ -149,3 +149,41 @@ fn a_renamed_photo_keeps_its_states_and_its_place_in_them() {
     assert_eq!(shown(&history, PHOTO, 20), None);
     assert_eq!(shown(&history, "C:\\p\\z.jpg", 20), Some((vec![0, 10, 20, 30], 2)));
 }
+
+#[test]
+fn the_stamp_changes_with_every_change_of_what_a_view_shows() {
+    let stamp = |history: &EditHistory, photo: &str, current: &EditRecipe| history.stamp(photo, PICTURE, current);
+    let mut history = EditHistory::default();
+    assert_eq!(stamp(&history, PHOTO, &recipe(0)), 0);
+
+    // A notch adds a step, the next one rewrites it in place, the way back removes it.
+    let mut seen = vec![0];
+    history.push(PHOTO, PICTURE, recipe(0), recipe(10));
+    seen.push(stamp(&history, PHOTO, &recipe(10)));
+    history.push_notch(PHOTO, PICTURE, recipe(10), recipe(11), 3);
+    seen.push(stamp(&history, PHOTO, &recipe(11)));
+    history.push_notch(PHOTO, PICTURE, recipe(11), recipe(12), 3);
+    seen.push(stamp(&history, PHOTO, &recipe(12)));
+    history.push_notch(PHOTO, PICTURE, recipe(12), recipe(10), 3);
+    seen.push(stamp(&history, PHOTO, &recipe(10)));
+
+    let mut renames = PathKeyMap::new();
+    renames.insert(PHOTO.to_owned(), "C:\\p\\z.jpg".to_owned());
+    history.rename(&renames);
+    assert_eq!(stamp(&history, PHOTO, &recipe(10)), 0);
+    seen.push(stamp(&history, "C:\\p\\z.jpg", &recipe(10)));
+
+    // A measured camera match is written into the states that waited for it.
+    let mut waiting = recipe(10);
+    waiting.raw.source = 1;
+    waiting.raw.rendering = 1;
+    history.push("C:\\p\\raw.jpg", PICTURE, recipe(10), waiting.clone());
+    seen.push(stamp(&history, "C:\\p\\raw.jpg", &waiting));
+    history.fill_camera_match("C:\\p\\raw.jpg", PICTURE, 25);
+    let mut measured = waiting;
+    measured.raw.base_exposure = Some(25);
+    seen.push(stamp(&history, "C:\\p\\raw.jpg", &measured));
+
+    let unique: std::collections::HashSet<u64> = seen.iter().copied().collect();
+    assert_eq!(unique.len(), seen.len(), "{seen:?}");
+}

@@ -83,8 +83,14 @@ pub struct Action {
     pub expected: EditRecipe,
 }
 
-pub fn key(_revisions: &Revisions) -> Option<Revisions> {
-    None
+/// Up to a hundred recipes are copied and named by a read: not for a drag step or another change of the values.
+pub fn key(revisions: &Revisions) -> Option<Revisions> {
+    Some(Revisions {
+        folder: revisions.folder,
+        language: revisions.language,
+        history: revisions.history,
+        ..Revisions::default()
+    })
 }
 
 pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {

@@ -676,28 +676,36 @@ impl MainViewModel {
             .collect()
     }
 
-    /// For each query the photos of the folder it matches, by what is in memory; nothing is read. `None` for no query,
-    /// for one that needs a value not read yet, and for those past `budget` pairs of photo and query.
+    /// Every photo of the folder, hidden ones too, with what is in memory of it, for [`Self::count_matches`]. In no
+    /// particular order: a count does not depend on it. `None` without a metadata index.
+    pub(super) fn counted_photos(&self) -> Option<Vec<(&CatalogEntry, Cow<'_, PhotoMeta>)>> {
+        let index = self.library.index.as_ref()?;
+        Some(
+            self.catalog
+                .all_entries()
+                .map(|entry| (entry, index.meta_cow(entry.path())))
+                .collect(),
+        )
+    }
+
+    /// For each query the photos of `photos` it matches. `None` for no query, for one that needs a value not read yet,
+    /// and for those past `budget` pairs of photo and query.
     pub(super) fn count_matches(
         &self,
+        photos: &[(&CatalogEntry, Cow<'_, PhotoMeta>)],
         queries: &[Option<&Query>],
         collections: Option<&CollectionIndex>,
         budget: usize,
     ) -> Vec<Option<usize>> {
-        let Some(index) = self.library.index.as_ref().filter(|_| !queries.is_empty()) else {
-            return vec![None; queries.len()];
-        };
-        let entries = self.catalog.base_entry_refs();
-        let metas: Vec<Cow<'_, PhotoMeta>> = entries.iter().map(|entry| index.meta_cow(entry.path())).collect();
         let today = self.today();
         let mut left = budget;
         queries
             .iter()
             .map(|query| {
                 let query = (*query)?;
-                left = left.checked_sub(entries.len())?;
+                left = left.checked_sub(photos.len())?;
                 let mut count = 0;
-                for (entry, meta) in entries.iter().zip(&metas) {
+                for (entry, meta) in photos {
                     match match_entry(query, entry, Some(meta.as_ref()), collections, today) {
                         MatchState::Match => count += 1,
                         MatchState::NoMatch => {}
