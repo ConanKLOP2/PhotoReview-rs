@@ -1,9 +1,7 @@
 //! Port of `PhotoReview.App.Shared/Composition/ServiceFactories.cs` (C# baseline `d92d6aae`, 80 lines).
-//! Testable seams for four wirings no other test observes: the Recovery retry's live permanent-delete setting, the RAW decoder's LibRaw last-resort wiring, the WebP/HEIC decoder chain and the preload's source-bytes prefetch.
-//! Synchronous: the prefetch closure BLOCKS on the worker thread that calls it. C# overload pairs become two functions where a seam exists.
+//! Testable seams for three wirings no other test observes: the Recovery retry's live permanent-delete setting, the RAW decoder's LibRaw last-resort wiring and the WebP/HEIC decoder chain.
+//! C# `CreateSourcePrefetch` is not ported: the preload decode reads through the same cache (ADR-D-2026-12-25). C# overload pairs become two functions where a seam exists.
 
-use std::io;
-use std::path::Path;
 use std::sync::Arc;
 
 use pr_core::abstractions::{Clock, FileSystem, Log, NullLog, RecycleBin, SourceReader};
@@ -14,11 +12,8 @@ use pr_core::file_actions::undo::FileActionGate;
 use pr_core::model::enums::DecoderBackend;
 use pr_core::settings::store::SettingsStore;
 use pr_imaging::cache::source_bytes::SourceBytesCache;
-use pr_imaging::cache::source_bytes::SourceBytesError;
-use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::decoder_traits::ImageDecoder;
 use pr_imaging::fallback::FallbackImageDecoder;
-use pr_imaging::preload::scheduler::PrefetchSourceBytesFn;
-use pr_imaging::webp_heic::{WebpHeicRoutingDecoder, WicCodecSupport};
 use pr_imaging_raw::RawPreviewFallback;
 use pr_imaging_raw::decoder::{RawDecoder, RawDecoderOptions};
 
@@ -154,47 +149,5 @@ pub fn create_webp_heic_decoder(
             log.unwrap_or_else(|| Arc::new(NullLog)),
             metrics,
         )),
-    }
-}
-
-/// C# `CreateSourcePrefetch(cache, isWebpHeicEnabled, codecs)`: the preload's source-bytes prefetch (the `PrefetchSourceBytesFn` of
-/// `PreloadSchedulerDeps`). The returned closure, per call `(path, cancel)`:
-/// 1. `WebpHeicRoutingDecoder::will_refuse(Some(path), &*is_webp_heic_enabled, &*codecs)` is true (switch off, or the Windows
-///    codec of a WebP/HEIC file is missing) => `Ok(())` WITHOUT touching the cache or the disk (AGENTS.md priority 1);
-/// 2. `cancel` already cancelled => `Err(DecodeError::Canceled)` (C# `Task.Run(..., token)` on a cancelled token) with no read;
-/// 3. else `cache.try_prefetch(Path::new(path))` (its `Ok(false)` "too big to cache" is a success; its `SourceBytesError` maps
-///    to `DecodeError::Io` / `InvalidArgument`).
-///
-/// `is_webp_heic_enabled` and `codecs` are read per call (the setting can change at runtime), never captured as values.
-pub fn create_source_prefetch(
-    cache: Arc<SourceBytesCache>,
-    is_webp_heic_enabled: Arc<dyn Fn() -> bool + Send + Sync>,
-    codecs: Arc<dyn Fn() -> WicCodecSupport + Send + Sync>,
-) -> PrefetchSourceBytesFn {
-    Arc::new(move |path, cancel| {
-        // The refusal test comes first (INV-8: no read for a path no decode could use), then the cancel check.
-        if WebpHeicRoutingDecoder::will_refuse(Some(path), &*is_webp_heic_enabled, &*codecs) {
-            return Ok(());
-        }
-        if cancel.is_canceled() {
-            return Err(DecodeError::Canceled);
-        }
-        match cache.try_prefetch(Path::new(path)) {
-            // `Ok(false)` = too big to cache: nothing was opened, still a success (C# drops the bool).
-            Ok(_) => Ok(()),
-            Err(error) => Err(decode_error_of(&error)),
-        }
-    })
-}
-
-/// `SourceBytesError::Io` holds an `Arc<io::Error>` (not `Clone`), so rebuild an `io::Error` with the same kind and text.
-fn decode_error_of(error: &SourceBytesError) -> DecodeError {
-    match error {
-        SourceBytesError::Io(io_error) => DecodeError::Io(io::Error::new(io_error.kind(), io_error.to_string())),
-        SourceBytesError::Argument { .. } | SourceBytesError::ArgumentOutOfRange { .. } => {
-            DecodeError::InvalidArgument {
-                message: error.to_string(),
-            }
-        }
     }
 }

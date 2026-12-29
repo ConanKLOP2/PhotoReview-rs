@@ -65,6 +65,13 @@ Checked outside the app (Windows 10, the same `HeapAlloc` call the pixel buffers
 
 Not verified: the real window (minimise, 60 s, restore), and the working set of the app before and after.
 
+## Per-photo preload work (2026-12-29)
+
+- The composition wires no `prefetch_source_bytes` (C# `ServiceFactories.CreateSourcePrefetch`, not ported): the preload decode reads each file through the same source-bytes cache, so the file is still read once. The read is now part of the registered load: a viewer asking for that photo meanwhile joins it.
+- The preload decode reads under the identity its cache key holds instead of stating the file again. A file that no longer matches goes through the old stat-ing read. One narrow difference: a file deleted after the key was built whose bytes are still cached ends as "source changed", not "not found".
+- A preload worker decodes on its own thread instead of starting one thread per photo and waiting for it. Viewer, original and compare requests start their threads as before.
+- A preview persisted while the disk cache is known to be under quota starts no prune thread (C# starts a task that returns at once).
+
 ## Deliberately not done
 
 - Changing the local checks `AGENTS.md` asks for before a PR: an owner decision (P-523).

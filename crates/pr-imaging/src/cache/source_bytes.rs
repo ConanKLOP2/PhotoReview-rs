@@ -12,7 +12,7 @@ use std::fs::{self, Metadata};
 use std::io::{self, SeekFrom};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, ThreadId};
 
@@ -244,6 +244,8 @@ pub struct SourceBytesCache {
     after_cache_miss_for_tests: Mutex<Option<TestHook>>,
     /// C# `LastReadManagedThreadId`.
     last_read_thread_id: Mutex<Option<ThreadId>>,
+    /// Rust only: stats made by [`SourceBytesCache::get_or_read_with_priority`] to build a key (test/diagnostic).
+    whole_file_stats: AtomicUsize,
     /// The localized sentences of the read errors (C# `Tr`). Default [`EnglishSourceBytesTexts`].
     texts: Arc<dyn SourceBytesTexts>,
 }
@@ -290,6 +292,7 @@ impl SourceBytesCache {
             after_read_for_tests: Mutex::new(None),
             after_cache_miss_for_tests: Mutex::new(None),
             last_read_thread_id: Mutex::new(None),
+            whole_file_stats: AtomicUsize::new(0),
             texts: Arc::new(EnglishSourceBytesTexts),
         })
     }
@@ -330,6 +333,7 @@ impl SourceBytesCache {
         path: &Path,
         priority: SourceReadPriority,
     ) -> Result<SourceBytes, SourceBytesError> {
+        self.whole_file_stats.fetch_add(1, Ordering::SeqCst);
         self.get_or_read_key(Self::create_key(path)?, priority)
     }
 
@@ -482,6 +486,12 @@ impl SourceBytesCache {
     #[doc(hidden)]
     pub fn last_read_thread_id_for_tests(&self) -> Option<ThreadId> {
         *lock(&self.last_read_thread_id)
+    }
+
+    /// Rust only: stats made by whole-file reads that had no known identity (test/diagnostic).
+    #[doc(hidden)]
+    pub fn whole_file_stats_for_tests(&self) -> usize {
+        self.whole_file_stats.load(Ordering::SeqCst)
     }
 
     // ---- private (C# private methods) ----

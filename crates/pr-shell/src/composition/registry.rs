@@ -947,7 +947,7 @@ impl SharedServices {
     }
 
     /// The scheduler factory (see [`PreloadSchedulerFactory`]). Each call builds `PreloadScheduler::with_thresholds(..)` from the preview service, metrics, memory probe and `s = settings_store().current()` read at THAT call
-    /// (`full_folder_ram_threshold_bytes` = `preview_service.capacity_bytes()`), with the source-bytes prefetch of `factories::create_source_prefetch` when the policy has a cache.
+    /// (`full_folder_ram_threshold_bytes` = `preview_service.capacity_bytes()`), without a source-bytes prefetch.
     pub fn preload_scheduler_factory(&self) -> PreloadSchedulerFactory {
         Arc::clone(self.inner.preload_scheduler_factory.get_or_init(|| {
             // Inner caches this factory: a strong capture would retain the entire graph forever.
@@ -970,24 +970,13 @@ impl SharedServices {
                     worker_count_override: Some(workers),
                     window: Some(pr_imaging::preload_order::PreloadWindow::from_settings(&settings)),
                 };
-                let policy = shared.source_bytes_policy()?;
-                let mut deps = pr_imaging::preload::scheduler::PreloadSchedulerDeps {
+                // Rust only: no `prefetch_source_bytes` (C# wires `CreateSourcePrefetch`). The decode reads each file once
+                // through the same source-bytes cache; a separate prefetch only added stats and a cache-path hash.
+                let deps = pr_imaging::preload::scheduler::PreloadSchedulerDeps {
                     log: Some(shared.log()),
                     snapshot_version: Some(version),
                     ..Default::default()
                 };
-                if let Some(cache) = policy.cache() {
-                    let store = shared.settings_store();
-                    let enabled: Arc<dyn Fn() -> bool + Send + Sync> =
-                        Arc::new(move || store.current().webp_heic_support_enabled);
-                    let codecs: Arc<dyn Fn() -> pr_imaging::webp_heic::WicCodecSupport + Send + Sync> =
-                        Arc::new(|| pr_platform_win::wic::availability::current().clone());
-                    deps.prefetch_source_bytes = Some(super::factories::create_source_prefetch(
-                        Arc::clone(cache),
-                        enabled,
-                        codecs,
-                    ));
-                }
                 Ok(Arc::new(PreloadScheduler::with_thresholds(
                     service,
                     shared.metrics(),
