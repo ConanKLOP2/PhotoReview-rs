@@ -271,20 +271,19 @@ impl LinearRawDecoder for ProfiledLinear {
         self.sensor.decode_camera(request, highlight, cancel)
     }
 
-    fn camera_exposure(&self, request: &DecodeRequest, image: &LinearImage) -> i32 {
+    fn camera_exposure(&self, request: &DecodeRequest, image: &LinearImage) -> Option<i32> {
         // Unbounded, so that the largest preview is taken: a box would pick the smallest one that covers it.
         let preview = DecodeRequest::new(&request.path, 0).with_priority(request.priority);
         match self.camera_jpeg.decode(&preview) {
-            Ok(decoded) => self
-                .codec
-                .to_pixels(decoded.platform_image())
-                .ok()
-                .and_then(|lease| lease.pixels().map(|jpeg| camera_exposure(image, jpeg)))
-                .unwrap_or(0),
+            Ok(decoded) => {
+                let lease = self.codec.to_pixels(decoded.platform_image()).ok()?;
+                lease.pixels().map(|jpeg| camera_exposure(image, jpeg))
+            }
             Err(error) => {
                 let detail = error.message();
                 AppLog::global().info(&format!("No camera match for a RAW: {detail}"));
-                0
+                // Kept as no match only when the file itself gives none.
+                FallbackImageDecoder::is_fallbackable(&error).then_some(0)
             }
         }
     }

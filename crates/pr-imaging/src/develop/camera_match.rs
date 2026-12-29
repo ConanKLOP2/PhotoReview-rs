@@ -11,7 +11,7 @@ use pr_core::edit::recipe::{RAW_BASE_LIMIT, RawRecipe};
 use crate::pixels::{PixelBuffer, PixelLayout};
 use crate::raw_linear::LinearImage;
 
-use super::raw_base::make_base;
+use super::raw_base::{make_base, reduce_linear};
 
 /// Cells along the longer side of the compared area.
 const GRID: usize = 96;
@@ -19,10 +19,6 @@ const GRID: usize = 96;
 const RANGE: std::ops::RangeInclusive<f64> = 0.005..=0.9;
 /// Most pixels of the base that is measured.
 const BASE_PIXELS: i64 = 1_000_000;
-
-/// Times the developed picture is measured again. The first value is a ratio of the encoded pictures, while the recipe
-/// applies it to the light before the curve and the shoulder, so it falls short; each round closes what is left.
-const REFINEMENTS: usize = 3;
 
 /// The camera match in EV of the neutral base, not clamped; `None` when the two pictures give none.
 #[must_use]
@@ -60,30 +56,38 @@ fn stops_to(base: &PixelBuffer, jpeg: &PixelBuffer) -> Option<f64> {
 
 /// [`RawRecipe::base_exposure`] with which the picture developed with rendering 1 is as bright as `jpeg`: hundredths of
 /// an EV, never darkening, at most [`RAW_BASE_LIMIT`]; 0 without a match.
+///
+/// The ratio of the neutral base only says that a match is wanted: the recipe applies its value to the light before the
+/// curve and the shoulder, so the developed picture itself is measured and the value found by halving the range.
 #[must_use]
 pub fn camera_exposure(image: &LinearImage, jpeg: &PixelBuffer) -> i32 {
-    // Clamped to the range first, so the conversion cannot truncate.
-    let held = |stops: f64| (stops * 100.0).clamp(0.0, f64::from(RAW_BASE_LIMIT)).round() as i32;
-    let mut exposure = camera_match_stops(image, jpeg).map_or(0, held);
-    for _ in 0..REFINEMENTS {
-        if exposure == 0 {
-            break;
-        }
+    // Reduced once, so that every measurement after it is of the small picture.
+    let reduced = reduce_linear(image, BASE_PIXELS).ok().flatten();
+    let image = reduced.as_ref().unwrap_or(image);
+    if camera_match_stops(image, jpeg).is_none_or(|stops| stops <= 0.0) {
+        return 0;
+    }
+    // The developed picture gets brighter with the exposure: `low` is too dark, `high` is not (or is the limit).
+    let (mut low, mut high) = (0, RAW_BASE_LIMIT);
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
         let recipe = RawRecipe {
             source: 1,
             rendering: 1,
-            base_exposure: Some(exposure),
+            base_exposure: Some(middle),
             ..RawRecipe::default()
         };
-        let Some(left) = make_base(image, &recipe, BASE_PIXELS)
+        let left = make_base(image, &recipe, BASE_PIXELS)
             .ok()
-            .and_then(|base| stops_to(&base, jpeg))
-        else {
-            break;
-        };
-        exposure = held(f64::from(exposure) / 100.0 + left);
+            .and_then(|base| stops_to(&base, jpeg));
+        // Without a cell to compare, the picture is past the accepted range: too bright.
+        if left.is_some_and(|left| left > 0.0) {
+            low = middle;
+        } else {
+            high = middle;
+        }
     }
-    exposure
+    high
 }
 
 /// The mean linear luminance of the cells of `picture` (`Bgr32`), cut at the centre to the shape `aspect`.

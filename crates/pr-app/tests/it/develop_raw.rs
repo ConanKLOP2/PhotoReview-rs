@@ -137,9 +137,9 @@ impl LinearRawDecoder for Linear {
         lock(&self.profile).clone()
     }
 
-    fn camera_exposure(&self, _request: &DecodeRequest, _image: &LinearImage) -> i32 {
+    fn camera_exposure(&self, _request: &DecodeRequest, _image: &LinearImage) -> Option<i32> {
         self.matches.fetch_add(1, Ordering::SeqCst);
-        self.camera_match.load(Ordering::SeqCst)
+        Some(self.camera_match.load(Ordering::SeqCst))
     }
 }
 

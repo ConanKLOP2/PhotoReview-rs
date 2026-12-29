@@ -173,10 +173,11 @@ pub trait LinearRawDecoder: Send + Sync {
     }
 
     /// The camera match of the file of `request`, whose sensor data is `image`
-    /// ([`camera_exposure`](crate::develop::camera_match::camera_exposure) against its largest embedded JPEG): 0 without
-    /// one and on any failure. Reads the file and decodes the JPEG: call it on a worker only.
-    fn camera_exposure(&self, _request: &DecodeRequest, _image: &LinearImage) -> i32 {
-        0
+    /// ([`camera_exposure`](crate::develop::camera_match::camera_exposure) against its largest embedded JPEG):
+    /// `Some(0)` without one; `None` on a failure that may pass (a busy file, no memory), so that it is measured again.
+    /// Reads the file and decodes the JPEG: call it on a worker only.
+    fn camera_exposure(&self, _request: &DecodeRequest, _image: &LinearImage) -> Option<i32> {
+        Some(0)
     }
 }
 
@@ -189,6 +190,6 @@ pub fn fill_camera_match(
     raw: &mut pr_core::edit::recipe::RawRecipe,
 ) {
     if raw.needs_camera_match() {
-        raw.base_exposure = Some(decoder.camera_exposure(request, image));
+        raw.base_exposure = decoder.camera_exposure(request, image);
     }
 }

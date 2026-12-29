@@ -800,15 +800,18 @@ fn the_camera_match_is_the_brightness_of_the_jpeg_over_the_neutral_base() {
     let brighter =
         |stops: f64| ((1.055 * (linear(neutral) * stops.exp2()).powf(1.0 / 2.4) - 0.055) * 255.0).round() as u8;
 
-    // The picture developed with the match is as bright as the JPEG, highlights and shadows alike.
-    for stops in [0.5, 1.0, 2.0] {
-        let target = brighter(stops);
-        let found = camera_exposure(&sensor, &jpeg(target));
-        let got = grey(11_796, 1.0, matched(found, 0));
-        assert!(
-            i32::from(got).abs_diff(i32::from(target)) <= 1,
-            "{stops}: {found} gives {got}, not {target}"
-        );
+    // The developed picture is as bright as the JPEG: dark, middle and bright scenes, small and large matches.
+    for sample in [3_000, 11_796, 26_214] {
+        let scene = image(64, 48, 1.0, &[[sample; 3]; 64 * 48]);
+        for wanted in [50, 150, 250] {
+            let target = grey(sample, 1.0, matched(wanted, 0));
+            let found = camera_exposure(&scene, &jpeg(target));
+            let got = grey(sample, 1.0, matched(found, 0));
+            assert!(
+                i32::from(got).abs_diff(i32::from(target)) <= 1,
+                "{sample} {wanted}: {found} gives {got}, not {target}"
+            );
+        }
     }
     // Never darker, and nothing to compare gives nothing.
     assert_eq!(camera_exposure(&sensor, &jpeg(brighter(-1.0))), 0);
