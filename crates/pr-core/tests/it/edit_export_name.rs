@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::{
-    MergeKind, export_file_name, export_folder, export_version_file_name, merged_file_name, merged_folder,
+    MAX_PATTERN, MergeKind, export_file_name, export_folder, export_stem_file_name, export_version_file_name,
+    is_name_pattern, merged_file_name, merged_folder, pattern_stem, with_sequence,
 };
 
 #[test]
@@ -163,4 +164,75 @@ fn every_format_has_a_key_that_parses_back_and_an_extension() {
     }
     assert_eq!(ExportFormat::parse("png"), None);
     assert_eq!(ExportFormat::default(), ExportFormat::Jpeg);
+}
+
+#[test]
+fn a_name_pattern_takes_its_tokens_from_the_photo() {
+    let source = Path::new(r"C:\p\IMG_1.a.NEF");
+    for (pattern, date, expected) in [
+        ("{name}", None, "IMG_1.a"),
+        ("{date}_{n}_{name}", Some("2026-03-05"), "2026-03-05_001_IMG_1.a"),
+        ("{date} trip", None, "no-date trip"),
+        ("Trip. . ", None, "Trip"),
+        ("CON", None, "_CON"),
+        ("lpt1.{n}", None, "_lpt1.001"),
+    ] {
+        assert_eq!(
+            pattern_stem(source, pattern, date).as_deref(),
+            Some(expected),
+            "{pattern}"
+        );
+    }
+    // Braces in the photo's own name are not tokens.
+    let braced = pattern_stem(Path::new(r"C:\p\{n}.jpg"), "{name}", None);
+    assert_eq!(braced.as_deref(), Some("{n}"));
+}
+
+#[test]
+fn a_pattern_that_cannot_name_a_windows_file_is_refused() {
+    let long = "x".repeat(MAX_PATTERN + 1);
+    for pattern in [
+        "",
+        "   ",
+        "...",
+        "a/b",
+        r"a\b",
+        "a:b",
+        "a*",
+        "a?",
+        "a\"",
+        "a<",
+        "a|",
+        "a\tb",
+        "{nom}",
+        "{name",
+        "a}",
+        r"..\{name}",
+        long.as_str(),
+    ] {
+        assert!(!is_name_pattern(pattern), "{pattern:?}");
+        assert_eq!(
+            pattern_stem(Path::new(r"C:\p\a.jpg"), pattern, None),
+            None,
+            "{pattern:?}"
+        );
+    }
+    assert!(is_name_pattern(&"x".repeat(MAX_PATTERN)));
+}
+
+#[test]
+fn the_sequence_has_at_least_three_digits() {
+    assert_eq!(with_sequence("{n}-{n}", 7), "007-007");
+    assert_eq!(with_sequence("{n}", 1234), "1234");
+}
+
+#[test]
+fn a_patterned_name_is_numbered_like_any_other_and_fits_a_segment() {
+    let name = |version, attempt| export_stem_file_name("a", version, "jpg", attempt);
+    assert_eq!(name(None, 1).as_deref(), Some("a.jpg"));
+    assert_eq!(name(None, 2).as_deref(), Some("a (2).jpg"));
+    assert_eq!(name(Some(3), 2).as_deref(), Some("a v3 (2).jpg"));
+    assert_eq!(name(None, 0), None);
+    let long = export_stem_file_name(&"y".repeat(400), None, "jpg", 1).expect("name");
+    assert_eq!(long.len(), 255);
 }

@@ -328,6 +328,23 @@ impl ExportExif {
         Ok(self)
     }
 
+    /// The day the photo was taken (`YYYY-MM-DD`), from DateTimeOriginal, else DateTimeDigitized; `None` when neither
+    /// holds a date.
+    #[must_use]
+    pub fn capture_date(&self) -> Option<String> {
+        [0x9003_u16, 0x9004].iter().find_map(|tag| {
+            let text = self.exif.get(tag)?.bytes.get(..10)?;
+            let digits = |at: std::ops::Range<usize>| text.get(at).filter(|part| part.iter().all(u8::is_ascii_digit));
+            let (year, month, day) = (digits(0..4)?, digits(5..7)?, digits(8..10)?);
+            // A camera without a clock writes zeros.
+            if year == b"0000" || month == b"00" || day == b"00" {
+                return None;
+            }
+            let text = |part| std::str::from_utf8(part).ok();
+            Some(format!("{}-{}-{}", text(year)?, text(month)?, text(day)?))
+        })
+    }
+
     /// The XMP packet of the texts, when there are any.
     pub(crate) fn xmp(&self) -> Option<&[u8]> {
         self.xmp.as_deref()

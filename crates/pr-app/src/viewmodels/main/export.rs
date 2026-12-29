@@ -21,6 +21,7 @@ use std::sync::Arc;
 use pr_core::abstractions::{FileStat, FileSystem, UiAction};
 use pr_core::catalog::types::is_video_path;
 use pr_core::edit::export_format::ExportFormat;
+use pr_core::edit::export_name::EXPORT_FOLDER;
 use pr_core::edit::export_settings::{
     ExportChanges, ExportDialogRequest, ExportDialogResult, ExportPreset, ExportPresetChange, ExportSaveOutcome,
     ExportStore, Watermark,
@@ -1233,6 +1234,14 @@ impl MainViewModel {
                     size: &size,
                     preview_only: exported.preview_only,
                 });
+                // The sentence names the Export folder; a file that went elsewhere says where.
+                if let Some(folder) = exported.path.parent()
+                    && !folder.as_os_str().is_empty()
+                    && folder.file_name().is_none_or(|name| name != EXPORT_FOLDER)
+                {
+                    let folder = folder.to_string_lossy();
+                    text = self.with_ctx(|ctx| export_texts::done_in(ctx.texts.code(), text, &folder));
+                }
                 if let Some(deep) = exported.levels16 {
                     text.push(' ');
                     text.push_str(&self.with_ctx(|ctx| export_texts::depth_done(ctx.texts.code(), deep)));
@@ -1302,6 +1311,8 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
         ExportFailure::NeedsRaw => return export_texts::needs_raw(language),
         ExportFailure::NeedsSensorDevelop => return export_texts::needs_sensor_develop(language),
         ExportFailure::HdrRemoval => return export_texts::hdr_removal(language),
+        ExportFailure::FolderUnavailable(folder) => return export_texts::folder_unavailable(language, folder),
+        ExportFailure::NamePattern => return export_texts::name_pattern_unusable(language),
         ExportFailure::Watermark(detail) => return export_texts::watermark_failed(language, detail),
         ExportFailure::SettingsUnreadable => return export_texts::settings_unreadable(language),
         ExportFailure::PhotoInfo(detail) => return export_texts::photo_info_unreadable(language, detail),

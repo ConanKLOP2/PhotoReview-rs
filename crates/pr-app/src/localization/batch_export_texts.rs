@@ -30,16 +30,24 @@ fn left_out(code: &str, missing: usize) -> String {
 }
 
 /// The one question of a batch export.
-pub fn confirm(code: &str, photos: usize, missing: usize, format: ExportFormat) -> String {
+pub fn confirm(code: &str, photos: usize, missing: usize, format: ExportFormat, folder: Option<&str>) -> String {
     let kind = file_kind(format);
+    let into = match folder {
+        Some(folder) => pick(
+            code,
+            || format!("to the folder {folder}"),
+            || format!("vào thư mục {folder}"),
+        ),
+        None => pick(
+            code,
+            || "to the Export folder beside them".to_owned(),
+            || "vào thư mục Export cạnh ảnh".to_owned(),
+        ),
+    };
     let mut text = pick(
         code,
-        || {
-            format!(
-                "Export {photos} photos as {kind} to the Export folder beside them? No existing file is overwritten."
-            )
-        },
-        || format!("Xuất {photos} ảnh thành {kind} vào thư mục Export cạnh ảnh? Không ghi đè tệp đã có."),
+        || format!("Export {photos} photos as {kind} {into}? No existing file is overwritten."),
+        || format!("Xuất {photos} ảnh thành {kind} {into}? Không ghi đè tệp đã có."),
     );
     text.push_str(&left_out(code, missing));
     text.push_str(&pick(

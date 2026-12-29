@@ -19,7 +19,8 @@ use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_imaging::tiff;
 use pr_platform_win::wic::cache_image::{EncodeError, bgrx32_to_bgr24};
 use pr_platform_win::wic::export::{
-    ExportContent, ExportError, publish_export, publish_new_file, publish_version_export,
+    ExportContent, ExportError, PublishTarget, publish_export, publish_export_to, publish_new_file,
+    publish_version_export,
 };
 use pr_platform_win::wic::export_exif::{ExportExif, build_export_exif, insert_exif, source_exif_block};
 use pr_platform_win::wic::export_tiff::TiffContent;
@@ -1175,4 +1176,94 @@ fn a_tiff_holds_the_xmp_in_tag_700_and_keeps_its_tags_in_order() {
         .collect();
     assert!(order.is_sorted(), "{order:?}");
     assert_eq!(strips(&file), rgb_of_the_jpeg_path(&pixels));
+}
+
+#[test]
+fn a_chosen_folder_and_pattern_take_the_export_and_nothing_is_replaced() {
+    let disk = disk();
+    disk.add_file(r"D:\out\2026_a.jpg", b"mine");
+    let target = PublishTarget {
+        folder: Some(Path::new(r"D:\out")),
+        name_pattern: Some("{date}_{name}"),
+        date: Some("2026"),
+    };
+
+    let written = publish_export_to(
+        disk.as_ref(),
+        Path::new(SOURCE),
+        target,
+        None,
+        &jpeg(),
+        &CancelToken::new(),
+    )
+    .expect("published");
+
+    assert_eq!(written, PathBuf::from(r"D:\out\2026_a (2).jpg"));
+    assert_eq!(disk.file_content(r"D:\out\2026_a.jpg").as_deref(), Some(&b"mine"[..]));
+    assert!(!disk.directory_exists(Path::new(FOLDER)));
+}
+
+#[test]
+fn the_folder_of_the_photo_as_target_never_replaces_the_photo() {
+    let disk = disk();
+    let source = r"C:\photos\a.jpg";
+    disk.add_file(source, b"camera");
+    let target = PublishTarget {
+        folder: Some(Path::new(r"C:\photos")),
+        ..PublishTarget::default()
+    };
+
+    let written = publish_export_to(
+        disk.as_ref(),
+        Path::new(source),
+        target,
+        None,
+        &jpeg(),
+        &CancelToken::new(),
+    )
+    .expect("published");
+
+    assert_eq!(written, PathBuf::from(r"C:\photos\a (2).jpg"));
+    assert_eq!(disk.file_content(source).as_deref(), Some(&b"camera"[..]));
+}
+
+#[test]
+fn an_unavailable_chosen_folder_is_an_error_and_nothing_is_made() {
+    for folder in [r"E:\gone", "relative", SOURCE] {
+        let disk = disk();
+        let target = PublishTarget {
+            folder: Some(Path::new(folder)),
+            ..PublishTarget::default()
+        };
+
+        let result = publish_export_to(
+            disk.as_ref(),
+            Path::new(SOURCE),
+            target,
+            None,
+            &jpeg(),
+            &CancelToken::new(),
+        );
+
+        assert!(matches!(result, Err(ExportError::FolderUnavailable(_))), "{folder}");
+        assert!(!disk.directory_exists(Path::new(folder)), "{folder}");
+        assert!(!disk.directory_exists(Path::new(FOLDER)), "{folder}");
+    }
+}
+
+#[test]
+fn the_capture_date_comes_from_the_exif_of_the_source() {
+    let date = |text: &[u8]| {
+        let source = TiffBytes::new(true, 200)
+            .header(8)
+            .ifd(8, 0, &[long(0x8769, 40)])
+            .ifd(40, 0, &[at(0x9003, 2, 20, 100)])
+            .put(100, text)
+            .into_vec();
+        ExportExif::of(&source).capture_date()
+    };
+    assert_eq!(date(b"2026:01:02 03:04:05\0").as_deref(), Some("2026-01-02"));
+    assert_eq!(date(b"0000:00:00 00:00:00\0"), None);
+    assert_eq!(date(b"yesterday at noon..\0"), None);
+    assert_eq!(ExportExif::of(&[]).capture_date(), None);
 }

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
-    ExportChanges, ExportOptions, ExportPreset, ExportSaveOutcome, ExportSettings, ExportStore, MAX_PRESETS,
-    MAX_WATERMARK_TEXT, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
+    ExportChanges, ExportOptions, ExportPreset, ExportSaveOutcome, ExportSettings, ExportStore, ExportTarget,
+    MAX_PRESETS, MAX_WATERMARK_TEXT, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
 };
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -50,6 +50,7 @@ fn web() -> ExportOptions {
         longest_side: Some(2048),
         watermark: None,
         upscale: None,
+        target: Default::default(),
     }
 }
 
@@ -60,6 +61,7 @@ fn print() -> ExportOptions {
         longest_side: None,
         watermark: None,
         upscale: None,
+        target: Default::default(),
     }
 }
 
@@ -139,6 +141,7 @@ fn numbers_are_clamped_and_missing_values_are_the_defaults() {
         longest_side,
         watermark: None,
         upscale: None,
+        target: Default::default(),
     };
     assert_eq!(loaded.last, ExportOptions::default());
     assert_eq!(
@@ -607,4 +610,51 @@ fn a_format_that_is_never_enlarged_keeps_the_choice_without_using_it() {
         assert_eq!(options.effective_upscale(), used.then_some(Upscale::X2), "{format:?}");
         assert_eq!(options.clone().clamped().upscale, Some(Upscale::X2), "{format:?}");
     }
+}
+
+#[test]
+fn the_name_pattern_and_folder_round_trip_and_an_old_file_has_neither() {
+    let fixture = Fixture::with(r#"{"version":1,"last":{"format":"jpeg","quality":85}}"#);
+    assert_eq!(
+        fixture.store().load().expect("load").last.target,
+        ExportTarget::default()
+    );
+
+    let chosen = ExportOptions {
+        target: ExportTarget {
+            name_pattern: Some(" {date}_{name} ".to_owned()),
+            folder: Some(r"D:\out".to_owned()),
+        },
+        ..web()
+    };
+    fixture
+        .store()
+        .remember(ExportChanges::all(chosen.clone()))
+        .expect("remember");
+    assert_eq!(fixture.json()["last"]["name_pattern"], json!("{date}_{name}"));
+    assert_eq!(fixture.json()["last"]["folder"], json!(r"D:\out"));
+    assert_eq!(fixture.store().load().expect("load").last, chosen.clamped());
+
+    // A change of something else keeps them; choosing the defaults removes the keys.
+    let quality = ExportChanges {
+        quality: Some(70),
+        ..ExportChanges::default()
+    };
+    fixture.store().remember(quality).expect("remember");
+    assert_eq!(fixture.json()["last"]["folder"], json!(r"D:\out"));
+    fixture.store().remember(ExportChanges::all(web())).expect("remember");
+    assert_eq!(
+        fixture.json()["last"],
+        json!({"format": "jpeg", "quality": 85, "longest_side": 2048})
+    );
+}
+
+#[test]
+fn a_stored_pattern_that_cannot_be_used_is_kept_and_a_wrong_type_is_damage() {
+    let kept = Fixture::with(r#"{"version":1,"last":{"name_pattern":"a/b"}}"#);
+    let target = kept.store().load().expect("load").last.target;
+    assert_eq!(target.name_pattern.as_deref(), Some("a/b"));
+
+    let damaged = Fixture::with(r#"{"version":1,"last":{"folder":5}}"#);
+    assert!(damaged.store().load().is_err());
 }

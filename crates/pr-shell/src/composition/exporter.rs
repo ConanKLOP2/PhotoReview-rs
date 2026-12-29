@@ -35,6 +35,7 @@ use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::camera_profile::CameraProfile;
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::edit::export_format::ExportFormat;
+use pr_core::edit::export_name::is_name_pattern;
 use pr_core::edit::export_settings::Watermark;
 use pr_core::edit::store::identify;
 use pr_core::metadata::{TextValues, XmpError, export_sidecar_text, merge_export_text};
@@ -54,7 +55,7 @@ use pr_imaging::raw_linear::{
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_imaging::watermark::{WatermarkRaster, stamp, stamp16};
 use pr_platform_win::wic::export::{
-    ExportContent, ExportError, encode_export_jpeg, publish_export, publish_version_export,
+    ExportContent, ExportError, PublishTarget, encode_export_jpeg, is_available_folder, publish_export_to,
 };
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_platform_win::wic::export_png::PngContent;
@@ -389,6 +390,10 @@ fn export_failure(error: ExportError) -> ExportFailure {
         ExportError::Encode(_) | ExportError::BadContent => ExportFailure::Process(error.to_string()),
         ExportError::SourcePath => ExportFailure::SourcePath,
         ExportError::NoFreeName => ExportFailure::NoFreeName,
+        ExportError::FolderUnavailable(folder) => {
+            ExportFailure::FolderUnavailable(folder.to_string_lossy().into_owned())
+        }
+        ExportError::NamePattern => ExportFailure::NamePattern,
         ExportError::Verify | ExportError::Io(_) => ExportFailure::Write(error.to_string()),
     }
 }
@@ -970,7 +975,7 @@ impl WicJpegExporter {
         check(cancel)?;
 
         Ok(Exported {
-            path: self.publish(request, &*content, cancel, stage)?,
+            path: self.publish(request, with.exif, &*content, cancel, stage)?,
             width,
             height,
             bytes: i64::try_from(content.byte_len()).unwrap_or(i64::MAX),
@@ -983,17 +988,38 @@ impl WicJpegExporter {
     fn publish(
         &self,
         request: &ExportRequest,
+        exif: &ExportExif,
         content: &dyn ExportContent,
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<PathBuf, ExportFailure> {
         stage(ExportStage::Writing);
         let source = Path::new(&request.source);
-        match request.version {
-            Some(version) => publish_version_export(&*self.file_system, source, version.id, content, cancel),
-            None => publish_export(&*self.file_system, source, content, cancel),
+        let target = &request.options.target;
+        let date = exif.capture_date();
+        let to = PublishTarget {
+            folder: target.folder.as_deref().map(Path::new),
+            name_pattern: target.name_pattern.as_deref(),
+            date: date.as_deref(),
+        };
+        let version = request.version.map(|version| version.id);
+        publish_export_to(&*self.file_system, source, to, version, content, cancel).map_err(export_failure)
+    }
+
+    /// Refuses a target that cannot work before the photo is read.
+    fn check_target(&self, request: &ExportRequest) -> Result<(), ExportFailure> {
+        let target = &request.options.target;
+        if let Some(pattern) = &target.name_pattern
+            && !is_name_pattern(pattern)
+        {
+            return Err(ExportFailure::NamePattern);
         }
-        .map_err(export_failure)
+        match &target.folder {
+            Some(folder) if !is_available_folder(&*self.file_system, Path::new(folder)) => {
+                Err(ExportFailure::FolderUnavailable(folder.clone()))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// A 16-bit export of a look of sensor values, a crop and quarter turns ([`sensor_values_only`]): the samples of the
@@ -1049,7 +1075,7 @@ impl WicJpegExporter {
         check(cancel)?;
 
         Ok(Exported {
-            path: self.publish(request, &*content, cancel, stage)?,
+            path: self.publish(request, &exif, &*content, cancel, stage)?,
             width,
             height,
             bytes: i64::try_from(content.byte_len()).unwrap_or(i64::MAX),
@@ -1097,6 +1123,7 @@ impl JpegExporter for WicJpegExporter {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
+        self.check_target(request)?;
         if request.options.format == ExportFormat::Dng {
             return self.export_dng(request, cancel, stage);
         }
@@ -1130,6 +1157,10 @@ impl JpegExporter for WicJpegExporter {
                 .iter()
                 .map(|request| self.export(request, cancel, stage))
                 .collect();
+        }
+        // The requests of one job share their options.
+        if let Some(Err(failure)) = requests.first().map(|request| self.check_target(request)) {
+            return vec![Err(failure); requests.len()];
         }
         let mut held = match self.load(path, requests, cancel, stage) {
             Ok(loaded) => Some(loaded),

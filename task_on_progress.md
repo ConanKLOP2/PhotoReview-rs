@@ -37,6 +37,7 @@ Keep this file under about 10 KB; cut old status lines (git history keeps them).
   - fixed: paste undo could run beside a heavy job.
 - Never verified by a person, for all of it: real camera RAW and DNG files, any result opened in Lightroom Classic, 150 % and 200 % scaling, network drives, real photos for the slider strengths.
 - Owner: check US patent 8,340,461 before a commercial release (haze removal; Google Patents says expired, not checked at the USPTO).
+- 2026-12-29 W1 export file name pattern and target folder (P-628), branch `feat/export-name-and-folder`: implemented, not committed, no PR; dialog not visually verified.
 
 ## Open (details in the PR bodies and `docs/reviews/BACKLOG.md`)
 

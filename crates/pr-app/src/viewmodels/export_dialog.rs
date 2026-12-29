@@ -2,12 +2,14 @@
 //! dialog only copies between its controls and [`ExportDialogModel`]. Pure.
 
 use std::ops::RangeInclusive;
+use std::path::Path;
 use std::sync::Arc;
 
 use pr_core::edit::export_format::ExportFormat;
+use pr_core::edit::export_name::is_name_pattern;
 use pr_core::edit::export_settings::{
-    ExportDialogRequest, ExportDialogResult, ExportOptions, ExportPreset, ExportPresetChange, MAX_PRESETS,
-    MAX_WATERMARK_TEXT, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
+    ExportDialogRequest, ExportDialogResult, ExportOptions, ExportPreset, ExportPresetChange, ExportTarget,
+    MAX_PRESETS, MAX_WATERMARK_TEXT, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
 };
 use pr_core::edit::preset::preset_name;
 use pr_core::text::ignore_case_key;
@@ -69,6 +71,10 @@ pub struct ExportForm {
     pub margin: String,
     /// The box of the preset name.
     pub name: String,
+    /// Empty: the name of the photo.
+    pub name_pattern: String,
+    /// Empty: `Export` beside each photo.
+    pub folder: String,
 }
 
 impl ExportForm {
@@ -106,6 +112,8 @@ impl ExportForm {
             opacity: Watermark::OPACITY.to_string(),
             margin: Watermark::MARGIN.to_string(),
             name: String::new(),
+            name_pattern: String::new(),
+            folder: String::new(),
         }
     }
 
@@ -125,6 +133,8 @@ impl ExportForm {
             Some(side) if self.side == SIDE_OTHER => side.to_string(),
             _ => String::new(),
         };
+        self.name_pattern = options.target.name_pattern.clone().unwrap_or_default();
+        self.folder = options.target.folder.clone().unwrap_or_default();
         match &options.watermark {
             Some(mark) => self.show_mark(mark),
             None => self.mark = MarkKind::None,
@@ -164,6 +174,8 @@ pub enum ExportDialogError {
     Size(MarkKind),
     Opacity,
     Margin,
+    NamePattern,
+    Folder,
 }
 
 /// A control that can be disabled.
@@ -313,6 +325,22 @@ impl ExportDialogModel {
     /// Controls without effect are not checked.
     #[must_use]
     pub fn error(&self) -> Option<ExportDialogError> {
+        self.file_error().or_else(|| self.target_error())
+    }
+
+    fn target_error(&self) -> Option<ExportDialogError> {
+        let pattern = self.form.name_pattern.trim();
+        if !pattern.is_empty() && !is_name_pattern(pattern) {
+            return Some(ExportDialogError::NamePattern);
+        }
+        let folder = self.form.folder.trim();
+        if !folder.is_empty() && (folder.chars().any(char::is_control) || !Path::new(folder).is_absolute()) {
+            return Some(ExportDialogError::Folder);
+        }
+        None
+    }
+
+    fn file_error(&self) -> Option<ExportDialogError> {
         let form = &self.form;
         if form.format.uses_quality() && number(&form.quality, QUALITY_RANGE).is_none() {
             return Some(ExportDialogError::Quality);
@@ -401,6 +429,11 @@ impl ExportDialogModel {
             longest_side,
             watermark,
             upscale: form.upscale.filter(|_| longest_side.is_none()),
+            target: ExportTarget {
+                name_pattern: Some(form.name_pattern.clone()),
+                folder: Some(form.folder.clone()),
+            }
+            .cleaned(),
         })
     }
 

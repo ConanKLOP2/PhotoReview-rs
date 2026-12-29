@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, render_platform_image};
 use pr_app::coordinators::export::{
     EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportFailure, ExportNote, ExportOptions, ExportRequest, ExportStage,
-    Exported, JpegExporter, Upscale,
+    ExportTarget, Exported, JpegExporter, Upscale,
 };
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::localization::{batch_export_texts, batch_texts, export_texts, video_texts};
@@ -218,7 +218,7 @@ fn one_question_then_every_selected_photo_is_exported_and_the_set_stays() {
         rig.confirmations(),
         [(
             batch_export_texts::title("en"),
-            batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg)
+            batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg, None)
         )]
     );
     assert_eq!(rig.exported(), ["0.jpg", "1.jpg", "2.jpg"]);
@@ -246,7 +246,7 @@ fn the_question_of_an_enlarged_batch_names_the_factor_and_every_photo_gets_it() 
 
     let question = format!(
         "{}\n\n{}",
-        batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg),
+        batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg, None),
         export_texts::enlarge_question("en", Upscale::X4)
     );
     assert_eq!(rig.confirmations(), [(batch_export_texts::title("en"), question)]);
@@ -268,7 +268,7 @@ fn videos_of_the_selection_are_left_out_of_the_export_and_counted() {
         rig.confirmations(),
         [(
             batch_export_texts::title("en"),
-            batch_export_texts::confirm("en", 2, 0, ExportFormat::Jpeg)
+            batch_export_texts::confirm("en", 2, 0, ExportFormat::Jpeg, None)
         )]
     );
     assert_eq!(rig.exported(), ["0.jpg", "1.jpg"]);
@@ -405,7 +405,7 @@ fn a_missing_photo_is_left_out_of_the_question() {
 
     assert_eq!(
         rig.confirmations()[0].1,
-        batch_export_texts::confirm("en", 2, 1, ExportFormat::Jpeg)
+        batch_export_texts::confirm("en", 2, 1, ExportFormat::Jpeg, None)
     );
     assert_eq!(rig.exported(), ["0.jpg", "2.jpg"]);
 }
@@ -622,4 +622,37 @@ fn a_batch_before_the_options_were_read_asks_and_exports_with_the_stored_ones() 
         .map(|request| request.options.format)
         .collect();
     assert_eq!(formats, [ExportFormat::Tiff8; 3]);
+}
+
+#[test]
+fn a_batch_numbers_its_photos_and_the_question_names_the_chosen_folder() {
+    let mut rig = Rig::with_three();
+    let options = ExportOptions {
+        target: ExportTarget {
+            name_pattern: Some("p{n}".to_owned()),
+            folder: Some(r"D:\out".to_owned()),
+        },
+        ..ExportOptions::default()
+    };
+    *lock(&rig.env.dialog.export_answer) = Some(ExportDialogResult {
+        options,
+        run: true,
+        preset_changes: Vec::new(),
+    });
+
+    rig.env.vm.export_with_options();
+    rig.env.settle();
+
+    assert_eq!(
+        rig.confirmations(),
+        [(
+            batch_export_texts::title("en"),
+            batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg, Some(r"D:\out"))
+        )]
+    );
+    let patterns: Vec<Option<String>> = lock(&rig.exporter.requests)
+        .iter()
+        .map(|request| request.options.target.name_pattern.clone())
+        .collect();
+    assert_eq!(patterns, ["p001", "p002", "p003"].map(|name| Some(name.to_owned())));
 }

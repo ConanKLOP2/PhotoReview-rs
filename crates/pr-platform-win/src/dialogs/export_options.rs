@@ -1,12 +1,13 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6): the modal export options dialog. Every rule is in
 //! [`ExportDialogModel`]; this file builds the controls, places them and copies between them and the model.
 //!
-//! Two columns (the file left, the watermark right) keep it lower than a 1366 x 768 screen at 150 %. The layout is a
+//! Three columns (the file left, the watermark in the middle, the name and folder right) keep it lower than a 1366 x 768 screen at 150 %. The layout is a
 //! pure function of a [`DialogMeasure`], as in `rename_prompt`. The preset and the longest side each are a drop-down
 //! list beside a box, because the dialog chrome paints no editable combo box.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
+use std::path::Path;
 use std::rc::Rc;
 
 use pr_app::localization::{export_dialog_texts as texts, export_texts};
@@ -17,6 +18,7 @@ use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult, Upscale, WatermarkAnchor};
 
 use super::file_dialog::{FileDialogFilter, NativeShellFileDialog, ShellFileDialog};
+use super::folder_dialog::{NativeShellFolderDialog, ShellFolderDialog, UnwiredShellFolderDialog};
 use super::native::chrome::{DialogColors, NativeDialogChrome};
 use super::native::controls::basic::ComboBoxControl;
 use super::native::controls::custom::ButtonStateControl;
@@ -65,6 +67,13 @@ pub const OPACITY_LABEL_ID: i32 = 144;
 pub const OPACITY_ID: i32 = 145;
 pub const MARGIN_LABEL_ID: i32 = 146;
 pub const MARGIN_ID: i32 = 147;
+pub const PATTERN_LABEL_ID: i32 = 160;
+pub const PATTERN_ID: i32 = 161;
+pub const PATTERN_HINT_ID: i32 = 162;
+pub const FOLDER_LABEL_ID: i32 = 163;
+pub const FOLDER_ID: i32 = 164;
+pub const FOLDER_BROWSE_ID: i32 = 165;
+pub const FOLDER_HINT_ID: i32 = 166;
 pub const ERROR_ID: i32 = 150;
 /// The default button.
 pub const EXPORT_ID: i32 = ID_OK;
@@ -162,6 +171,13 @@ pub fn build_items(language: &str, scope: &str) -> Vec<DialogItem> {
         edit(OPACITY_ID),
         label(MARGIN_LABEL_ID, texts::margin(l)),
         edit(MARGIN_ID),
+        label(PATTERN_LABEL_ID, texts::file_name(l)),
+        edit(PATTERN_ID),
+        label(PATTERN_HINT_ID, texts::name_hint(l)),
+        label(FOLDER_LABEL_ID, texts::target_folder(l)),
+        edit(FOLDER_ID),
+        button(FOLDER_BROWSE_ID, texts::browse(l), n::BS_PUSHBUTTON),
+        label(FOLDER_HINT_ID, texts::folder_hint(l)),
         label(ERROR_ID, String::new()),
         button(EXPORT_ID, texts::run(l), n::BS_DEFPUSHBUTTON),
         button(SAVE_SETTINGS_ID, texts::save_settings(l), n::BS_PUSHBUTTON),
@@ -291,7 +307,10 @@ pub fn layout_plan(m: &dyn DialogMeasure) -> ExportLayoutPlan {
         } else {
             0
         };
-    let width = (left_width + column_gap + right_width).max(bottom_width) + 2 * margin_x;
+    // The name of the file and its folder.
+    let target_width = m.dx(120);
+    let columns = left_width + column_gap + right_width + column_gap + target_width;
+    let width = columns.max(bottom_width) + 2 * margin_x;
     let content = width - 2 * margin_x;
 
     let mut placements = vec![Placement::new(SCOPE_ID, margin_x, margin_y, content, m.line_height())];
@@ -324,6 +343,7 @@ pub fn layout_plan(m: &dyn DialogMeasure) -> ExportLayoutPlan {
     left.y += note_height + m.dy(3);
 
     let right_x = margin_x + left_width + column_gap;
+    let target_x = right_x + right_width + column_gap;
     let mut right = Column {
         m,
         x: right_x,
@@ -351,7 +371,35 @@ pub fn layout_plan(m: &dyn DialogMeasure) -> ExportLayoutPlan {
     right.row(&mut placements, OPACITY_LABEL_ID, &[(OPACITY_ID, 0, whole)]);
     right.row(&mut placements, MARGIN_LABEL_ID, &[(MARGIN_ID, 0, whole)]);
 
-    let mut y = left.y.max(right.y);
+    // A third column: the window has width to spare but no height for two more rows.
+    let mut y = top;
+    let browse_folder = m.button_width(&[FOLDER_BROWSE_ID]);
+    for (label, field, hint) in [
+        (PATTERN_LABEL_ID, PATTERN_ID, PATTERN_HINT_ID),
+        (FOLDER_LABEL_ID, FOLDER_ID, FOLDER_HINT_ID),
+    ] {
+        placements.push(Placement::new(label, target_x, y, target_width, m.line_height()));
+        y += m.line_height() + m.dy(1);
+        if field == FOLDER_ID {
+            let path = target_width - browse_folder - gap;
+            placements.push(Placement::new(field, target_x, y, path, row_height));
+            placements.push(Placement::new(
+                FOLDER_BROWSE_ID,
+                target_x + path + gap,
+                y,
+                browse_folder,
+                row_height,
+            ));
+        } else {
+            placements.push(Placement::new(field, target_x, y, target_width, row_height));
+        }
+        y += row_height + m.dy(1);
+        let height = m.measure_item_height(hint, target_width);
+        placements.push(Placement::new(hint, target_x, y, target_width, height));
+        y += height + m.dy(4);
+    }
+
+    let mut y = left.y.max(right.y).max(y);
     placements.push(Placement::new(ERROR_ID, margin_x, y, content, m.line_height()));
     y += m.line_height() + m.dy(6);
     if enlarges {
@@ -386,6 +434,7 @@ pub struct ExportOptionsContent {
     /// The list that enlarges is shown.
     enlarge: bool,
     files: Rc<dyn ShellFileDialog>,
+    folders: Rc<dyn ShellFolderDialog>,
     questions: Rc<dyn TaskDialogPort>,
     /// The controls are being filled: their change notifications say nothing.
     loading: Cell<bool>,
@@ -423,10 +472,18 @@ impl ExportOptionsContent {
             scope: request.scope,
             enlarge: request.upscale_offered,
             files,
+            folders: Rc::new(UnwiredShellFolderDialog),
             questions,
             loading: Cell::new(false),
             notice: RefCell::new(None),
         }
+    }
+
+    /// The dialog that picks the target folder; without one the button does nothing.
+    #[must_use]
+    pub fn with_folders(mut self, folders: Rc<dyn ShellFolderDialog>) -> Self {
+        self.folders = folders;
+        self
     }
 
     /// What the dialog answers when it ended with `id`.
@@ -453,6 +510,7 @@ impl ExportOptionsContent {
                 .and_then(|at| Upscale::ALL.get(at).copied())
         });
         let shadow = ButtonStateControl::is_checked(dialog.item(SHADOW_ID));
+        let [name_pattern, folder] = [PATTERN_ID, FOLDER_ID].map(|id| dialog.get_item_text(id));
         let [name, quality, side_other, text, picture, size, opacity, margin] = [
             NAME_ID,
             QUALITY_ID,
@@ -480,6 +538,8 @@ impl ExportOptionsContent {
         form.set_size(size);
         form.opacity = opacity;
         form.margin = margin;
+        form.name_pattern = name_pattern;
+        form.folder = folder;
     }
 
     /// The model into the controls.
@@ -512,6 +572,8 @@ impl ExportOptionsContent {
         dialog.set_item_text(SIZE_ID, form.size());
         dialog.set_item_text(OPACITY_ID, &form.opacity);
         dialog.set_item_text(MARGIN_ID, &form.margin);
+        dialog.set_item_text(PATTERN_ID, &form.name_pattern);
+        dialog.set_item_text(FOLDER_ID, &form.folder);
         self.loading.set(false);
         self.refresh(dialog);
     }
@@ -604,6 +666,25 @@ impl ExportOptionsContent {
         self.load(dialog);
         // The button that had the focus is disabled now.
         user32::set_focus(dialog.item(NAME_ID));
+    }
+
+    fn browse_folder(&self, dialog: &NativeDialog) {
+        let title = texts::choose_folder(&self.language);
+        let current = dialog.get_item_text(FOLDER_ID);
+        // A folder that is gone cannot be the one the picker starts in.
+        let start = Some(current.trim()).filter(|folder| Path::new(folder).is_dir());
+        match self.folders.show(dialog.hwnd(), &title, start) {
+            Ok(Some(path)) => {
+                dialog.set_item_text(FOLDER_ID, &path);
+                self.read(dialog);
+                self.refresh(dialog);
+            }
+            Ok(None) => {}
+            Err(_) => {
+                *self.notice.borrow_mut() = Some(texts::file_dialog_failed(&self.language));
+                self.refresh(dialog);
+            }
+        }
     }
 
     fn browse(&self, dialog: &NativeDialog) {
@@ -707,13 +788,22 @@ impl DialogContent for ExportOptionsContent {
         let changed = notification == n::EN_CHANGE
             && matches!(
                 id,
-                NAME_ID | QUALITY_ID | SIDE_OTHER_ID | TEXT_ID | PICTURE_ID | SIZE_ID | OPACITY_ID | MARGIN_ID
+                NAME_ID
+                    | QUALITY_ID
+                    | SIDE_OTHER_ID
+                    | TEXT_ID
+                    | PICTURE_ID
+                    | SIZE_ID
+                    | OPACITY_ID
+                    | MARGIN_ID
+                    | PATTERN_ID
+                    | FOLDER_ID
             );
         let picked = notification == CBN_SELCHANGE && (COMBO_IDS.contains(&id) || id == UPSCALE_ID);
         let pressed = clicked
             && matches!(
                 id,
-                SAVE_PRESET_ID | DELETE_PRESET_ID | SHADOW_ID | BROWSE_ID | SAVE_SETTINGS_ID
+                SAVE_PRESET_ID | DELETE_PRESET_ID | SHADOW_ID | BROWSE_ID | FOLDER_BROWSE_ID | SAVE_SETTINGS_ID
             );
         if !(changed || picked || pressed) {
             return false;
@@ -742,6 +832,7 @@ impl DialogContent for ExportOptionsContent {
             SAVE_PRESET_ID => self.save_preset(dialog),
             DELETE_PRESET_ID => self.delete_preset(dialog),
             BROWSE_ID => self.browse(dialog),
+            FOLDER_BROWSE_ID => self.browse_folder(dialog),
             SAVE_SETTINGS_ID => {
                 self.read(dialog);
                 let usable = self.model.borrow().error().is_none();
@@ -785,7 +876,8 @@ impl ExportOptionsDialog {
         files: Rc<dyn ShellFileDialog>,
         questions: Rc<dyn TaskDialogPort>,
     ) -> Self {
-        let content = Rc::new(ExportOptionsContent::new(request, files, questions));
+        let folders: Rc<dyn ShellFolderDialog> = Rc::new(NativeShellFolderDialog::new());
+        let content = Rc::new(ExportOptionsContent::new(request, files, questions).with_folders(folders));
         let native = NativeDialog::with_chrome(content.clone(), chrome);
         Self { native, content }
     }

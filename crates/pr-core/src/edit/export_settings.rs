@@ -13,6 +13,9 @@
 //! `"upscale":2` or `4` enlarges with a local model; no key keeps the size. Any other number reads as an unknown format
 //! does. It excludes a longest side, which wins over it.
 //!
+//! `"name_pattern"` and `"folder"` name the file and the folder it goes to ([`ExportTarget`]); no key is the photo's name
+//! and the `Export` folder beside it. A value the export cannot use is kept and refuses the export.
+//!
 //! An entry may hold a watermark (E5); switched off it keeps its values:
 //!
 //! ```json
@@ -48,6 +51,8 @@ const QUALITY: &str = "quality";
 const LONGEST_SIDE: &str = "longest_side";
 const WATERMARK: &str = "watermark";
 const UPSCALE: &str = "upscale";
+const NAME_PATTERN: &str = "name_pattern";
+const FOLDER: &str = "folder";
 const ON: &str = "on";
 const KIND: &str = "kind";
 const KIND_TEXT: &str = "text";
@@ -237,6 +242,33 @@ impl Upscale {
     }
 }
 
+/// Where the file of an export goes and what it is called. The default is the `Export` folder beside the photo and the
+/// photo's own name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExportTarget {
+    /// See [`super::export_name::is_name_pattern`]; `None`: the name of the photo. A stored one that is not a pattern
+    /// is kept, so that the export is refused.
+    pub name_pattern: Option<String>,
+    /// An existing folder, as a full path; `None`: `Export` beside each photo.
+    pub folder: Option<String>,
+}
+
+impl ExportTarget {
+    /// Without surrounding white space; a blank value is none.
+    #[must_use]
+    pub fn cleaned(self) -> Self {
+        let clean = |value: Option<String>| {
+            value
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        };
+        Self {
+            name_pattern: clean(self.name_pattern),
+            folder: clean(self.folder),
+        }
+    }
+}
+
 /// The options of one export.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportOptions {
@@ -249,6 +281,7 @@ pub struct ExportOptions {
     pub watermark: Option<Arc<Watermark>>,
     /// Kept also for a format that is never enlarged; see [`Self::effective_upscale`].
     pub upscale: Option<Upscale>,
+    pub target: ExportTarget,
 }
 
 impl Default for ExportOptions {
@@ -259,6 +292,7 @@ impl Default for ExportOptions {
             longest_side: None,
             watermark: None,
             upscale: None,
+            target: ExportTarget::default(),
         }
     }
 }
@@ -277,6 +311,7 @@ impl ExportOptions {
             longest_side,
             watermark: self.watermark.and_then(|mark| mark.clamped().map(Arc::new)),
             upscale: self.upscale.filter(|_| longest_side.is_none()),
+            target: self.target.cleaned(),
         }
     }
 
@@ -297,6 +332,7 @@ pub struct ExportChanges {
     pub longest_side: Option<Option<i32>>,
     pub watermark: Option<Option<Arc<Watermark>>>,
     pub upscale: Option<Option<Upscale>>,
+    pub target: Option<ExportTarget>,
 }
 
 impl ExportChanges {
@@ -309,6 +345,7 @@ impl ExportChanges {
             longest_side: Some(options.longest_side),
             watermark: Some(options.watermark),
             upscale: Some(options.upscale),
+            target: Some(options.target),
         }
     }
 
@@ -326,6 +363,7 @@ impl ExportChanges {
             longest_side: self.longest_side.unwrap_or(options.longest_side),
             watermark: self.watermark.clone().unwrap_or(options.watermark),
             upscale: self.upscale.unwrap_or(options.upscale),
+            target: self.target.clone().unwrap_or(options.target),
         };
         match (self.longest_side.flatten(), self.upscale.flatten()) {
             (Some(_), None) => over.upscale = None,
@@ -351,11 +389,27 @@ impl ExportChanges {
             longest_side,
             watermark: newer.watermark.or(self.watermark),
             upscale,
+            target: newer.target.or(self.target),
         }
     }
 
     fn write(&self, item: &mut Map<String, Value>) {
         let values = self.over(ExportOptions::default()).clamped();
+        if self.target.is_some() {
+            for (key, value) in [
+                (NAME_PATTERN, &values.target.name_pattern),
+                (FOLDER, &values.target.folder),
+            ] {
+                match value {
+                    Some(value) => {
+                        item.insert(key.into(), value.as_str().into());
+                    }
+                    None => {
+                        item.remove(key);
+                    }
+                }
+            }
+        }
         if self.format.is_some() {
             item.insert(FORMAT.into(), values.format.key().into());
         }
@@ -592,6 +646,11 @@ fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>,
     };
     let mark = watermark(fields)?;
     let unknown_mark = mark.is_none();
+    let target_value = |key| Ok::<_, StoreError>(Some(string(fields, key, "")?.to_owned()));
+    let target = ExportTarget {
+        name_pattern: target_value(NAME_PATTERN)?,
+        folder: target_value(FOLDER)?,
+    };
     Ok(format.zip(upscale).map(|(format, upscale)| {
         let mut options = ExportOptions {
             format,
@@ -599,6 +658,7 @@ fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>,
             longest_side,
             watermark: None,
             upscale,
+            target,
         }
         .clamped();
         // Set after the clamp, which would drop a mark that has nothing to draw.

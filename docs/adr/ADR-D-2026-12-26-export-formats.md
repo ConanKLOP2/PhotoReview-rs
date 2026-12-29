@@ -21,9 +21,16 @@ Status: Proposed, acted on (2026-12-26; the choices below are not confirmed). Ex
 - Text (at most 200 characters) or a picture file (at most 20 MiB and 40 MP, only read), at one of nine anchors, sizes as shares of the shorter side, drawn after the resize.
 - It is on exports only, never on screen, thumbnails or merged pictures. An export whose watermark is on and cannot be drawn writes nothing.
 
+## File name and target folder (2026-12-29, W1, P-628)
+
+- Both are part of the options, so presets and `last` keep them (`name_pattern`, `folder` in `export.json`; older builds keep the keys and ignore them). Without them folder and names are as before.
+- Tokens: `{name}`, `{n}` (place in the run, at least three digits; 1 outside a batch, one number for all versions of a photo) and `{date}` (`YYYY-MM-DD` from DateTimeOriginal or DateTimeDigitized of the EXIF the export itself reads; `no-date` without one). CR3, RAF and HEIC files have no EXIF block this reader takes, so they give `no-date`.
+- A pattern holds no other braces and no character Windows forbids, is at most 200 characters, loses trailing dots and spaces, and a device name gets a `_`. Numbering (`v2`, ` (2)`) and the cut to 255 units are those of the default names.
+- A chosen folder is a full path to an existing folder and is never created; otherwise the export is refused, never sent elsewhere. It may be the folder of the photo: names that exist are skipped, so no file is replaced (a JPEG beside a RAW then forms a capture pair with it).
+
 ## Limits
 
 - Exceptions to "never without the watermark": the damaged or newer `export.json` above.
 - A watermark that is switched off shows empty fields in the dialog; the menu switch brings the stored one back.
-- No file name patterns, other target folder, output sharpening, keywords or rating in exports, preview, rotation, tiling or font choice, several watermarks, other colour spaces, TIFF compression, ICC in JPEG, or new formats for blends and panoramas.
+- No output sharpening, keywords or rating in exports, preview, rotation, tiling or font choice, several watermarks, other colour spaces, TIFF compression, ICC in JPEG, or new formats for blends and panoramas.
 - Size and time of large 16-bit files were not measured. Nothing was opened in another program.

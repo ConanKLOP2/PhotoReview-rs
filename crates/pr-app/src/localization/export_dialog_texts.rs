@@ -162,6 +162,37 @@ pub fn margin(code: &str) -> String {
     pick(code, "Margin %", "Lề %")
 }
 
+pub fn file_name(code: &str) -> String {
+    pick(code, "File name", "Tên file")
+}
+
+/// Beside the box of the file name pattern: the tokens, and what an empty box does.
+pub fn name_hint(code: &str) -> String {
+    pick(
+        code,
+        "{name} {n} {date} · empty: photo name",
+        "{name} {n} {date} · trống: tên ảnh",
+    )
+}
+
+pub fn target_folder(code: &str) -> String {
+    pick(code, "Folder", "Thư mục")
+}
+
+/// Under the box of the target folder.
+pub fn folder_hint(code: &str) -> String {
+    pick(
+        code,
+        "Empty: the Export folder beside each photo",
+        "Trống: thư mục Export cạnh mỗi ảnh",
+    )
+}
+
+/// The title of the dialog that chooses the target folder.
+pub fn choose_folder(code: &str) -> String {
+    pick(code, "Export to folder", "Xuất vào thư mục")
+}
+
 /// The button that exports.
 pub fn run(code: &str) -> String {
     pick(code, "Export", "Xuất")
@@ -236,5 +267,15 @@ pub fn error(code: &str, error: ExportDialogError) -> String {
         }
         ExportDialogError::Opacity => pick(code, "Opacity: 1 to 100", "Độ đậm: 1 đến 100"),
         ExportDialogError::Margin => pick(code, "Margin: 0 to 20", "Lề: 0 đến 20"),
+        ExportDialogError::NamePattern => pick(
+            code,
+            "File name: tokens {name} {n} {date}; no \\ / : * ? \" < > |",
+            "Tên file: chỉ {name} {n} {date}; không dùng \\ / : * ? \" < > |",
+        ),
+        ExportDialogError::Folder => pick(
+            code,
+            "Folder: a full path, or empty",
+            "Thư mục: đường dẫn đầy đủ, hoặc để trống",
+        ),
     }
 }
