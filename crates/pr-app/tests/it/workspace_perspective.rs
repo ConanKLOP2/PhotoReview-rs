@@ -378,16 +378,23 @@ fn the_history_names_one_value_and_reset_all() {
 }
 
 #[test]
-fn a_preset_and_a_paste_leave_the_perspective_alone() {
+fn a_preset_and_a_paste_carry_a_perspective_and_never_take_one_away() {
     let (mut env, _) = editing_with(tilted());
     let (photo, folder) = target(&env);
-    let mut values = tilted();
-    values.geometry.perspective.vertical = -900;
-    values.exposure = 40;
+    let plain = PresetValues {
+        exposure: 40,
+        ..PresetValues::default()
+    };
     env.vm
-        .apply_edit_action(&photo, folder, &EditAction::ApplyPreset(PresetValues::of(&values)));
+        .apply_edit_action(&photo, folder, &EditAction::ApplyPreset(plain));
     assert_eq!(recipe(&env).exposure, 40);
     assert_eq!(recipe(&env).geometry, tilted().geometry);
+
+    let mut values = tilted();
+    values.geometry.perspective.vertical = -900;
+    env.vm
+        .apply_edit_action(&photo, folder, &EditAction::ApplyPreset(PresetValues::of(&values)));
+    assert_eq!(recipe(&env).geometry, values.geometry);
 
     env.vm.apply_edit_action(&photo, folder, &EditAction::Copy);
     env.vm.next();
@@ -395,15 +402,16 @@ fn a_preset_and_a_paste_leave_the_perspective_alone() {
     let (photo, folder) = target(&env);
     env.vm.apply_edit_action(&photo, folder, &EditAction::Paste);
 
-    assert_eq!(recipe(&env).exposure, 40);
-    assert!(recipe(&env).geometry.is_neutral());
+    assert_eq!(recipe(&env).geometry.perspective, values.geometry.perspective);
 }
 
 #[test]
 fn the_question_of_a_batch_names_the_perspective_as_kept() {
     for question in [batch_edit_texts::confirm_paste, batch_edit_texts::confirm_preset] {
-        assert!(question("en", 2).contains("straightening and perspective stay as they are"));
-        assert!(question("vi", 2).contains("chỉnh nghiêng và phối cảnh được giữ nguyên"));
+        assert!(question("en", 2, false).contains("straightening and perspective stay as they are"));
+        assert!(question("vi", 2, false).contains("chỉnh nghiêng và phối cảnh được giữ nguyên"));
+        assert!(question("en", 2, true).contains("perspective correction is replaced too"));
+        assert!(question("vi", 2, true).contains("Phối cảnh cũng được thay"));
     }
 }
 

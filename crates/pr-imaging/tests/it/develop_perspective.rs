@@ -388,3 +388,46 @@ fn grain_stays_on_its_place_in_the_photo() {
     }
     assert!(checked > 10, "{checked}");
 }
+
+/// The promise that no empty corner is left, for everything that shapes a picture at once: no pixel of the border of
+/// the result comes from outside the photo (the renderer would repeat the edge there).
+#[test]
+fn no_border_pixel_of_a_cropped_turned_and_lens_corrected_perspective_comes_from_outside_the_photo() {
+    let crop = CropRecipe {
+        ratio_width: 1,
+        ratio_height: 1,
+        size: 1000,
+        offset_x: 1000,
+        offset_y: -1000,
+    };
+    for (vertical, horizontal) in [(2500, -2500), (-1200, 0), (0, 800)] {
+        for (turns, straighten, distortion) in [(0, 0, 0), (1, 1500, 100), (2, -700, -100), (3, 250, 60)] {
+            for (cropped, offset) in [(None, 100), (Some(crop), -100), (Some(crop), 0)] {
+                let mut geometry = tilted(turns, straighten, vertical, horizontal);
+                geometry.perspective.offset_x = offset;
+                geometry.perspective.offset_y = -offset;
+                let look = Look {
+                    crop: cropped,
+                    lens: LensRecipe {
+                        distortion,
+                        ..LensRecipe::default()
+                    },
+                    ..shaped(geometry)
+                };
+                let (across, down) = look.size(WIDTH, HEIGHT);
+                let map = look.point_map(WIDTH, HEIGHT);
+                let top_and_bottom = (0..across).flat_map(|x| [(x, 0), (x, down - 1)]);
+                let sides = (0..down).flat_map(|y| [(0, y), (across - 1, y)]);
+                for (x, y) in top_and_bottom.chain(sides) {
+                    let (from_x, from_y) = map.source(f64::from(x), f64::from(y));
+                    // Half a pixel past a centre is still inside the photo.
+                    let inside = |at: f64, length: i32| (-0.51..=f64::from(length) - 0.49).contains(&at);
+                    assert!(
+                        inside(from_x, WIDTH) && inside(from_y, HEIGHT),
+                        "{geometry:?} {distortion} ({x}, {y}): ({from_x}, {from_y})"
+                    );
+                }
+            }
+        }
+    }
+}

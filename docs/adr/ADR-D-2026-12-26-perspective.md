@@ -8,12 +8,18 @@ Status: Proposed, acted on (2026-12-26; the choices below are not confirmed).
 - An entry with a perspective is `process` 6, so an older build does not draw a crop on the wrong frame. Number 5 is written by no build.
 - The photo is still resampled once: the matrix of a turned pinhole camera (with the straighten angle in it), then the lens warp. The frame is the largest picture of the photo's own ratio without an empty corner. Formulas are in `pr_imaging::develop::perspective`.
 - Without a perspective the pipeline and its bytes are as before.
-- Presets, copy, paste and batches leave the values alone; they are not written to XMP (reported as left out); blend and panorama ignore them.
+- Presets, copy, paste and batches carry the values of a photo that has them (see the note of 2026-12-29); they are not written to XMP (reported as left out); blend and panorama ignore them.
 - Guided upright: 2 to 4 lines drawn on the photo give the two angles, the straighten angle and the focal length (Levenberg-Marquardt, `pr_imaging::develop::upright`). Lines that leave values open take the smallest tilt near the start; out of range or inconsistent lines are refused, never clamped. The lines last for the edit session only.
 
 ## Limits
 
 - The enlarged side is softer; no supersampling.
-- No automatic upright (it needs line detection; the usual reference code is AGPL and there is no test set), no empty corners (constrain crop cannot be turned off), no key or batch for the tool.
+- No automatic upright (it needs line detection; the usual reference code is AGPL and there is no test set), no empty corners (constrain crop cannot be turned off), no key or batch for the guide tool.
 - With two lines the smallest tilt is not proven to be the smallest of all.
 - Not tried on real photos and not timed on 2 or 45 MP (ignored test `render_time_of_a_2_and_a_45_megapixel_image_with_and_without_perspective`).
+
+## Note of 2026-12-29 (plan steps W5 and W6)
+
+- Presets, copy, paste and batches now carry the perspective, as seen on the screen (`PresetValues::perspective`), so that quarter turns of either photo do not swap the angles. The straighten angle, turns and crop still stay with each photo.
+- Values of a photo without a perspective carry none: they never take one away. A preset stored before reads as none. A preset with one has stamp `"fields": 9` and `process` 6, by the existing rules.
+- W6 (cut the empty corners away) needed no change: the frame has been the largest rectangle of the photo's ratio without an empty corner from the start, the user's crop is taken inside it, and there is no state with empty corners to switch from. A test now checks the whole chain with lens correction, turns, angle and crop (`no_border_pixel_of_a_cropped_turned_and_lens_corrected_perspective_comes_from_outside_the_photo`). Keeping the empty corners (constrain crop off) is still not offered.

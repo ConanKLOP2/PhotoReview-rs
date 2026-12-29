@@ -1,8 +1,8 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the copied edit, its lens correction alone or a preset
 //! on the selected photos, and its Undo.
 //!
-//! Tone, colour and curve change, or only the lens correction; the crop, the turns and the straighten angle of each
-//! photo stay. A batch never queues:
+//! Tone, colour, curve and a carried perspective correction change, or only the lens correction; the crop, the turns
+//! and the straighten angle of each photo stay. A batch never queues:
 //! with anything else under way it is refused. It asks once, then one job reads the identity of every photo and writes
 //! `edits.json` once, holding the file-action turn, so a window close waits for it. Esc stops before the write. The Undo
 //! puts back the recipe from before, only where the photo still has the recipe that was written.
@@ -142,8 +142,8 @@ impl Change {
 
     fn question(&self, code: &str, photos: usize) -> String {
         match self {
-            Self::Preset(_) => batch_edit_texts::confirm_preset(code, photos),
-            Self::Paste(_) => batch_edit_texts::confirm_paste(code, photos),
+            Self::Preset(values) => batch_edit_texts::confirm_preset(code, photos, values.perspective.is_some()),
+            Self::Paste(values) => batch_edit_texts::confirm_paste(code, photos, values.perspective.is_some()),
             Self::Lens(_) => batch_edit_texts::confirm_paste_lens(code, photos),
             Self::Auto(_) => batch_edit_texts::confirm_auto(code, photos),
         }

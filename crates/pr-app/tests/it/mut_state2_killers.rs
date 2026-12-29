@@ -270,6 +270,8 @@ fn abandonment_of_an_older_missing_run_leaves_the_newer_run_pending() {
         // Only the FIRST stat of n1 (run 1's) panics; which of n1/n2 run 2 stats depends on the catalog's index rule, so both are served by the disk after that.
         let real = |path: &str| pr_core::io::physical::PhysicalFileSystem.try_get_file_stat(std::path::Path::new(path));
         fs.hold(&n1);
+        // Run 2 may stat n2 instead: held too, so it cannot finish before the check below.
+        fs.hold(&f.path("n2.jpg"));
         let n1_for_script = n1.clone();
         fs.script(&n1, move |call| {
             assert!(call != 1, "scripted stat worker panic (mut_state2_killers)");

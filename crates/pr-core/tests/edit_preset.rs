@@ -55,6 +55,7 @@ const CROP: CropRecipe = CropRecipe {
 
 fn values(exposure: i32, temperature: i32, tint: i32, contrast: i32) -> PresetValues {
     PresetValues {
+        perspective: None,
         exposure,
         temperature,
         tint,
@@ -221,7 +222,7 @@ fn applying_sets_the_new_values_and_keeps_crop_turns_and_straighten() {
 }
 
 #[test]
-fn a_copy_carries_the_new_values_and_never_the_geometry_of_the_source() {
+fn a_copy_carries_the_new_values_and_of_the_geometry_only_the_perspective() {
     let source = EditRecipe {
         crop: Some(CROP),
         develop: DEVELOP,
@@ -237,6 +238,11 @@ fn a_copy_carries_the_new_values_and_never_the_geometry_of_the_source() {
         pasted,
         EditRecipe {
             develop: DEVELOP,
+            // As the source shows it after its quarter turn, on a photo without one.
+            geometry: Geometry {
+                perspective: GEOMETRY.perspective.turned(1),
+                ..Geometry::default()
+            },
             ..EditRecipe::default()
         }
     );
@@ -1215,4 +1221,138 @@ fn a_preset_and_a_paste_never_carry_the_camera_match_of_another_photo() {
         assert_eq!(PresetValues::of(&source).apply_to(&target).raw, target.raw);
         assert_eq!(clipboard.paste(&target).expect("copied").raw, target.raw);
     }
+}
+
+/// A recipe with `perspective`, stored behind `turns` quarter turns.
+fn bent(turns: i32, perspective: Perspective) -> EditRecipe {
+    EditRecipe {
+        geometry: Geometry {
+            turns,
+            straighten: 0,
+            perspective,
+        },
+        ..EditRecipe::default()
+    }
+}
+
+const KEYSTONE: Perspective = Perspective {
+    vertical: 500,
+    horizontal: 0,
+    focal: 0,
+    aspect: 0,
+    scale: 0,
+    offset_x: 0,
+    offset_y: 0,
+};
+
+#[test]
+fn the_perspective_is_carried_as_seen_whatever_the_turns_of_both_photos() {
+    for source_turns in 0..4 {
+        let source = bent(source_turns, GEOMETRY.perspective.turned(4 - source_turns));
+        let values = PresetValues::of(&source);
+        assert_eq!(values.perspective, Some(GEOMETRY.perspective), "{source_turns}");
+        for target_turns in 0..4 {
+            let target = EditRecipe {
+                geometry: Geometry {
+                    turns: target_turns,
+                    straighten: 120,
+                    ..Geometry::default()
+                },
+                crop: Some(CROP),
+                ..EditRecipe::default()
+            };
+            let applied = values.apply_to(&target);
+            assert_eq!(applied.geometry.turns, target_turns);
+            assert_eq!(applied.geometry.straighten, 120);
+            assert_eq!(applied.crop, Some(CROP));
+            assert_eq!(
+                applied.geometry.perspective.turned(target_turns),
+                GEOMETRY.perspective,
+                "{source_turns} to {target_turns}"
+            );
+        }
+    }
+}
+
+#[test]
+fn values_of_a_photo_without_a_perspective_never_take_one_away() {
+    let target = bent(1, KEYSTONE);
+    let values = PresetValues::of(&recipe(10, 0, 0, 0, None));
+
+    assert_eq!(values.perspective, None);
+    assert_eq!(values.apply_to(&target).geometry, target.geometry);
+    let mut clipboard = EditClipboard::default();
+    clipboard.copy(&EditRecipe::default());
+    assert_eq!(clipboard.paste(&target).expect("copied").geometry, target.geometry);
+    // Values that mean nothing are no perspective either.
+    let nothing = Perspective {
+        offset_x: 50,
+        focal: 300,
+        ..Perspective::default()
+    };
+    assert_eq!(PresetValues::of(&bent(0, nothing)).perspective, None);
+}
+
+#[test]
+fn a_perspective_is_saved_under_its_own_marker_and_loaded_again() {
+    // With and without a tone value, and one that does not tilt.
+    let stretched = Perspective {
+        aspect: 10,
+        ..Perspective::default()
+    };
+    for (exposure, perspective) in [(0, KEYSTONE), (7, KEYSTONE), (0, stretched), (0, GEOMETRY.perspective)] {
+        let f = Fixture::new();
+        let values = PresetValues {
+            exposure,
+            perspective: Some(perspective),
+            ..PresetValues::default()
+        };
+
+        save(&f.store(), "a", values.clone());
+
+        let develop = json(&f.text())["presets"][0]["develop"].clone();
+        assert_eq!(develop["stamp"]["fields"], 9, "{develop}");
+        assert_eq!(develop["process"], 6, "{develop}");
+        assert_eq!(f.store().load().expect("load"), [preset("a", values)]);
+    }
+}
+
+#[test]
+fn a_stored_preset_without_a_perspective_leaves_that_of_the_photo() {
+    // As stored before the perspective was carried, and with keys left over under a stamp of an earlier marker.
+    for stored in [
+        r#"{"name":"a","exposure":1}"#,
+        r#"{"name":"a","exposure":1,"develop":{"highlights":-4,
+            "stamp":{"exposure":1,"temperature":0,"tint":0,"contrast":0}}}"#,
+        r#"{"name":"a","exposure":1,"develop":{"persp_vertical":900,"process":6,
+            "stamp":{"exposure":1,"temperature":0,"tint":0,"contrast":0,"fields":8}}}"#,
+    ] {
+        let f = Fixture::new();
+        f.put(format!(r#"{{"version":1,"presets":[{stored}]}}"#).as_bytes());
+
+        let loaded = f.store().load().expect("load");
+
+        assert_eq!(loaded[0].values.perspective, None, "{stored}");
+        let target = bent(2, KEYSTONE);
+        assert_eq!(loaded[0].values.apply_to(&target).geometry, target.geometry, "{stored}");
+    }
+}
+
+#[test]
+fn a_replacement_without_a_perspective_removes_the_stored_one() {
+    let f = Fixture::new();
+    let store = f.store();
+    let tilted = PresetValues {
+        perspective: Some(KEYSTONE),
+        ..developed(7)
+    };
+    save(&store, "a", tilted.clone());
+
+    store
+        .save("a", developed(9), Some(&preset("a", tilted)))
+        .expect("replace");
+
+    assert!(!f.text().contains("persp_"), "{}", f.text());
+    assert!(!f.text().contains("process"), "{}", f.text());
+    assert_eq!(store.load().expect("load"), [preset("a", developed(9))]);
 }

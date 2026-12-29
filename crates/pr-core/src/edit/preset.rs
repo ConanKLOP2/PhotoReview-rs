@@ -2,7 +2,8 @@
 //! `presets.json` (see [`json_store`](crate::library::json_store) for the sharing and damage rules), and copy and paste
 //! of the same values between photos.
 //!
-//! A preset and a copy hold every tone, colour and curve value: applying or pasting never changes the crop, the turns,
+//! A preset and a copy hold every tone, colour and curve value, and the perspective correction of a photo that has one
+//! ([`PresetValues::perspective`]). Applying or pasting never changes the crop, the turns,
 //! the straighten angle, the lens corrections, the sensor development of a RAW, its AI noise reduction (the denoised
 //! picture is one of that photo alone) or the local adjustments. A copy also
 //! keeps the lens corrections of its photo, which only a paste of their own gives to another ([`EditClipboard::lens`]).
@@ -19,7 +20,7 @@
 //! not know. So a stamp of a preset with colour mix, sharpening, noise reduction or vignette also holds `"fields": 2`,
 //! and without it those values count as 0. Local contrast came later and needs `"fields": 3` in the same way, haze removal
 //! and surface detail `"fields": 4`, the curves of free points `"fields": 5`, colour grading `"fields": 6`, film grain
-//! `"fields": 7`, camera calibration `"fields": 8`. The seed of the grain belongs to a photo, so a preset and a copy
+//! `"fields": 7`, camera calibration `"fields": 8`, the perspective (the `persp_*` keys) `"fields": 9`. The seed of the grain belongs to a photo, so a preset and a copy
 //! hold none.
 
 use std::collections::HashSet;
@@ -31,7 +32,8 @@ use serde_json::{Map, Value};
 
 use super::develop_json;
 use super::recipe::{
-    ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Grading, Grain, LensRecipe, Presence, Vignette,
+    ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Grading, Grain, LensRecipe, Perspective, Presence,
+    Vignette,
 };
 use super::store::slider;
 use crate::abstractions::FileSystem;
@@ -68,6 +70,8 @@ const FIELDS_GRADING: u64 = 6;
 const FIELDS_GRAIN: u64 = 7;
 /// The marker of camera calibration; it covers the values of the earlier ones.
 const FIELDS_CALIBRATION: u64 = 8;
+/// The marker of the perspective correction; it covers the values of the earlier ones.
+const FIELDS_PERSPECTIVE: u64 = 9;
 
 /// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -78,10 +82,14 @@ pub struct PresetValues {
     pub tint: i32,
     pub contrast: i32,
     pub develop: DevelopTone,
+    /// The perspective correction as it is seen on the screen (that of a photo with no quarter turn). `None`: the photo
+    /// these values are given to keeps its own, which is so for every preset stored before this value and for values
+    /// of a photo without a perspective; a preset or a copy never takes a perspective away.
+    pub perspective: Option<Perspective>,
 }
 
 impl PresetValues {
-    /// The tone, colour and curve values of `recipe`, inside their ranges.
+    /// The tone, colour, curve and perspective values of `recipe`, inside their ranges.
     #[must_use]
     pub fn of(recipe: &EditRecipe) -> Self {
         Self {
@@ -90,6 +98,7 @@ impl PresetValues {
             tint: recipe.tint,
             contrast: recipe.contrast,
             develop: recipe.develop.clone(),
+            perspective: Some(recipe.geometry.perspective.turned(recipe.geometry.turns)),
         }
         .clamped()
     }
@@ -115,10 +124,15 @@ impl PresetValues {
             tint: recipe.tint,
             contrast: recipe.contrast,
             develop,
+            perspective: self
+                .perspective
+                .map(Perspective::clamped)
+                .filter(|perspective| !perspective.is_neutral()),
         }
     }
 
-    /// `recipe` with these values; its crop, turns, straighten angle, lens corrections, sensor development, local
+    /// `recipe` with these values; its crop, turns, straighten angle, perspective (when [`Self::perspective`] is
+    /// `None`), lens corrections, sensor development, local
     /// adjustments and grain seed are returned as they are. So is its AI noise reduction, on one photo and on many: the
     /// denoised picture of another photo would replace what this one shows.
     #[must_use]
@@ -127,6 +141,11 @@ impl PresetValues {
         if values.develop.grain.amount > 0 {
             values.develop.grain.seed = recipe.develop.grain.seed.max(0);
         }
+        let turns = recipe.geometry.clamped().turns;
+        let geometry = values.perspective.map_or(recipe.geometry, |seen| Geometry {
+            perspective: seen.turned(4 - turns),
+            ..recipe.geometry
+        });
         EditRecipe {
             exposure: values.exposure,
             temperature: values.temperature,
@@ -134,7 +153,7 @@ impl PresetValues {
             contrast: values.contrast,
             crop: recipe.crop,
             develop: values.develop,
-            geometry: recipe.geometry,
+            geometry,
             lens: recipe.lens,
             raw: recipe.raw,
             ai_noise: recipe.ai_noise.clone(),
@@ -167,8 +186,8 @@ impl EditClipboard {
         self.copied.is_none()
     }
 
-    /// `target` with the copied values and its own crop, geometry, lens corrections, sensor development and local
-    /// adjustments; `None` when nothing has been copied.
+    /// `target` with the copied values ([`PresetValues::apply_to`]: its own crop, turns, straighten angle, lens
+    /// corrections, sensor development and local adjustments); `None` when nothing has been copied.
     #[must_use]
     pub fn paste(&self, target: &EditRecipe) -> Option<EditRecipe> {
         self.copied.as_ref().map(|(values, _)| values.apply_to(target))
@@ -193,6 +212,8 @@ pub struct Preset {
 
 /// What [`PresetStore::save`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// One short-lived result of a save the user asked for; a box would only add noise at every match.
+#[allow(clippy::large_enum_variant)]
 pub enum SaveOutcome {
     Saved,
     /// Already stored under this spelling with these values; nothing was written.
@@ -211,19 +232,20 @@ fn first_values(fields: &Map<String, Value>) -> Option<PresetValues> {
         tint: slider(fields, TINT)?,
         contrast: slider(fields, CONTRAST)?,
         develop: DevelopTone::default(),
+        perspective: None,
     };
     Some(values.clamped())
 }
 
-/// The `develop` values that go with `first`; `None` when this build cannot use them (a newer `process`, a wrong type).
+/// The `develop` values and the perspective that go with `first`; `None` when this build cannot use them (a newer `process`, a wrong type).
 /// Without a stamp equal to `first` they were written for other values and count as 0.
-fn read_develop(item: &Map<String, Value>, first: &PresetValues) -> Option<DevelopTone> {
+fn read_develop(item: &Map<String, Value>, first: &PresetValues) -> Option<(DevelopTone, Option<Perspective>)> {
     let Some(develop) = item.get(DEVELOP) else {
-        return Some(DevelopTone::default());
+        return Some((DevelopTone::default(), None));
     };
     let stamp = develop.get(STAMP).and_then(Value::as_object);
     if stamp.and_then(first_values).as_ref() != Some(first) {
-        return Some(DevelopTone::default());
+        return Some((DevelopTone::default(), None));
     }
     let marker = stamp.and_then(|stamp| stamp.get(FIELDS)).and_then(Value::as_u64);
     let mut develop = develop.clone();
@@ -248,8 +270,15 @@ fn read_develop(item: &Map<String, Value>, first: &PresetValues) -> Option<Devel
         if marker.is_none_or(|marker| marker < FIELDS_CALIBRATION) {
             fields.remove(develop_json::CALIBRATION);
         }
+        if marker.is_none_or(|marker| marker < FIELDS_PERSPECTIVE) {
+            for key in develop_json::PERSPECTIVE_KEYS {
+                fields.remove(key);
+            }
+        }
     }
-    let mut tone = develop_json::read(&develop).ok()?.tone;
+    let set = develop_json::read(&develop).ok()?;
+    let perspective = Some(set.geometry.perspective).filter(|perspective| !perspective.is_neutral());
+    let mut tone = set.tone;
     tone.grain.seed = 0;
     if marker.is_none_or(|marker| marker < FIELDS_DETAIL) {
         // Left over from before an older build replaced the preset.
@@ -264,7 +293,7 @@ fn read_develop(item: &Map<String, Value>, first: &PresetValues) -> Option<Devel
         tone.presence.dehaze = 0;
         tone.presence.texture = 0;
     }
-    Some(tone)
+    Some((tone, perspective))
 }
 
 /// A preset of the file.
@@ -283,9 +312,13 @@ fn parse_preset(item: &Value) -> Option<Stored> {
         preset: Preset {
             // As `save` stores it, so a hand-written " Warm " is the preset "Warm" and can be replaced.
             name: preset_name(fields.get(NAME)?.as_str()?)?,
-            values: PresetValues {
-                develop: develop.unwrap_or_default(),
-                ..first
+            values: {
+                let (develop, perspective) = develop.unwrap_or_default();
+                PresetValues {
+                    develop,
+                    perspective,
+                    ..first
+                }
             },
         },
         readable,
@@ -319,7 +352,7 @@ fn fill_first(item: &mut Map<String, Value>, values: &PresetValues) {
 
 /// A preset that never had new values gets no `develop` key. Unknown keys inside one stay.
 fn fill_develop(item: &mut Map<String, Value>, values: &PresetValues) {
-    let neutral = values.develop.is_neutral();
+    let neutral = values.develop.is_neutral() && values.perspective.is_none();
     if neutral && !item.contains_key(DEVELOP) {
         return;
     }
@@ -338,6 +371,10 @@ fn fill_develop(item: &mut Map<String, Value>, values: &PresetValues) {
     // The default rest: a preset belongs to no photo, so it names no denoised picture.
     let set = DevelopSet {
         tone: values.develop.clone(),
+        geometry: Geometry {
+            perspective: values.perspective.unwrap_or_default(),
+            ..Geometry::default()
+        },
         ..DevelopSet::default()
     };
     develop_json::write(develop, &set);
@@ -347,7 +384,9 @@ fn fill_develop(item: &mut Map<String, Value>, values: &PresetValues) {
         let mut stamp = Map::new();
         fill_first(&mut stamp, values);
         let tone = &values.develop;
-        let marker = if !tone.calibration.is_neutral() {
+        let marker = if values.perspective.is_some() {
+            Some(FIELDS_PERSPECTIVE)
+        } else if !tone.calibration.is_neutral() {
             Some(FIELDS_CALIBRATION)
         } else if tone.grain != Grain::default() {
             Some(FIELDS_GRAIN)
