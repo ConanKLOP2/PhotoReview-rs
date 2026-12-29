@@ -6,6 +6,8 @@ Added 2026-12-28: [`ADR-D-2026-12-28-dng-and-hdr.md`](ADR-D-2026-12-28-dng-and-h
 
 Added 2026-12-30: [`ADR-D-2026-12-30-journal-false-bom.md`](ADR-D-2026-12-30-journal-false-bom.md) (proposed, acted on; P-649; PARITY row `D-journal-false-bom`).
 
+Added 2026-12-30: [`ADR-D-2026-12-30-tooltip-updates.md`](ADR-D-2026-12-30-tooltip-updates.md) (proposed, acted on; P-657; PARITY row `X-overlay-tooltips`).
+
 ## Drafts for the "Different" rows of `PARITY-CLOSEOUT` (DOC-ADR-DRAFTS, status Proposed, not yet reviewed)
 
 | PARITY row | Draft or existing record |

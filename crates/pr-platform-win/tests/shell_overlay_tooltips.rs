@@ -12,7 +12,7 @@ use pr_platform_win::host::error::HostError;
 use pr_platform_win::shell_overlay::tooltips::{
     DeferredTooltips, LocalJob, LocalPoster, MAX_WIDTH_DIP, NativeTooltipHost, OverlayTooltip, OverlayTooltips,
     TOOLTIP_CLASS, TTDT_AUTOPOP, TTDT_INITIAL, TTM_DELTOOL, TTM_GETTEXT, TTM_GETTOOLINFO, TTM_RELAYEVENT,
-    TooltipFactory, tool_rect_pixels, tools_unchanged,
+    TooltipFactory, tool_rect_pixels, tool_update, tools_unchanged,
 };
 use pr_platform_win::win32::activation_context::ActivationScope;
 use pr_platform_win::win32::api::{kernel32, user32};
@@ -144,6 +144,46 @@ fn tools_unchanged_table() {
         "NaN (never synced) never equals"
     );
     assert!(!tools_unchanged(&base, f64::NAN, &base, 1.0), "NaN old dpi");
+}
+
+#[test]
+fn one_changed_text_is_one_update_and_no_tool_is_added_again() {
+    let old: Vec<OverlayTooltip> = (0..100).map(|i| tool(&i.to_string(), f64::from(i), "x")).collect();
+    let mut new = old.clone();
+    new[40].text = "y".to_owned();
+
+    let update = tool_update(&old, &new, true);
+
+    assert_eq!((update.keep, update.retext), (100, vec![40]));
+}
+
+#[test]
+fn tool_update_keeps_only_the_leading_tools_that_stay_in_place() {
+    let old = [tool("a", 8.0, "x"), tool("b", 60.0, "y"), tool("c", 110.0, "z")];
+    let keep = |new: &[OverlayTooltip]| tool_update(&old, new, true).keep;
+
+    let mut moved = old.clone();
+    moved[1].bounds.x = 61.0;
+    assert_eq!(keep(&moved), 1, "a moved tool and all after it");
+
+    let mut other = old.clone();
+    other[2].id = "q".to_owned();
+    assert_eq!(keep(&other), 2, "another tool in the same place");
+
+    assert_eq!(keep(&old[..2]), 2, "the last one goes");
+    assert_eq!(keep(&old[1..]), 0, "the first one goes");
+    assert_eq!(
+        keep(&[old[0].clone(), old[1].clone(), old[2].clone(), tool("d", 1.0, "n")]),
+        3
+    );
+
+    // A text after the first moved tool comes with the add, not as an update of its own.
+    let mut texts = moved;
+    texts[0].text = "x2".to_owned();
+    texts[2].text = "z2".to_owned();
+    assert_eq!(tool_update(&old, &texts, true).retext, vec![0]);
+
+    assert_eq!(tool_update(&old, &old, false), Default::default(), "another dpi");
 }
 
 #[test]
@@ -416,8 +456,9 @@ fn sync_same_list_again_is_a_no_op_changed_text_or_dpi_rebuilds() {
     host.sync(&tools, 1.0);
     assert_eq!(host.tool_count(), 0, "the same list at the same dpi is a no-op");
 
+    host.sync(&[tool("a", 9.0, "x")], 1.0);
+    assert_eq!(host.tool_count(), 1, "a moved tool is added again");
     host.sync(&[tool("a", 8.0, "y")], 1.0);
-    assert_eq!(host.tool_count(), 1, "changed text rebuilds");
     assert_eq!(host.text_of(0), "y");
 
     let mut gone = info_of(env.owner, 1, core::ptr::null_mut());
@@ -453,6 +494,108 @@ fn sync_same_list_again_is_a_no_op_changed_text_or_dpi_rebuilds() {
         0,
         "dpi <= 0 is normalized to 1, which is the stored dpi"
     );
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_changed_text_leaves_the_other_tools_alone() {
+    let env = Env::new();
+    let host = NativeTooltipHost::new(env.owner).expect("host");
+    host.sync(&[tool("a", 8.0, "one"), tool("b", 60.0, "two")], 1.0);
+    // Removed behind the host's back: only a sync that adds it again brings it back.
+    let mut gone = info_of(env.owner, 1, core::ptr::null_mut());
+    // SAFETY: TTM_DELTOOL takes a `TTTOOLINFOW` in lParam; `gone` is a live local with `cbSize`, `hwnd` and `uId` set.
+    let _removed = unsafe {
+        dialog_user32::send_message(
+            host.handle(),
+            TTM_DELTOOL,
+            0,
+            &mut gone as *mut wc::TTTOOLINFOW as Lparam,
+        )
+    };
+
+    // Longer than the 80 characters of the structure's own text buffer.
+    let long = "long text ".repeat(30);
+    host.sync(&[tool("a", 8.0, "one"), tool("b", 60.0, &long)], 1.0);
+
+    assert_eq!(host.tool_count(), 1, "the unchanged tool was not added again");
+    assert_eq!(host.text_of(1), long);
+}
+
+/// The text of the tool the control picks at `(x, y)`.
+fn text_at(host: &NativeTooltipHost, owner: Hwnd, x: i32, y: i32) -> String {
+    let mut hit = wc::TTHITTESTINFOW {
+        hwnd: windows::Win32::Foundation::HWND(owner as *mut core::ffi::c_void),
+        pt: windows::Win32::Foundation::POINT { x, y },
+        ..Default::default()
+    };
+    hit.ti.cbSize = size_of::<wc::TTTOOLINFOW>() as u32;
+    // SAFETY: TTM_HITTESTW takes a `TTHITTESTINFOW` in lParam; `hit` is a live local with `ti.cbSize` set.
+    let found = unsafe {
+        dialog_user32::send_message(
+            host.handle(),
+            wc::TTM_HITTESTW,
+            0,
+            &mut hit as *mut wc::TTHITTESTINFOW as Lparam,
+        )
+    };
+    let id = { hit.ti }.uId;
+    let mut buffer = [0u16; 512];
+    let mut info = info_of(owner, id, buffer.as_mut_ptr());
+    // SAFETY: TTM_GETTEXT takes the buffer size in wParam; `lpszText` points at `buffer`, which has that size.
+    let _ = unsafe {
+        dialog_user32::send_message(
+            host.handle(),
+            TTM_GETTEXT,
+            buffer.len(),
+            &mut info as *mut wc::TTTOOLINFOW as Lparam,
+        )
+    };
+    assert_ne!(found, 0, "a tool at ({x}, {y})");
+    String::from_utf16_lossy(&buffer).trim_end_matches('\0').to_owned()
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn overlapping_tools_are_picked_as_after_a_full_rebuild() {
+    let env = Env::new();
+    // All of them cover x 30..40; the control takes the one registered last.
+    let base = [
+        tool("a", 0.0, "a"),
+        tool("b", 10.0, "b"),
+        tool("c", 20.0, "c"),
+        tool("d", 30.0, "d"),
+    ];
+    let without = |gone: usize| {
+        let mut list = base.to_vec();
+        list.remove(gone);
+        list
+    };
+    let mut moved = base.to_vec();
+    moved[1].bounds.x = 11.0;
+    let mut front = base.to_vec();
+    front.insert(0, tool("n", 5.0, "n"));
+    let mut retexted = base.to_vec();
+    retexted[1].text = "b2".to_owned();
+
+    for new in [without(0), without(1), without(3), moved, front, retexted] {
+        let host = NativeTooltipHost::new(env.owner).expect("host");
+        host.sync(&base, 1.0);
+        host.sync(&new, 1.0);
+        let fresh = NativeTooltipHost::new(env.owner).expect("host");
+        fresh.sync(&new, 1.0);
+
+        // Peeled one by one, so that the whole order is compared, not only the winner.
+        let mut left = new.clone();
+        while !left.is_empty() {
+            let picked = text_at(&host, env.owner, 35, 20);
+            assert_eq!(picked, text_at(&fresh, env.owner, 35, 20), "{new:?}");
+            left.retain(|tool| tool.text != picked);
+            host.sync(&left, 1.0);
+            fresh.sync(&[], 1.0);
+            fresh.sync(&left, 1.0);
+        }
+    }
 }
 
 #[test]
