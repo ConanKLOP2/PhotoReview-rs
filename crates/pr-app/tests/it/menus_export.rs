@@ -21,6 +21,8 @@ fn state(running: bool) -> ExportMenuState {
             watermark: None,
             upscale: None,
             target: Default::default(),
+            sharpening: Default::default(),
+            keywords_rating: false,
         },
         presets: Vec::new(),
         watermark_set_up: false,

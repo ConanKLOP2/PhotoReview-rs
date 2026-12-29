@@ -24,13 +24,20 @@ Status: Proposed, acted on (2026-12-26; the choices below are not confirmed). Ex
 ## File name and target folder (2026-12-29, W1, P-628)
 
 - Both are part of the options, so presets and `last` keep them (`name_pattern`, `folder` in `export.json`; older builds keep the keys and ignore them). Without them folder and names are as before.
-- Tokens: `{name}`, `{n}` (place in the run, at least three digits; 1 outside a batch, one number for all versions of a photo) and `{date}` (`YYYY-MM-DD` from DateTimeOriginal or DateTimeDigitized of the EXIF the export itself reads; `no-date` without one). CR3, RAF and HEIC files have no EXIF block this reader takes, so they give `no-date`.
+- Tokens: `{name}`, `{n}` (place in the run, at least three digits; 1 outside a batch, one number for all versions of a photo) and `{date}` (`YYYY-MM-DD` from DateTimeOriginal or DateTimeDigitized of the EXIF the export itself reads; else, for any file but a JPEG, the capture date the app's header reader gives sorting and the info panel, which covers CR3, RAF and HEIC; `no-date` without one).
 - A pattern holds no other braces and no character Windows forbids, is at most 200 characters, loses trailing dots and spaces, and a device name gets a `_`. Numbering (`v2`, ` (2)`) and the cut to 255 units are those of the default names.
 - A chosen folder is a full path to an existing folder and is never created; otherwise the export is refused, never sent elsewhere. It may be the folder of the photo: names that exist are skipped, so no file is replaced (a JPEG beside a RAW then forms a capture pair with it).
+
+## Rating, label, keywords and output sharpening (2026-12-29, P-629 to P-631)
+
+- Both are export options (`keywords_rating`, `sharpening` in `export.json`), off by default and then without a key; only the options dialog sets them.
+- With `keywords_rating` the XMP also holds `xmp:Rating` (1 to 5 stars), `xmp:Label` (the text as it was) and the flat keywords (`dc:subject`). Not the pick flag, hierarchical keywords, city or country; GPS stays out as before. The values are those of the sidecar, and only for a photo without one those inside a JPEG. A sidecar that cannot be read, or whose keywords are not understood, refuses such an export.
+- Every format an export writes holds XMP (JPEG, PNG, TIFF, DNG, HDR JPEG), so none leaves the values out. No EXIF rating tag is written.
+- Sharpening is an unsharp mask of the luma, applied after the resize or enlargement and before the watermark, on 8 and 16 bit pictures. A DNG holds sensor samples: it is not sharpened and the status says so. The constants (`pr_imaging::output_sharpen`) are our own and were not judged on real photos, screens or prints.
 
 ## Limits
 
 - Exceptions to "never without the watermark": the damaged or newer `export.json` above.
 - A watermark that is switched off shows empty fields in the dialog; the menu switch brings the stored one back.
-- No output sharpening, keywords or rating in exports, preview, rotation, tiling or font choice, several watermarks, other colour spaces, TIFF compression, ICC in JPEG, or new formats for blends and panoramas.
+- No preview, rotation, tiling or font choice, several watermarks, other colour spaces, TIFF compression, ICC in JPEG, or new formats for blends and panoramas.
 - Size and time of large 16-bit files were not measured. Nothing was opened in another program.

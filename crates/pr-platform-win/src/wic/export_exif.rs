@@ -5,12 +5,13 @@
 //! The source EXIF is untrusted: every offset is bounds-checked and a damaged block only gives fewer tags.
 //!
 //! An export of a photo (not of a merged picture) also keeps its title, caption, creator, copyright and usage terms in
-//! an XMP packet ([`ExportExif::with_texts`]).
+//! an XMP packet ([`ExportExif::with_texts`]), and when asked its rating, label and keywords
+//! ([`ExportExif::with_metadata`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pr_core::metadata::{TextField, TextValues, XmpError, export_packet};
+use pr_core::metadata::{TextField, TextValues, XmpError, XmpMetadata, export_packet_with};
 use pr_imaging::exif_parser::{self, MAX_IFD_ENTRIES};
 use pr_imaging::tiff;
 
@@ -311,7 +312,12 @@ impl ExportExif {
     /// Keeps `texts` ([`pr_core::metadata::export_text`]) as XMP. Where they name no creator or copyright, the Artist
     /// and Copyright of the source EXIF are taken, into the XMP and into IFD0; with a value from elsewhere IFD0 gets
     /// none, so the two never disagree. Without any text nothing changes. `Err` when the texts do not fit a JPEG.
-    pub fn with_texts(mut self, mut texts: TextValues) -> Result<Self, XmpError> {
+    pub fn with_texts(self, texts: TextValues) -> Result<Self, XmpError> {
+        self.with_metadata(texts, &XmpMetadata::default())
+    }
+
+    /// [`Self::with_texts`] with the rating, label and keywords of `marks` in the XMP ([`export_packet_with`]).
+    pub fn with_metadata(mut self, mut texts: TextValues, marks: &XmpMetadata) -> Result<Self, XmpError> {
         for (tag, field, own) in [
             (TAG_ARTIST, TextField::Creator, self.artist.take()),
             (TAG_COPYRIGHT, TextField::Copyright, self.copyright.take()),
@@ -324,7 +330,7 @@ impl ExportExif {
                 self.main.insert(tag, value);
             }
         }
-        self.xmp = export_packet(&texts)?.map(Arc::from);
+        self.xmp = export_packet_with(&texts, marks)?.map(Arc::from);
         Ok(self)
     }
 

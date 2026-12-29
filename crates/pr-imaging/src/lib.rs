@@ -23,6 +23,7 @@ pub mod merge;
 pub mod metadata_reader;
 pub mod navigation_pace;
 pub mod orientation;
+pub mod output_sharpen;
 pub mod pixel_memory;
 pub mod pixels;
 pub mod preload;

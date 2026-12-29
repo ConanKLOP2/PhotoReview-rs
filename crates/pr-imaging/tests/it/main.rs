@@ -82,6 +82,7 @@ mod metadata_reader;
 mod mut3_pixels_step_proof;
 mod navigation_pace;
 mod orientation;
+mod output_sharpen;
 mod pixels;
 mod pixels_row_base_diff;
 mod preload_backoff;

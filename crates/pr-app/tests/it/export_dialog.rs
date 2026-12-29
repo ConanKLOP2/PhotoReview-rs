@@ -9,8 +9,8 @@ use pr_app::viewmodels::export_dialog::{
 };
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
-    ExportDialogRequest, ExportOptions, ExportPreset, ExportPresetChange, ExportTarget, MAX_PRESETS, Upscale,
-    Watermark, WatermarkAnchor, WatermarkSource,
+    ExportDialogRequest, ExportOptions, ExportPreset, ExportPresetChange, ExportTarget, MAX_PRESETS, Sharpening,
+    Upscale, Watermark, WatermarkAnchor, WatermarkSource,
 };
 
 fn request(options: ExportOptions, presets: Vec<ExportPreset>) -> ExportDialogRequest {
@@ -63,6 +63,8 @@ fn the_options_of_the_request_come_back_unchanged() {
             watermark: Some(Arc::new(text_mark())),
             upscale: None,
             target: Default::default(),
+            sharpening: Default::default(),
+            keywords_rating: false,
         },
         ExportOptions {
             longest_side: Some(1234),
@@ -512,4 +514,31 @@ fn the_done_line_and_the_refusals_name_the_chosen_folder_in_both_languages() {
         assert!(export_texts::folder_unavailable(code, r"E:\gone").contains(r"E:\gone"));
         assert!(!export_texts::name_pattern_unusable(code).is_empty());
     }
+}
+
+#[test]
+fn sharpening_and_keywords_are_shown_kept_and_saved_in_a_preset() {
+    let stored = ExportOptions {
+        sharpening: Sharpening::MattePaper,
+        keywords_rating: true,
+        ..ExportOptions::default()
+    };
+    let mut model = ExportDialogModel::new(&request(stored.clone(), Vec::new()));
+    assert_eq!(model.form.sharpening, Sharpening::MattePaper);
+    assert!(model.form.keywords_rating);
+    assert_eq!(model.options(), Some(stored.clone()));
+
+    for format in ExportFormat::ALL {
+        model.form.format = format;
+        let takes = format != ExportFormat::Dng;
+        assert_eq!(model.enabled(ExportControl::Sharpening), takes, "{format:?}");
+    }
+
+    model.form.format = ExportFormat::Jpeg;
+    model.form.name = "Print".to_owned();
+    assert_eq!(model.save_preset(false), PresetStep::Saved);
+    model.form.sharpening = Sharpening::None;
+    model.form.keywords_rating = false;
+    assert!(model.choose_preset(0));
+    assert_eq!(model.options(), Some(stored));
 }

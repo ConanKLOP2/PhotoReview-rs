@@ -9,7 +9,7 @@ use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::is_name_pattern;
 use pr_core::edit::export_settings::{
     ExportDialogRequest, ExportDialogResult, ExportOptions, ExportPreset, ExportPresetChange, ExportTarget,
-    MAX_PRESETS, MAX_WATERMARK_TEXT, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
+    MAX_PRESETS, MAX_WATERMARK_TEXT, Sharpening, Upscale, Watermark, WatermarkAnchor, WatermarkSource,
 };
 use pr_core::edit::preset::preset_name;
 use pr_core::text::ignore_case_key;
@@ -75,6 +75,9 @@ pub struct ExportForm {
     pub name_pattern: String,
     /// Empty: `Export` beside each photo.
     pub folder: String,
+    pub sharpening: Sharpening,
+    /// The file keeps rating, label and keywords.
+    pub keywords_rating: bool,
 }
 
 impl ExportForm {
@@ -114,6 +117,8 @@ impl ExportForm {
             name: String::new(),
             name_pattern: String::new(),
             folder: String::new(),
+            sharpening: Sharpening::None,
+            keywords_rating: false,
         }
     }
 
@@ -135,6 +140,8 @@ impl ExportForm {
         };
         self.name_pattern = options.target.name_pattern.clone().unwrap_or_default();
         self.folder = options.target.folder.clone().unwrap_or_default();
+        self.sharpening = options.sharpening;
+        self.keywords_rating = options.keywords_rating;
         match &options.watermark {
             Some(mark) => self.show_mark(mark),
             None => self.mark = MarkKind::None,
@@ -198,6 +205,8 @@ pub enum ExportControl {
     Size,
     Opacity,
     Margin,
+    /// The list of output sharpenings.
+    Sharpening,
     SavePreset,
     DeletePreset,
     Export,
@@ -205,7 +214,7 @@ pub enum ExportControl {
 }
 
 impl ExportControl {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Quality,
         Self::Side,
         Self::SideOther,
@@ -220,6 +229,7 @@ impl ExportControl {
         Self::Size,
         Self::Opacity,
         Self::Margin,
+        Self::Sharpening,
         Self::SavePreset,
         Self::DeletePreset,
         Self::Export,
@@ -434,6 +444,8 @@ impl ExportDialogModel {
                 folder: Some(form.folder.clone()),
             }
             .cleaned(),
+            sharpening: form.sharpening,
+            keywords_rating: form.keywords_rating,
         })
     }
 
@@ -452,6 +464,7 @@ impl ExportDialogModel {
             ExportControl::SideOther => format.takes_size() && self.form.side == SIDE_OTHER,
             ExportControl::Upscale => self.upscale_offered && Upscale::takes(format),
             ExportControl::Mark => format.takes_mark(),
+            ExportControl::Sharpening => format.takes_size(),
             ExportControl::Text | ExportControl::Colour | ExportControl::Shadow => mark == MarkKind::Text,
             ExportControl::Picture | ExportControl::Browse => mark == MarkKind::Picture,
             ExportControl::Anchor | ExportControl::Size | ExportControl::Opacity | ExportControl::Margin => {

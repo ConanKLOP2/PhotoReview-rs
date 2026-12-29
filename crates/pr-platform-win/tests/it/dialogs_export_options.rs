@@ -203,6 +203,9 @@ fn every_text_fits_its_control() {
                     // The file name is cut with an ellipsis.
                     DialogControlClass::Static if item.id == dialog::SCOPE_ID => {}
                     DialogControlClass::Static => fits(&item.text, p.width, item.id),
+                    DialogControlClass::Button if item.id == dialog::METADATA_ID => {
+                        fits(&item.text, p.width - measure.dx(16), item.id);
+                    }
                     DialogControlClass::Button => fits(&item.text, p.width - measure.dx(8), item.id),
                     _ => {}
                 }
@@ -334,6 +337,8 @@ fn the_tab_order_is_the_visual_order_and_labels_precede_their_controls() {
             dialog::PATTERN_ID,
             dialog::FOLDER_ID,
             dialog::FOLDER_BROWSE_ID,
+            dialog::SHARPEN_ID,
+            dialog::METADATA_ID,
             dialog::EXPORT_ID,
             dialog::SAVE_SETTINGS_ID,
             dialog::CANCEL_ID,
@@ -356,6 +361,7 @@ fn the_tab_order_is_the_visual_order_and_labels_precede_their_controls() {
         (dialog::MARGIN_LABEL_ID, dialog::MARGIN_ID),
         (dialog::PATTERN_LABEL_ID, dialog::PATTERN_ID),
         (dialog::FOLDER_LABEL_ID, dialog::FOLDER_ID),
+        (dialog::SHARPEN_LABEL_ID, dialog::SHARPEN_ID),
     ] {
         let at = items.iter().position(|item| item.id == control).expect("control");
         assert_eq!(items[at - 1].id, label);

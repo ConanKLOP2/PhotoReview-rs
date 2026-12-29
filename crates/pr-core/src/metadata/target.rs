@@ -322,6 +322,11 @@ fn refused_text(error: XmpError) -> io::Error {
 /// The texts of the sidecar `photo` shows, the first half of [`export_text`]; `None` when it shows none. An export reads
 /// them before anything slow, so that a file command cannot take the sidecar away in between.
 pub fn export_sidecar_text(fs: &dyn FileSystem, photo: &str) -> io::Result<Option<TextValues>> {
+    Ok(export_sidecar(fs, photo)?.map(|(texts, _)| texts))
+}
+
+/// [`export_sidecar_text`] with the bytes of the sidecar, for [`export_marks`].
+pub fn export_sidecar(fs: &dyn FileSystem, photo: &str) -> io::Result<Option<(TextValues, Vec<u8>)>> {
     let Some(bytes) = read_photo_sidecar(fs, photo)? else {
         return Ok(None);
     };
@@ -331,7 +336,31 @@ pub fn export_sidecar_text(fs: &dyn FileSystem, photo: &str) -> io::Result<Optio
             return Err(refused_text(XmpError::UnsupportedValue(property_name(field))));
         }
     }
-    Ok(Some(sidecar))
+    Ok(Some((sidecar, bytes)))
+}
+
+/// The rating, label and keywords an export of `photo`, whose file holds `source`, can keep: those of the sidecar the
+/// photo shows, and only for a photo without one those inside a JPEG. A value removed in the sidecar therefore does not
+/// come back from the JPEG. Only `rating`, `label` and `keywords` of the answer are meant to be used.
+///
+/// `Err` when the sidecar cannot be parsed or its keywords are in a shape that is not understood: an export that was
+/// asked to keep them must not lose them silently. XMP of a JPEG that is refused gives nothing.
+pub fn export_marks(photo: &str, sidecar: Option<&[u8]>, source: &[u8]) -> io::Result<XmpMetadata> {
+    // The default names give a label back as the text it was.
+    let names = LabelNames::default();
+    if let Some(bytes) = sidecar {
+        let values = read(bytes, &names).map_err(refused_text)?;
+        if values.keywords_refused {
+            return Err(refused_text(XmpError::UnsupportedValue("dc:subject")));
+        }
+        return Ok(values);
+    }
+    if !is_jpeg(photo) {
+        return Ok(XmpMetadata::default());
+    }
+    Ok(head_packet(&mut Cursor::new(source))?
+        .and_then(|packet| read(&packet, &names).ok())
+        .unwrap_or_default())
 }
 
 /// `sidecar` ([`export_sidecar_text`]) over the XMP in the head of the JPEG `photo`, whose file holds `source`.
