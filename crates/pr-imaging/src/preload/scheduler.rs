@@ -237,6 +237,8 @@ struct Shared {
     low_resource: AtomicBool,
     /// Rust-only, a list from several folders is shown; read like `low_resource`.
     window_only: AtomicBool,
+    /// Rust-only (P-521), no run is started while set; written and read under `gate`.
+    suspended: AtomicBool,
     /// C# `_preloadedKeys` + `_preloadedKeysBox`, under one lock (C# `_preloadedKeysGate`).
     preloaded_keys: Mutex<PreloadedKeys>,
     /// C# `_preloadCtsGate` and the fields it guards.
@@ -380,6 +382,7 @@ impl PreloadScheduler {
             priority_version: AtomicI64::new(0),
             low_resource: AtomicBool::new(false),
             window_only: AtomicBool::new(false),
+            suspended: AtomicBool::new(false),
             preloaded_keys: Mutex::new(PreloadedKeys::default()),
             gate: Mutex::new(gate),
             events: RunEvents::default(),
@@ -493,6 +496,28 @@ impl PreloadScheduler {
             shared.priority_version.fetch_add(1, Ordering::SeqCst);
         }
         shared.events.wake();
+    }
+
+    /// Rust-only (P-521): cancels like [`Self::cancel`] and starts no run until [`Self::resume`]. Decodes already
+    /// running finish and may still publish.
+    pub fn suspend(&self) {
+        {
+            // Under the gate, so that a kick is either before the cancel below or sees the flag.
+            let _gate = lock(&self.shared.gate);
+            self.shared.suspended.store(true, Ordering::SeqCst);
+        }
+        self.cancel();
+    }
+
+    /// Rust-only (P-521): ends [`Self::suspend`]; the next `preload_around` starts a run again.
+    pub fn resume(&self) {
+        let _gate = lock(&self.shared.gate);
+        self.shared.suspended.store(false, Ordering::SeqCst);
+    }
+
+    /// Rust-only (P-521): `-1` while the user is going backward, else `1` (the side of the preload window).
+    pub fn travel_direction(&self) -> i32 {
+        self.shared.pace.direction()
     }
 
     /// C# `ClearPreloadedKeys()`: drop every warmed key (folder reload / cache clear, PARITY C-05/C-20), the busy
@@ -780,7 +805,7 @@ impl Shared {
         retired: &mut Option<u64>,
     ) -> Result<Kick, CallbackError> {
         let mut gate = lock(&self.gate);
-        if gate.disposed {
+        if gate.disposed || self.suspended.load(Ordering::SeqCst) {
             return Ok(Kick::Completed);
         }
         if let Some(generation) = resume_generation {
@@ -1722,6 +1747,22 @@ mod tests {
         assert_eq!(PanicError("probe exploded".to_owned()).to_string(), "probe exploded");
         let error = catch::<()>(|| panic!("kick exploded")).err().map(|e| e.to_string());
         assert_eq!(error.as_deref(), Some("kick exploded"));
+    }
+
+    // Rust-only (P-521): nothing refills the cache of a minimised window.
+    #[test]
+    fn a_suspended_scheduler_starts_nothing_until_it_is_resumed() {
+        let (scheduler, target, _) = scheduler(8, Arc::new(DelegateMemoryProbe::new(|_| true)));
+        scheduler.suspend();
+        scheduler.notify_navigation(3);
+        let run = kick(&scheduler, 3).expect("preload_around returned within the guard");
+        assert!(run.wait_timeout(GUARD));
+        assert!(lock(&target.started).is_empty());
+
+        scheduler.resume();
+        let run = kick(&scheduler, 3).expect("preload_around returned within the guard");
+        assert!(run.wait_timeout(GUARD));
+        assert_eq!(lock(&target.started).len(), 4);
     }
 
     #[test]

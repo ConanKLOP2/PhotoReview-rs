@@ -359,6 +359,18 @@ pub trait IPreloadController {
     /// never the whole list (`PreloadScheduler::set_window_only`). Empty default for fakes.
     fn set_window_only(&self, _on: bool) {}
 
+    /// Rust-only (P-521): cancels the preload and starts none until [`Self::resume_after_trim`]. Empty default for
+    /// fakes.
+    fn suspend_for_trim(&self) {}
+
+    /// Rust-only (P-521): ends [`Self::suspend_for_trim`]. Empty default for fakes.
+    fn resume_after_trim(&self) {}
+
+    /// Rust-only (P-521): the side of the preload window, `-1` backward, else forward.
+    fn travel_direction(&self) -> i32 {
+        1
+    }
+
     /// C# default `GetViewerDecodeDelay()`: delay before the viewer decodes a not-yet-cached image (non-zero only during a
     /// key-held burst). Zero default (fakes).
     fn get_viewer_decode_delay(&self) -> Duration {
@@ -474,6 +486,18 @@ where
 
     fn set_window_only(&self, on: bool) {
         (self.get_scheduler)().set_window_only(on);
+    }
+
+    fn suspend_for_trim(&self) {
+        (self.get_scheduler)().suspend();
+    }
+
+    fn resume_after_trim(&self) {
+        (self.get_scheduler)().resume();
+    }
+
+    fn travel_direction(&self) -> i32 {
+        (self.get_scheduler)().travel_direction()
     }
 
     fn get_viewer_decode_delay(&self) -> Duration {

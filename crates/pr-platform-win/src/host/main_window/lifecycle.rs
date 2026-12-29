@@ -226,6 +226,31 @@ pub fn run_pump(
     tail();
 }
 
+/// Rust-only (P-521): how long the window stays minimised before the preview RAM cache is trimmed.
+pub const MINIMISE_TRIM_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Rust-only (P-521): tells a delayed trim whether it is still wanted: a later [`Self::arm`] or [`Self::cancel`] retires it.
+#[derive(Debug, Default)]
+pub struct TrimDelay(std::cell::Cell<u64>);
+
+impl TrimDelay {
+    /// Starts a new delay and returns its token.
+    pub fn arm(&self) -> u64 {
+        self.cancel();
+        self.0.get()
+    }
+
+    /// Retires every token handed out.
+    pub fn cancel(&self) {
+        self.0.set(self.0.get().wrapping_add(1));
+    }
+
+    /// Whether `token` belongs to the newest delay.
+    pub fn is_current(&self, token: u64) -> bool {
+        self.0.get() == token
+    }
+}
+
 // ---- pure helpers -------------------------------------------------------------------------------------------------------------------------------
 
 /// C# `UpdateTargetDecodeBox`'s calculation: the viewport size in DIP, where a side of 1 DIP or less (not measured yet) is replaced by the fallback (2200 x
@@ -557,7 +582,8 @@ impl MainWindowInner {
 
     /// C# `OnClientSizeChanged` (316-325): unless disposed, `viewport.invalidate_layout()` and `window.invalidate()`. Rust-only: when the
     /// client area becomes empty (minimised) the GPU memory is released first; the frames after the restore upload it again, and the
-    /// neighbours are prefetched again (`apply_prefetch_lookup` uploads none meanwhile).
+    /// neighbours are prefetched again (`apply_prefetch_lookup` uploads none meanwhile). After [`MINIMISE_TRIM_DELAY`] without a
+    /// restore the preview RAM cache is trimmed (P-521).
     pub(super) fn on_client_size_changed(&self) {
         if self.disposed.get() {
             return;
@@ -567,7 +593,9 @@ impl MainWindowInner {
         let was_hidden = self.viewing.client_hidden.replace(hidden);
         if hidden && !was_hidden {
             self.release_gpu_memory();
+            self.arm_ram_trim();
         } else if was_hidden && !hidden {
+            self.end_ram_trim();
             self.on_navigation_changed();
         }
         self.invalidate_layout_and_window();
@@ -580,6 +608,51 @@ impl MainWindowInner {
             if let Some(surface) = surface.as_ref() {
                 surface.resources().trim();
             }
+        }
+    }
+
+    fn arm_ram_trim(&self) {
+        let token = self.viewing.trim_delay.arm();
+        let weak = self.weak_self.clone();
+        self.poster.post_after(
+            MINIMISE_TRIM_DELAY,
+            UiPriority::Background,
+            Box::new(move || {
+                if let Some(window) = weak.upgrade() {
+                    window.trim_ram_if_still_minimised(token);
+                }
+            }),
+        );
+    }
+
+    /// Nothing when the window was restored or closed meanwhile, or while a modal command holds the view model.
+    fn trim_ram_if_still_minimised(&self, token: u64) {
+        if self.disposed.get() || !self.viewing.client_hidden.get() || !self.viewing.trim_delay.is_current(token) {
+            return;
+        }
+        let preload = {
+            let Ok(mut view_model) = self.view_model.try_borrow_mut() else {
+                return;
+            };
+            if !view_model.trim_for_minimise() {
+                return;
+            }
+            view_model.preload_controller().cloned()
+        };
+        *self.viewing.trimmed.borrow_mut() = Some(preload);
+    }
+
+    fn end_ram_trim(&self) {
+        self.viewing.trim_delay.cancel();
+        let Some(preload) = self.viewing.trimmed.borrow_mut().take() else {
+            return;
+        };
+        if let Some(preload) = preload {
+            preload.resume_after_trim();
+        }
+        // While a modal command holds the view model, the next navigation starts the preload instead.
+        if let Ok(view_model) = self.view_model.try_borrow() {
+            view_model.preload_after_trim();
         }
     }
 
@@ -762,6 +835,20 @@ impl MainWindowInner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Rust-only (P-521): a restore retires the delayed trim, and only the newest minimise may trim.
+    #[test]
+    fn trim_delay_is_retired_by_a_restore_and_by_a_newer_minimise() {
+        let delay = TrimDelay::default();
+        let first = delay.arm();
+        assert!(delay.is_current(first));
+        delay.cancel();
+        assert!(!delay.is_current(first));
+        let second = delay.arm();
+        let third = delay.arm();
+        assert!(!delay.is_current(second));
+        assert!(delay.is_current(third));
+    }
 
     // Rust-only: without a second window the published box is the main window's, bit for bit.
     #[test]

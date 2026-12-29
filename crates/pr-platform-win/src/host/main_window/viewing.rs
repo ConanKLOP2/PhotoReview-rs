@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pr_app::coordinators::proof::{ColourTables, ColourWindow};
+use pr_app::coordinators::traits::IPreloadController;
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::services::render::gpu_image::PrefetchStatus;
 use pr_app::services::render::{DrawContext, GpuImageCache};
@@ -28,6 +29,7 @@ use super::core::{
     LocalJob, LocalPoster, MainWindow, MainWindowFeature, MainWindowInner, WindowImageCache, post_to_window,
     with_window,
 };
+use super::lifecycle::TrimDelay;
 use super::lookup_pool::{LookupPool, lookup_work};
 use pr_app::viewport::sync_view::SyncView;
 
@@ -211,6 +213,10 @@ pub struct ViewingState {
     pub(super) gpu_cache_clear_count: Cell<i32>,
     /// The client area had a zero side at the last size change (minimised): the GPU memory was released when that began.
     pub(super) client_hidden: Cell<bool>,
+    /// Rust-only (P-521): the delay before a minimised window trims the preview RAM cache.
+    pub(super) trim_delay: TrimDelay,
+    /// Rust-only (P-521): the preload a trim suspended; taken at the restore, which needs no view-model borrow to resume it.
+    pub(super) trimmed: RefCell<Option<Option<Arc<dyn IPreloadController>>>>,
     /// The compare state of the last paint that could borrow the view model; the paint inside a modal command (mutable borrow held) reuses it.
     pub(super) compare_paint_cache: RefCell<ComparePaintSnapshot>,
 }
@@ -272,6 +278,8 @@ impl Default for ViewingState {
             stats: RefCell::new(FrameStats::new(STOPWATCH_FREQUENCY)),
             gpu_cache_clear_count: Cell::new(0),
             client_hidden: Cell::new(false),
+            trim_delay: TrimDelay::default(),
+            trimmed: RefCell::new(None),
             compare_paint_cache: RefCell::new((false, None, None, false, false, SyncView::fit(), None)),
         }
     }

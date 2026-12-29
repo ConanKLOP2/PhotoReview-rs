@@ -211,6 +211,23 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedLruCache<K, V> {
         doomed.len()
     }
 
+    /// Rust-only: [`Self::remove_where`] that hands back the removed values, so that the caller frees them outside the
+    /// lock. `predicate` has the same rules.
+    pub fn take_where(&self, predicate: impl Fn(&K) -> bool) -> Vec<V> {
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        let doomed: Vec<K> = state.items.keys().filter(|key| predicate(*key)).cloned().collect();
+        let mut taken = Vec::with_capacity(doomed.len());
+        for key in &doomed {
+            if let Some(slot) = state.items.remove(key) {
+                state.order.remove(&slot.stamp);
+                state.size = state.size.saturating_sub(slot.size);
+                taken.push(slot.value);
+            }
+        }
+        taken
+    }
+
     /// Rust-only: moves every entry `map` gives a new key to that key; it keeps its place in the eviction order and its
     /// size. An entry that is already under the new key is dropped. Returns how many were moved. `map` runs under the
     /// lock and must not call back into this cache.

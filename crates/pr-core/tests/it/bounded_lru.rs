@@ -347,3 +347,21 @@ fn a_capacity_of_zero_acts_as_one() {
     assert_eq!(cache.set_capacity(0), [key("aa")]);
     assert_eq!((cache.count(), cache.current_size()), (1, 1));
 }
+
+// Rust-only (P-521): the removed values come back, the rest and the size sum stay right.
+#[test]
+fn take_where_hands_back_the_removed_values_and_frees_their_bytes() {
+    let cache = BoundedLruCache::new(100, |value: &i64| *value).expect("capacity");
+    cache.set("a", 10);
+    cache.set("b", 20);
+    cache.set("c", 30);
+
+    let mut taken = cache.take_where(|key| *key != "b");
+    taken.sort_unstable();
+
+    assert_eq!(taken, [10, 30]);
+    assert_eq!((cache.count(), cache.current_size()), (1, 20));
+    // The eviction order lost the two as well: filling up evicts "b" only.
+    cache.set("d", 90);
+    assert_eq!((cache.count(), cache.current_size()), (1, 90));
+}
