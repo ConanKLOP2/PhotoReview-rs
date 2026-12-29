@@ -295,6 +295,12 @@ impl ReviewCatalog {
         self.base_entry_refs().into_iter().cloned().collect()
     }
 
+    /// The entries of [`base_entry_refs`](Self::base_entry_refs) in no particular order, for counting: nothing is
+    /// collected or sorted.
+    pub fn all_entries(&self) -> impl Iterator<Item = &CatalogEntry> {
+        self.entries.iter().chain(&self.view.hidden)
+    }
+
     /// [`base_entries`](Self::base_entries) without copying the entries.
     pub fn base_entry_refs(&self) -> Vec<&CatalogEntry> {
         let mut all: Vec<&CatalogEntry> = self.entries.iter().chain(&self.view.hidden).collect();

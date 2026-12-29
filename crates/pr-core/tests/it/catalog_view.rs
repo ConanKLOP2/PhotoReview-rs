@@ -524,6 +524,13 @@ fn previous_path_in_order_matches_the_sorted_copy_of_the_folder() {
         assert!(c.tracks_base_order(), "{shape}");
         let cloned: Vec<CatalogEntry> = c.base_entry_refs().into_iter().cloned().collect();
         assert_eq!(c.base_entries(), cloned, "{shape}");
+        // The same photos, hidden ones too, in whatever order.
+        let paths = |entries: Vec<&CatalogEntry>| {
+            let mut paths: Vec<String> = entries.iter().map(|entry| entry.path().to_owned()).collect();
+            paths.sort();
+            paths
+        };
+        assert_eq!(paths(c.all_entries().collect()), paths(c.base_entry_refs()), "{shape}");
         for name in names.iter().chain(&["y.jpg", "z.jpg", "B.CR2", "nothing.jpg"]) {
             let path = p(name);
             assert_eq!(
