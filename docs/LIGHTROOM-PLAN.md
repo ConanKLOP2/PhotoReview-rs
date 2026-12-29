@@ -377,7 +377,7 @@ Left out of that round:
 
 Left out of the third round:
 
-- Automatic upright without drawn lines and the one-button modes (line detection; the usual code is AGPL); empty corners after a perspective correction; stored guide lines; perspective in presets, copy and paste or batches; a key for the guide tool.
+- Automatic upright without drawn lines and the one-button modes (line detection; the usual code is AGPL); keeping the empty corners after a perspective correction (they are always cut away); stored guide lines; a key for the guide tool.
 - Keyboard steps for perspective, grading and grain; colour wheels; grading and grain per mask; parametric curve regions; ready-made curves; moving a curve point by key or by number; double click on the curve graph.
 - Writing grading, grain, channel curves and perspective to XMP (reported as left out).
 - Range masks by depth or by AI selection (the picture masks of subject and sky are not ranges), a sampling rectangle, edge-aware refinement, several shapes in one mask, ranges in presets, XMP or Classic. Highlight recovery is not undone for a range.

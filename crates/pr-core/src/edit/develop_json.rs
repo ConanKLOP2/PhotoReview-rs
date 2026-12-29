@@ -94,6 +94,16 @@ const PERSP_ASPECT: &str = "persp_aspect";
 const PERSP_SCALE: &str = "persp_scale";
 const PERSP_X: &str = "persp_x";
 const PERSP_Y: &str = "persp_y";
+/// The keys of the perspective correction.
+pub(super) const PERSPECTIVE_KEYS: [&str; 7] = [
+    PERSP_VERTICAL,
+    PERSP_HORIZONTAL,
+    PERSP_FOCAL,
+    PERSP_ASPECT,
+    PERSP_SCALE,
+    PERSP_X,
+    PERSP_Y,
+];
 const HSL_HUE: &str = "hsl_hue";
 const HSL_SATURATION: &str = "hsl_saturation";
 const HSL_LUMINANCE: &str = "hsl_luminance";

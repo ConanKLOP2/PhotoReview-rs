@@ -1,6 +1,6 @@
 # Plan: what is still missing compared with Lightroom
 
-Written 2026-12-29 on `master` b95edbb4. Status: **proposed, nothing started**. Sources: the "Not planned" list of
+Written 2026-12-29 on `master` b95edbb4. Status: **proposed**; W5 implemented, W6 was already the behaviour (P-636). Sources: the "Not planned" list of
 [`LIGHTROOM-PLAN.md`](LIGHTROOM-PLAN.md), the `D-*` rows of [`PARITY.md`](PARITY.md), P-624 to P-626, and
 `LeftOut` in `pr-core` `metadata`. The rules for every PR in `LIGHTROOM-PLAN.md` still apply.
 

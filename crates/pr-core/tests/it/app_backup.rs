@@ -165,6 +165,7 @@ fn search(folder: &str) -> SavedSearch {
 
 fn preset(exposure: i32) -> PresetValues {
     PresetValues {
+        perspective: None,
         exposure,
         temperature: 0,
         tint: 0,

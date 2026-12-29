@@ -116,6 +116,8 @@ const AUTO_THREAD: &str = "PhotoReviewRs.EditAuto";
 
 /// Work on the preset file.
 #[derive(Debug, Clone)]
+// One save job at a time, queued by the user; `replacing` is already boxed.
+#[allow(clippy::large_enum_variant)]
 enum PresetJob {
     Load,
     Save {

@@ -23,8 +23,22 @@ pub fn undo_title(code: &str) -> String {
     pick(code, || "Undo edits".to_owned(), || "Hoàn tác chỉnh sửa".to_owned())
 }
 
-/// What neither a paste nor a preset changes, and that it can be taken back.
-fn kept_and_undo(code: &str) -> String {
+/// What neither a paste nor a preset changes, and that it can be taken back. `perspective`: the values carry a
+/// perspective correction, which every photo gets.
+fn kept_and_undo(code: &str, perspective: bool) -> String {
+    if perspective {
+        return pick(
+            code,
+            || {
+                "\nThe perspective correction is replaced too. Crop, rotation and straightening stay as they are.\n\nCtrl+Z takes it back while the app stays open."
+                    .to_owned()
+            },
+            || {
+                "\nPhối cảnh cũng được thay. Phần cắt, xoay và chỉnh nghiêng được giữ nguyên.\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở."
+                    .to_owned()
+            },
+        );
+    }
     pick(
         code,
         || {
@@ -38,22 +52,22 @@ fn kept_and_undo(code: &str) -> String {
     )
 }
 
-pub fn confirm_paste(code: &str, photos: usize) -> String {
+pub fn confirm_paste(code: &str, photos: usize, perspective: bool) -> String {
     let question = pick(
         code,
         || format!("Paste the copied tone, colour and curve onto {photos} photos?"),
         || format!("Dán sắc độ, màu và đường cong đã sao chép cho {photos} ảnh?"),
     );
-    question + &kept_and_undo(code)
+    question + &kept_and_undo(code, perspective)
 }
 
-pub fn confirm_preset(code: &str, photos: usize) -> String {
+pub fn confirm_preset(code: &str, photos: usize, perspective: bool) -> String {
     let question = pick(
         code,
         || format!("Apply the tone, colour and curve of the preset to {photos} photos?"),
         || format!("Áp dụng sắc độ, màu và đường cong của mẫu cho {photos} ảnh?"),
     );
-    question + &kept_and_undo(code)
+    question + &kept_and_undo(code, perspective)
 }
 
 pub fn confirm_paste_lens(code: &str, photos: usize) -> String {

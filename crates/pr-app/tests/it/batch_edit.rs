@@ -22,7 +22,7 @@ use pr_app::viewmodels::main::{AppBackupHost, SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::local::Locals;
 use pr_core::edit::preset::PresetValues;
-use pr_core::edit::recipe::{DevelopTone, EditRecipe, Geometry, Grain, LensRecipe, RawRecipe};
+use pr_core::edit::recipe::{DevelopTone, EditRecipe, Geometry, Grain, LensRecipe, Perspective, RawRecipe};
 use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
@@ -336,7 +336,7 @@ fn paste_asks_once_writes_once_and_keeps_the_turns_and_angles() {
         rig.questions(),
         [(
             batch_edit_texts::paste_title("en"),
-            batch_edit_texts::confirm_paste("en", 3)
+            batch_edit_texts::confirm_paste("en", 3, false)
         )]
     );
     assert_eq!(rig.edits.writes(), 1);
@@ -443,11 +443,49 @@ fn a_preset_needs_nothing_copied() {
         rig.questions(),
         [(
             batch_edit_texts::preset_title("en"),
-            batch_edit_texts::confirm_preset("en", 3)
+            batch_edit_texts::confirm_preset("en", 3, false)
         )]
     );
     assert_eq!(rig.edits.recipe("0.jpg"), values.apply_to(&copied()));
     assert_eq!(rig.edits.recipe("1.jpg"), values.apply_to(&second()));
+}
+
+#[test]
+fn a_perspective_of_a_preset_reaches_every_selected_photo_behind_its_turns_and_undo_takes_it_back() {
+    let mut rig = Rig::uncopied();
+    let mut turned = second();
+    turned.geometry.turns = 1;
+    rig.edits.set("1.jpg", turned.clone());
+    rig.select_three();
+    let seen = Perspective {
+        vertical: 500,
+        ..Perspective::default()
+    };
+    let values = PresetValues {
+        perspective: Some(seen),
+        ..PresetValues::default()
+    };
+
+    rig.apply(&EditAction::ApplyPreset(values));
+
+    assert_eq!(
+        rig.questions(),
+        [(
+            batch_edit_texts::preset_title("en"),
+            batch_edit_texts::confirm_preset("en", 3, true)
+        )]
+    );
+    for name in ["0.jpg", "1.jpg", "2.jpg"] {
+        let geometry = rig.edits.recipe(name).geometry;
+        assert_eq!(geometry.perspective.turned(geometry.turns), seen, "{name}");
+    }
+    // Behind a quarter turn a vertical correction is a horizontal one.
+    assert_eq!(rig.edits.recipe("1.jpg").geometry.perspective.vertical, 0);
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("1.jpg"), turned);
+    assert!(rig.edits.recipe("2.jpg").geometry.is_neutral());
 }
 
 #[test]
