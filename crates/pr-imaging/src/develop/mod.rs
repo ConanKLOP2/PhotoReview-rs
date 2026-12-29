@@ -14,10 +14,12 @@
 //! [`spot`] then removes round spots, both before every other stage ([`blemish`] proposes places for them).
 //! [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data. [`neutral`] finds the white balance that makes a spot of the base grey, [`auto`] light,
 //! colour and white balance for the whole photo. [`range`] is what a mask limited by brightness or colour takes from
-//! the photo. [`upright`] finds the perspective from lines drawn on the photo.
+//! the photo. [`upright`] finds the perspective from lines drawn on the photo, [`auto_upright`] from the straight edges
+//! it finds in it.
 
 pub mod analysis;
 pub mod auto;
+pub mod auto_upright;
 pub mod blemish;
 pub mod calibrate;
 pub mod camera_match;
@@ -28,6 +30,7 @@ pub mod geometry;
 pub mod grade;
 mod grain;
 mod lens;
+mod lines;
 pub mod lut;
 pub mod mask;
 pub mod mix;

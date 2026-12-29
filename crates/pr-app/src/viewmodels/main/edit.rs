@@ -39,9 +39,11 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::develop::auto::{AutoTone, auto_balance, auto_tone};
+use pr_imaging::develop::auto_upright::{AutoUprightError, auto_upright};
 use pr_imaging::develop::blemish::Blemish;
 use pr_imaging::develop::neutral::{NeutralError, WhiteBalance, pick_white_balance};
 use pr_imaging::develop::range::RangeMap;
+use pr_imaging::develop::upright::Upright;
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
 
 use super::batch_edit::with_lens;
@@ -55,7 +57,7 @@ use super::masks::{
 };
 use super::range_map::RangeState;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
-use super::upright::Guides;
+use super::upright::{Guides, with_upright};
 use crate::coordinators::develop::{
     EditHandle, EditLook, EditSource, LOCALS_LOST, is_noise_picture_gone, is_photo_changed,
 };
@@ -201,6 +203,7 @@ pub enum AutoFound {
     Tone(AutoTone),
     /// `None`: the photo shows no trustworthy grey.
     Balance(Option<WhiteBalance>),
+    Upright(Result<Upright, AutoUprightError>),
 }
 
 /// The Auto that is being measured.
@@ -208,6 +211,14 @@ struct AutoJob {
     id: u64,
     /// The recipe it was asked for.
     recipe: EditRecipe,
+    /// Stops the work when the job is given up: its photo is left, or its answer has come.
+    cancel: CancelToken,
+}
+
+impl Drop for AutoJob {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 /// What a drag holds.
@@ -1989,16 +2000,30 @@ impl MainViewModel {
         if measuring || self.batch_edit_running() {
             return self.show_operation_busy();
         }
-        let result = self.interrupt_drag();
+        // The guide tool shows the photo without the values an automatic upright sets.
+        let mut result = match kind {
+            AutoKind::Upright(_) => self.close_guided_upright(),
+            AutoKind::Tone | AutoKind::Balance => ChangeSet::default(),
+        };
+        result.merge(self.interrupt_drag());
         let (Some(recipe), Some(base)) = (self.edit_recipe(), self.presenter.unedited_image()) else {
             return result;
         };
         let id = self.edit.take_id();
+        let mut look = EditLook::of(&recipe);
+        if matches!(kind, AutoKind::Upright(_)) {
+            // The lens correction is undone on the edges, with the profile of the photo.
+            look = self.placed_look(look);
+        }
+        let cancel = CancelToken::new();
         let Some(session) = self.edit.session.as_mut() else {
             return result;
         };
-        let look = EditLook::of(&recipe);
-        session.auto = Some(AutoJob { id, recipe });
+        session.auto = Some(AutoJob {
+            id,
+            recipe,
+            cancel: cancel.clone(),
+        });
         let sensor = self.presenter.sensor_source();
         let inbox = self.inbox.clone();
         self.runner.run(
@@ -2012,10 +2037,10 @@ impl MainViewModel {
                     } else {
                         base.as_pixels()
                     }?;
-                    let cancel = CancelToken::new();
                     match kind {
                         AutoKind::Tone => auto_tone(pixels, &look, &cancel).ok().map(AutoFound::Tone),
                         AutoKind::Balance => auto_balance(pixels, &look, &cancel).ok().map(AutoFound::Balance),
+                        AutoKind::Upright(mode) => Some(AutoFound::Upright(auto_upright(pixels, &look, mode, &cancel))),
                     }
                 };
                 let found = catch_job(measure, |_| None);
@@ -2034,7 +2059,7 @@ impl MainViewModel {
         let Some(job) = session.auto.take_if(|job| job.id == id) else {
             return ChangeSet::default();
         };
-        if self.edit_recipe() != Some(job.recipe) || self.is_edit_dragging() || !self.deferred.is_empty() {
+        if self.edit_recipe().as_ref() != Some(&job.recipe) || self.is_edit_dragging() || !self.deferred.is_empty() {
             return ChangeSet::default();
         }
         let refusal = match found {
@@ -2044,6 +2069,17 @@ impl MainViewModel {
             Some(AutoFound::Balance(Some(balance))) => {
                 return self.change_edit(Gesture::Step, move |_, recipe| with_white_balance(recipe, balance));
             }
+            Some(AutoFound::Upright(Ok(found))) => {
+                // The guide tool may have been opened while the photo was measured.
+                let mut result = self.close_guided_upright();
+                result.merge(self.change_held(
+                    Gesture::Step,
+                    Held::Look(LookField::PerspVertical),
+                    move |_, recipe| with_upright(recipe, found),
+                ));
+                return result;
+            }
+            Some(AutoFound::Upright(Err(error))) => return self.show_upright_refusal(error),
             Some(AutoFound::Balance(None)) => WorkspaceText::AutoNoGrey,
             None => WorkspaceText::AutoUnreadable,
         };

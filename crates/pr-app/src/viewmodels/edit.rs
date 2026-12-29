@@ -16,6 +16,7 @@ use pr_core::text::eq_ignore_case;
 
 use crate::coordinators::develop::EditHandle;
 use crate::workspace::panels::PanelKind;
+use pr_imaging::develop::auto_upright::AutoUprightMode;
 
 /// How long after the last change the recipe is saved.
 pub const EDIT_SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -41,6 +42,8 @@ pub enum AutoKind {
     Tone,
     /// Temperature and tint.
     Balance,
+    /// The straighten angle and the perspective, from the straight edges of the photo.
+    Upright(AutoUprightMode),
 }
 
 /// What the colour mix changes about one colour range.

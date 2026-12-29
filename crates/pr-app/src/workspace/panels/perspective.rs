@@ -1,11 +1,14 @@
 //! Rust-only (no C# counterpart): the Perspective panel of Develop: the sliders that correct a tilted camera
 //! ([`super::look_rows`]). Their values are those of the photo as the screen shows it. Below them is the guided upright
-//! tool, which finds them from lines drawn on the photo ([`super::upright_guides`]).
+//! tool, which finds them from lines drawn on the photo ([`super::upright_guides`]), and the three buttons of the
+//! automatic upright, which finds them from the straight edges of the photo.
+
+use pr_imaging::develop::auto_upright::AutoUprightMode;
 
 use crate::input::primitives::RectD;
 use crate::localization::look_texts::{self, LookText};
 use crate::localization::upright_texts::{self, UprightText};
-use crate::viewmodels::edit::LookField;
+use crate::viewmodels::edit::{AutoKind, LookField};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
@@ -28,6 +31,9 @@ const GUIDE_CODE: u32 = 1;
 const DONE_CODE: u32 = 2;
 const CLEAR_CODE: u32 = 3;
 const LINE_CODE: u32 = 4;
+/// The automatic upright: the buttons have these codes in the order of [`MODES`].
+const AUTO_CODE: u32 = 5;
+const MODES: [AutoUprightMode; 3] = [AutoUprightMode::Level, AutoUprightMode::Vertical, AutoUprightMode::Full];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
@@ -51,6 +57,7 @@ pub enum Command {
     Guided,
     Done,
     ClearLines,
+    Auto(AutoUprightMode),
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -84,6 +91,16 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         out.push(target.index(code), rect, ItemKind::Button { text, active }, true);
     };
     let area = out.row(ROW);
+    let width = area.width / 3.0;
+    let places = [0.0, 1.0, 2.0].map(|at| RectD {
+        x: area.x + width * at,
+        width,
+        ..area
+    });
+    for ((code, mode), rect) in (AUTO_CODE..).zip(MODES).zip(places) {
+        button(out, code, rect, UprightText::AutoButton(mode), false);
+    }
+    let area = out.row(ROW);
     button(out, GUIDE_CODE, area, UprightText::Button, snapshot.guiding.is_some());
     let Some(line) = &snapshot.guiding else {
         return;
@@ -113,6 +130,7 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         (GUIDE_CODE, Outcome::Click { .. }) => Command::Guided,
         (DONE_CODE, Outcome::Click { .. }) => Command::Done,
         (CLEAR_CODE, Outcome::Click { .. }) => Command::ClearLines,
+        (AUTO_CODE..=7, Outcome::Click { .. }) => Command::Auto(*MODES.get(usize::try_from(code - AUTO_CODE).ok()?)?),
         _ => Command::Slider(look_rows::command(code, *outcome, item)?),
     };
     Some(Action {
@@ -133,6 +151,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::Guided => vm.toggle_guided_upright(photo, epoch),
         Command::Done => vm.finish_guided_upright(),
         Command::ClearLines => vm.clear_guides(photo, epoch),
+        Command::Auto(mode) => vm.auto_adjust(photo, epoch, AutoKind::Upright(mode)),
         Command::Slider(_) => ChangeSet::default(),
     }
 }

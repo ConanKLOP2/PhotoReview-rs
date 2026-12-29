@@ -20,6 +20,7 @@ mod decode_types;
 mod decoder_traits;
 mod develop_all_stages;
 mod develop_auto;
+mod develop_auto_upright;
 mod develop_calibration;
 mod develop_camera_profile;
 mod develop_cancel;

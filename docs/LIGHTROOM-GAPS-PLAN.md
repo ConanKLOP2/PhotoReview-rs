@@ -1,6 +1,6 @@
 # Plan: what is still missing compared with Lightroom
 
-Written 2026-12-29 on `master` b95edbb4. Status: **proposed**; W1 to W5 done, W6 was already the behaviour before this plan (P-636), W7 done (P-637 to P-639). Sources: the "Not planned" list of
+Written 2026-12-29 on `master` b95edbb4. Status: **proposed**; W1 to W5 done, W6 was already the behaviour before this plan (P-636), W7 done (P-637 to P-639), X2 done (P-640 to P-642, not judged on real photos). Sources: the "Not planned" list of
 [`LIGHTROOM-PLAN.md`](LIGHTROOM-PLAN.md), the `D-*` rows of [`PARITY.md`](PARITY.md), P-624 to P-626, and
 `LeftOut` in `pr-core` `metadata`. The rules for every PR in `LIGHTROOM-PLAN.md` still apply.
 
@@ -25,7 +25,7 @@ In this order.
 | Step | Feature | Size | Needed from the owner |
 |---|---|---|---|
 | X1 | XMP: white balance, perspective, spots, lens settings | M | Sidecars written by Lightroom Classic with those settings (P-624) |
-| X2 | Automatic upright from detected lines (own detector, no AGPL code) | L | Approval; test photos of buildings |
+| X2 | Automatic upright from detected lines (own detector, no AGPL code) | L | Done; still wanted: test photos of buildings to judge the thresholds |
 | X3 | Select a mask by clicking on the photo | L | Approval of a model, its licence and its download |
 | X4 | Write GPS and place names into photos | M | Approval: it changes original files (today positions are only read, P-617) |
 

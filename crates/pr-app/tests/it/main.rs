@@ -342,6 +342,7 @@ mod workspace_ai_noise;
 mod workspace_ai_remove;
 mod workspace_analysis;
 mod workspace_assistant;
+mod workspace_auto_upright;
 mod workspace_blemishes;
 mod workspace_brush;
 mod workspace_calibration;

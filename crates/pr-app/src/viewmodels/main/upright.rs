@@ -2,6 +2,7 @@
 //! photo for the edit session; the recipe changes only on "Done", as one history step.
 
 use pr_core::edit::recipe::{EditRecipe, Perspective};
+use pr_imaging::develop::auto_upright::AutoUprightError;
 use pr_imaging::develop::upright::{GuideError, GuideLine, Upright, solve};
 
 use super::edit::{Gesture, Held};
@@ -327,6 +328,19 @@ impl MainViewModel {
         result
     }
 
+    /// Why an automatic upright changed nothing, on the status line.
+    pub(super) fn show_upright_refusal(&mut self, error: AutoUprightError) -> ChangeSet {
+        let text = match error {
+            AutoUprightError::Weak => UprightText::AutoWeak,
+            AutoUprightError::Straight => UprightText::AutoStraight,
+            AutoUprightError::Unreadable => UprightText::AutoUnreadable,
+            // Only the answer of a job that was given up, which is not read.
+            AutoUprightError::Canceled => return ChangeSet::default(),
+        };
+        let text = self.with_ctx(|ctx| upright_texts::text_for(ctx.texts.code(), text));
+        self.set_edit_status(text)
+    }
+
     /// A key of the open tool ([`ReviewCommandType::GuideKey`](crate::input::review_command::ReviewCommandType)).
     pub(super) fn apply_guide_key(&mut self, command: ReviewCommand) -> ChangeSet {
         if !self.is_guiding() {
@@ -341,7 +355,7 @@ impl MainViewModel {
     }
 }
 
-fn with_upright(mut recipe: EditRecipe, found: Upright) -> EditRecipe {
+pub(super) fn with_upright(mut recipe: EditRecipe, found: Upright) -> EditRecipe {
     recipe.geometry.perspective = Perspective {
         vertical: found.vertical,
         horizontal: found.horizontal,
