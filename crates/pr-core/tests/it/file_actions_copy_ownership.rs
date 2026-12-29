@@ -282,6 +282,34 @@ fn single_copy_cleanup_removes_its_own_short_copy() {
     assert_eq!(state, Some(JournalState::Failed));
 }
 
+/// As [`copy_one`] through `execute_copy_as`, the copy under a chosen name.
+fn copy_as(fs: &Arc<IdentityFs>, name: &str) -> (bool, Option<JournalState>) {
+    let (service, journal) = service(fs);
+    let result = service.execute_copy_as(JPEG, r"C:\photos\sel", name, &CancelToken::none());
+    (result.succeeded, last_state(&journal))
+}
+
+#[test]
+fn copy_as_cleanup_removes_its_own_short_copy() {
+    let target = r"C:\photos\sel\holiday.jpg";
+    let fs = Arc::new(IdentityFs::new(None, Some((target, After::Truncated(10)))));
+    let (succeeded, state) = copy_as(&fs, "holiday.jpg");
+    assert!(!succeeded);
+    assert_eq!(fs.disk.file_content(target), None);
+    assert_eq!(fs.disk.file_content(JPEG), Some(vec![b'j'; 40]));
+    assert_eq!(state, Some(JournalState::Failed));
+}
+
+#[test]
+fn copy_as_cleanup_keeps_a_file_that_replaced_the_copy() {
+    let target = r"C:\photos\sel\holiday.jpg";
+    let fs = Arc::new(IdentityFs::new(None, Some((target, After::Replaced(10)))));
+    let (succeeded, state) = copy_as(&fs, "holiday.jpg");
+    assert!(!succeeded);
+    assert_eq!(fs.disk.file_content(target), Some(vec![b'f'; 10]));
+    assert_eq!(state, Some(JournalState::Failed));
+}
+
 // Nothing in this binary installs an owned copy, so the real file system can prove no copy.
 #[test]
 fn physical_file_system_keeps_a_copy_it_cannot_prove() {

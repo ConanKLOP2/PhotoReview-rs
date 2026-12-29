@@ -1891,3 +1891,19 @@ fn group_copy_foreign_same_size_file_after_preflight_fails_and_removes_only_the_
     assert!(fx.file_exists(GROUP_JPEG) && fx.file_exists(GROUP_RAW));
     assert_group_failed_with(&fx, None);
 }
+
+// `execute_copy_as` (Rust-only, the import copy under a chosen name).
+
+#[test]
+fn copy_as_never_replaces_a_file_whose_name_differs_only_in_letter_case() {
+    let fx = Fixture::new();
+    fx.add_file_bytes(SOURCE, b"hello photo", last_write_plus(0));
+    fx.add_file_bytes(r"D:\out\HOLIDAY.JPG", b"theirs", last_write_plus(0));
+    let (_, service) = faulty_service(&fx, usize::MAX, FaultKind::FailOnce);
+
+    let result = service.execute_copy_as(SOURCE, r"D:\out", "holiday.jpg", &CancelToken::none());
+
+    assert!(!result.succeeded);
+    assert_eq!(fx.content(r"D:\out\HOLIDAY.JPG").as_deref(), Some(&b"theirs"[..]));
+    assert_eq!(fx.content(SOURCE).as_deref(), Some(&b"hello photo"[..]));
+}

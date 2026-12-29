@@ -142,15 +142,16 @@ pub fn with_sequence(pattern: &str, number: usize) -> String {
     pattern.replace(SEQUENCE_TOKEN, &format!("{number:03}"))
 }
 
-/// The stem `pattern` gives the export of `source`, taken on `date` (`YYYY-MM-DD`). A `{n}` still in it is 1. Dots and
+/// The stem `pattern` gives the export of `source`, number `number` of its run, taken on `date` (`YYYY-MM-DD`). The
+/// pattern is the one the user typed: its length is limited before `{n}` is written, however long the number. Dots and
 /// spaces at the end are dropped and a device name gets a `_` before it. `None` when `pattern` is not one
 /// ([`is_name_pattern`]), when it asks for a name the source does not have, or when nothing is left.
 #[must_use]
-pub fn pattern_stem(source: &Path, pattern: &str, date: Option<&str>) -> Option<String> {
+pub fn pattern_stem(source: &Path, pattern: &str, number: usize, date: Option<&str>) -> Option<String> {
     if !is_name_pattern(pattern) {
         return None;
     }
-    let mut stem = with_sequence(pattern, 1).replace(DATE_TOKEN, date.unwrap_or(NO_DATE));
+    let mut stem = with_sequence(pattern, number).replace(DATE_TOKEN, date.unwrap_or(NO_DATE));
     // Last, so that braces in the photo's own name stay as they are.
     if stem.contains(NAME_TOKEN) {
         stem = stem.replace(NAME_TOKEN, source.file_stem().and_then(OsStr::to_str)?);

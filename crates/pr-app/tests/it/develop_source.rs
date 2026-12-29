@@ -1333,6 +1333,7 @@ fn a_patch_of_another_picture_is_kept_but_neither_drawn_nor_exported() {
         None,
         path.clone(),
         ExportOptions::default(),
+        1,
         &CancelToken::new(),
         &|_| {},
     );

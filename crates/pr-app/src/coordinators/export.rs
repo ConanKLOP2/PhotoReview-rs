@@ -105,6 +105,8 @@ pub struct ExportRequest {
     pub options: ExportOptions,
     /// `None`: the current edit. `Some`: `edit` is that of a stored version, and the file is named after it.
     pub version: Option<ExportVersion>,
+    /// What `{n}` of the name pattern stands for: the place of the photo in its export, from 1.
+    pub number: usize,
 }
 
 /// A stored version of the edits, as an export needs it.
@@ -356,13 +358,16 @@ fn check(cancel: &CancelToken) -> Result<(), ExportFailure> {
 }
 
 /// The whole export job: take `unsaved` (the edit of the photo the window holds, which the saved edits looked up here may
-/// not have yet), else look its saved edit up, then let `exporter` do the rest.
+/// not have yet), else look its saved edit up, then let `exporter` do the rest. `number`: [`ExportRequest::number`].
+// The arguments are those of one job, taken apart into the request at once.
+#[allow(clippy::too_many_arguments)]
 pub fn run_export(
     exporter: &dyn JpegExporter,
     edits: Option<&dyn EditSource>,
     unsaved: Option<EditLook>,
     source: String,
     options: ExportOptions,
+    number: usize,
     cancel: &CancelToken,
     stage: &dyn Fn(ExportStage),
 ) -> Result<Exported, ExportFailure> {
@@ -375,6 +380,7 @@ pub fn run_export(
         edit: edit?,
         options,
         version: None,
+        number,
     };
     exporter.export(&request, cancel, stage)
 }
@@ -454,6 +460,7 @@ pub fn run_version_export(
         edit,
         options: options.clone(),
         version,
+        number: 1,
     };
     // Each file: its version, and `Some` when it has no request.
     let mut files: Vec<VersionFile> = Vec::new();
