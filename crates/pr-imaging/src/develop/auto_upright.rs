@@ -1,4 +1,4 @@
-//! Automatic upright (Rust-only): finds straight edges in a photo ([`super::lines`]), decides whether they say enough
+//! Automatic upright (Rust-only): finds straight edges in a photo (`super::lines`), decides whether they say enough
 //! about how the camera was held, and gives the values of the sliders. **It gives nothing when in doubt**: a wrong
 //! correction is worse than none. Every threshold here is a choice checked on synthetic pictures only, not on photos.
 //!
