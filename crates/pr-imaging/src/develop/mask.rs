@@ -64,6 +64,16 @@ const SAME_WITHIN: f64 = 1.0 / 128.0;
 /// The same in raster pixels, for a hard stroke.
 const SAME_WITHIN_PIXELS: f64 = 0.25;
 
+/// `value.round() as i32` of a number inside `i32` (0 for a NaN) without the call of `round`, which is made for every
+/// pixel and mask.
+#[inline]
+fn rounded(value: f64) -> i32 {
+    let whole = value as i32;
+    // Exact: what `value` has beyond its whole part.
+    let rest = value - f64::from(whole);
+    whole + i32::from(rest >= 0.5) - i32::from(rest <= -0.5)
+}
+
 fn smooth(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
@@ -187,7 +197,7 @@ impl LocalTable {
     /// nodes. Never falls when a value rises.
     pub fn apply(&self, strength: f64, bgr: [u16; 3]) -> [u16; 3] {
         // In `0..=STRENGTH_ONE` (a NaN becomes 0).
-        let weight = (strength.clamp(0.0, 1.0) * f64::from(STRENGTH_ONE)).round() as u32;
+        let weight = rounded(strength.clamp(0.0, 1.0) * f64::from(STRENGTH_ONE)) as u32;
         if weight == 0 {
             return bgr;
         }
@@ -477,6 +487,37 @@ impl MaskWeight {
             None => weight,
         }
     }
+
+    /// [`Self::at`] of each position of a run: `x`, `y` and `out` are equally long. A raster is looked up once a run, and
+    /// its rows once for all pixels of one `y`.
+    fn run(&self, x: &[f64], y: &[f64], out: &mut [f64]) {
+        let places = x.iter().zip(y);
+        let (plane, size, source) = match &*self.area {
+            WeightArea::Brush { source, size, mask } => (mask.as_slice(), *size, *source),
+            WeightArea::Painting(raster) => (raster.mask.as_slice(), raster.size(), raster.source),
+            WeightArea::Picture { source, size, pixels } => (pixels.pixels.as_slice(), *size, *source),
+            _ => {
+                for (out, (&x, &y)) in out.iter_mut().zip(places) {
+                    *out = self.at(x, y);
+                }
+                return;
+            }
+        };
+        // A NaN is no position, so the first one is always placed.
+        let (mut last, mut rows) = (f64::NAN, (0, 0, 0.0));
+        for (out, (&x, &y)) in out.iter_mut().zip(places) {
+            if y != last {
+                last = y;
+                rows = place_on_grid(y, source.1, size.1);
+            }
+            let weight = between_four(plane, size.0, place_on_grid(x, source.0, size.0), rows);
+            let weight = if self.invert { 1.0 - weight } else { weight };
+            *out = match &self.range {
+                Some(range) => weight * range.at(x, y),
+                None => weight,
+            };
+        }
+    }
 }
 
 /// The masks of one photo that change something, placed on a source of one size.
@@ -727,10 +768,8 @@ impl MaskStage {
             .filter(|mask| value.of(mask.source.tone) != 0)
             .map(|mask| mask.weight.at(x, y) * f64::from(value.of(mask.source.tone)))
             .sum();
-        // Inside the limits, so the conversion cannot truncate.
-        (f64::from(global) + local)
-            .round()
-            .clamp(f64::from(min), f64::from(max)) as i32
+        // Clamped first: the limits are whole, so rounding stays inside them.
+        rounded((f64::from(global) + local).clamp(f64::from(min), f64::from(max)))
     }
 
     /// [`Self::amount_at`] of each position of a run: `x`, `y` and `out` are equally long.
@@ -739,11 +778,28 @@ impl MaskStage {
         value: DetailValue,
         global: i32,
         (x, y): (&[f64], &[f64]),
-        range: (i32, i32),
+        (min, max): (i32, i32),
         out: &mut [i32],
     ) {
-        for ((out, &x), &y) in out.iter_mut().zip(x).zip(y) {
-            *out = self.amount_at(value, global, x, y, range);
+        let parts = out
+            .chunks_mut(RUN_PIXELS)
+            .zip(x.chunks(RUN_PIXELS).zip(y.chunks(RUN_PIXELS)));
+        for (out, (x, y)) in parts {
+            // Added mask by mask, so each pixel has its terms in the order of `amount_at`.
+            let (mut local, mut weights) = ([0.0; RUN_PIXELS], [0.0; RUN_PIXELS]);
+            for mask in &self.masks {
+                let added = value.of(mask.source.tone);
+                if added == 0 {
+                    continue;
+                }
+                mask.weight.run(x, y, &mut weights[..out.len()]);
+                for (local, &weight) in local.iter_mut().zip(&weights) {
+                    *local += weight * f64::from(added);
+                }
+            }
+            for (out, &local) in out.iter_mut().zip(&local) {
+                *out = rounded((f64::from(global) + local).clamp(f64::from(min), f64::from(max)));
+            }
         }
     }
 
@@ -758,9 +814,9 @@ impl MaskStage {
             let noise = DetailValue::Noise.of(mask.source.tone);
             if noise != 0 {
                 let source = &mask.source;
-                // The text of a picture is the same with and without its pixels.
+                // A picture hashes the same with and without its pixels.
                 let nowhere = matches!(*mask.weight.area, WeightArea::Nowhere);
-                format!("{:?}", (&source.shape, source.invert, &source.range, noise, nowhere)).hash(&mut hasher);
+                (&source.shape, source.invert, &source.range, noise, nowhere).hash(&mut hasher);
             }
         }
         hasher.finish() | 1
@@ -776,8 +832,7 @@ impl MaskStage {
             .map(|mask| mask.weight.at(x, y) * f64::from(mask.saturation))
             .sum();
         let limit = f64::from(SLIDER_LIMIT);
-        // Inside the limits, so the conversion cannot truncate.
-        (f64::from(global) + local).round().clamp(-limit, limit) as i32
+        rounded((f64::from(global) + local).clamp(-limit, limit))
     }
 }
 
@@ -795,9 +850,7 @@ impl LocalStage for MaskStage {
                 continue;
             };
             let mut weights = [0.0; RUN_PIXELS];
-            for ((weight, &x), &y) in weights.iter_mut().zip(x).zip(y) {
-                *weight = mask.weight.at(x, y);
-            }
+            mask.weight.run(x, y, &mut weights);
             change_each(bgr, &weights[..x.len()], |bgr, &weight| table.apply(weight, bgr));
         }
     }
@@ -1222,22 +1275,36 @@ impl BrushRaster {
     }
 }
 
-/// The weight, `0..=1`, of a raster of `width` x `height` weights at the position `(x, y)` of its `source`.
-fn sample_plane(mask: &[u8], (width, height): (usize, usize), source: (i32, i32), x: f64, y: f64) -> f64 {
-    let place = |position: f64, source: i32, raster: usize| {
-        let at = (position + 0.5) * raster as f64 / f64::from(source) - 0.5;
-        let at = at.clamp(0.0, (raster - 1) as f64);
-        // Not negative and below `raster`.
-        let first = at as usize;
-        (first, (first + 1).min(raster - 1), at - first as f64)
-    };
-    let (left, right, across) = place(x, source.0, width);
-    let (top, bottom, down) = place(y, source.1, height);
+/// Where the position `position` of a side of `source` pixels lies on a side of `raster` weights: the two weights it is
+/// between, and how far from the first.
+#[inline]
+fn place_on_grid(position: f64, source: i32, raster: usize) -> (usize, usize, f64) {
+    let at = (position + 0.5) * raster as f64 / f64::from(source) - 0.5;
+    let at = at.clamp(0.0, (raster - 1) as f64);
+    // Not negative and below `raster`.
+    let first = at as usize;
+    (first, (first + 1).min(raster - 1), at - first as f64)
+}
+
+/// The weight, `0..=1`, between the four weights of a raster `width` wide that two [`place_on_grid`] name.
+#[inline]
+fn between_four(
+    mask: &[u8],
+    width: usize,
+    (left, right, across): (usize, usize, f64),
+    (top, bottom, down): (usize, usize, f64),
+) -> f64 {
     let row = |row: usize| {
         let at = |column: usize| f64::from(mask[row * width + column]);
         at(left) + (at(right) - at(left)) * across
     };
     (row(top) + (row(bottom) - row(top)) * down) / 255.0
+}
+
+/// The weight, `0..=1`, of a raster of `width` x `height` weights at the position `(x, y)` of its `source`.
+fn sample_plane(mask: &[u8], (width, height): (usize, usize), source: (i32, i32), x: f64, y: f64) -> f64 {
+    let across = place_on_grid(x, source.0, width);
+    between_four(mask, width, across, place_on_grid(y, source.1, height))
 }
 
 /// `stroke` is `drawn` with more points.
@@ -1303,5 +1370,150 @@ mod table_tests {
 
             assert!(table.rows == expected, "{temperature} {tint}");
         }
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+    use crate::develop::RawRecipe;
+    use crate::develop::range::RangeMap;
+    use crate::pixels::{PixelBuffer, PixelLayout};
+    use pr_core::edit::blob_store::BlobShape;
+
+    #[test]
+    fn a_number_is_rounded_as_round_does_it() {
+        let halves = (-600..=600).map(|half| f64::from(half) * 0.5);
+        let near = halves.flat_map(|value| [value, value.next_down(), value.next_up()]);
+        let odd = [0.0, -0.0, 4096.0, 1e9, -1e9, f64::MIN_POSITIVE, f64::NAN];
+        for value in near.chain(odd) {
+            assert_eq!(rounded(value), value.round() as i32, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_weighs_as_its_positions_one_by_one() {
+        let stroke = Stroke {
+            radius: 20_000,
+            hardness: 30,
+            flow: 90,
+            erase: false,
+            points: vec![Point { x: 10_000, y: 20_000 }, Point { x: 80_000, y: 70_000 }],
+        };
+        let shapes = [
+            Shape::Brush {
+                strokes: vec![Arc::new(stroke)],
+            },
+            Shape::Linear {
+                from: Point { x: 0, y: 0 },
+                to: Point { x: 90_000, y: 60_000 },
+            },
+        ];
+        // Rows that stay, change and come back, as of a warped picture, and positions outside it.
+        let x: Vec<f64> = (0..RUN_PIXELS).map(|at| at as f64 * 13.37 - 40.0).collect();
+        let y: Vec<f64> = (0..RUN_PIXELS)
+            .map(|at| 111.5 + ((at / 7) % 3) as f64 * 40.25)
+            .collect();
+        let mut weights: Vec<MaskWeight> = shapes
+            .iter()
+            .flat_map(|shape| [false, true].map(|invert| MaskWeight::of(shape, invert, 700, 400).unwrap()))
+            .collect();
+        // The other two rasters: a brush that is being painted on, and a mask picture.
+        let mut raster = BrushRaster::new(700, 400).unwrap();
+        let Shape::Brush { strokes } = &shapes[0] else {
+            unreachable!()
+        };
+        raster.update(strokes);
+        let picture = Blob {
+            kind: BlobKind::Mask,
+            shape: BlobShape {
+                width: 7,
+                height: 5,
+                source_width: 700,
+                source_height: 400,
+            },
+            pixels: (0..35u8).map(|at| at * 7).collect(),
+        };
+        for area in [
+            WeightArea::Painting(Box::new(raster)),
+            WeightArea::of_picture(Some(&Arc::new(picture)), 700, 400),
+        ] {
+            let area = Arc::new(area);
+            weights.extend([false, true].map(|invert| MaskWeight {
+                area: Arc::clone(&area),
+                invert,
+                range: None,
+            }));
+        }
+        // And the first of them narrowed by a range.
+        let mut photo = PixelBuffer::allocate(70, 40, PixelLayout::Bgr32).unwrap();
+        for (at, byte) in photo.bytes_mut().unwrap().iter_mut().enumerate() {
+            *byte = (at % 251) as u8;
+        }
+        let range = Range {
+            invert: true,
+            kind: RangeKind::Luma {
+                from: 20,
+                to: 60,
+                soft_from: 10,
+                soft_to: 10,
+            },
+        };
+        let plane = RangeMap::of(&photo, &RawRecipe::default())
+            .unwrap()
+            .plane(&range.kind)
+            .unwrap();
+        let mut narrowed = weights[0].clone();
+        narrowed.range = Some(PlacedRange::of(&range, Arc::new(plane), (700, 400)));
+        weights.push(narrowed);
+
+        for (mask, weight) in weights.iter().enumerate() {
+            let mut run = [0.0; RUN_PIXELS];
+            weight.run(&x, &y, &mut run);
+            let single: Vec<f64> = x.iter().zip(&y).map(|(&x, &y)| weight.at(x, y)).collect();
+            assert!(single.iter().any(|&value| value > 0.0), "mask {mask} weighs nothing");
+            assert_eq!(run.to_vec(), single, "mask {mask}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod noise_key_tests {
+    use super::*;
+
+    fn key(last: Point, noise: i32, invert: bool) -> u64 {
+        let stroke = Stroke {
+            radius: 4_000,
+            hardness: 50,
+            flow: 100,
+            erase: false,
+            points: vec![Point { x: 10_000, y: 10_000 }, last],
+        };
+        let mask = Mask {
+            on: true,
+            invert,
+            shape: Shape::Brush {
+                strokes: vec![Arc::new(stroke)],
+            },
+            range: None,
+            tone: MaskTone {
+                noise,
+                ..MaskTone::default()
+            },
+        };
+        MaskStage::new(&[Arc::new(mask)], 200, 100).unwrap().noise_key()
+    }
+
+    #[test]
+    fn the_key_follows_what_decides_the_noise_reduction() {
+        let point = Point { x: 60_000, y: 40_000 };
+        let first = key(point, 30, false);
+
+        assert_eq!(first, key(point, 30, false), "equal masks of other allocations");
+        assert_ne!(first, 0);
+        assert_ne!(first, key(Point { x: 60_001, ..point }, 30, false), "a point");
+        assert_ne!(first, key(point, 31, false), "the amount");
+        assert_ne!(first, key(point, 30, true), "the inversion");
+        assert_eq!(key(point, 0, false), 0, "no mask asks for noise reduction");
     }
 }

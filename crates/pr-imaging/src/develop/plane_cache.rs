@@ -119,6 +119,8 @@ struct State {
     denoised_made: u64,
     reshaped: Option<(ReshapeKey, Arc<PixelBuffer>)>,
     reshaped_made: u64,
+    /// The key of the last reshaped picture that was asked for and not kept.
+    reshape_asked: Option<ReshapeKey>,
 }
 
 impl PlaneCache {
@@ -151,6 +153,7 @@ impl PlaneCache {
         state.masks = None;
         state.denoised = None;
         state.reshaped = None;
+        state.reshape_asked = None;
     }
 
     /// Sets held now.
@@ -405,6 +408,12 @@ impl PlaneLease {
         kept.map(|(_, picture)| Arc::clone(picture))
     }
 
+    /// Whether `key` was the last one asked for and not found; it is from now on. Never for a lease that keeps nothing.
+    fn asked_again(&self, key: ReshapeKey) -> bool {
+        let mut state = self.cache.lock();
+        self.writes(&state) && state.reshape_asked.replace(key) == Some(key)
+    }
+
     fn keep_reshaped(&self, key: ReshapeKey, picture: &Arc<PixelBuffer>) {
         let mut state = self.cache.lock();
         if !self.writes(&state) {
@@ -473,24 +482,29 @@ pub(super) fn denoised(
     Ok(made)
 }
 
-/// The reshaped picture of `key` from the cache leased to this thread, else from `make`; it must not be written. As
+/// The reshaped picture of `key` from the cache leased to this thread; it must not be written. One that is not there is
+/// made by `make` only when `key` is asked for a second time: while the shape itself is dragged every key is new, and a
+/// picture made to be kept costs more than one painted as it is shaped. `None`: the caller shapes it itself. As
 /// [`denoised`], one made while `cancel` was canceled is not kept.
 pub(super) fn reshaped(
     key: ReshapeKey,
     cancel: &CancelToken,
     make: impl FnOnce() -> Result<PixelBuffer, PixelBufferError>,
-) -> Result<Arc<PixelBuffer>, PixelBufferError> {
+) -> Result<Option<Arc<PixelBuffer>>, PixelBufferError> {
     let Some(lease) = LEASE.with_borrow(Clone::clone) else {
-        return make().map(Arc::new);
+        return Ok(None);
     };
     if let Some(found) = lease.find_reshaped(key) {
-        return Ok(found);
+        return Ok(Some(found));
+    }
+    if !lease.asked_again(key) {
+        return Ok(None);
     }
     let made = Arc::new(make()?);
     if !cancel.is_canceled() {
         lease.keep_reshaped(key, &made);
     }
-    Ok(made)
+    Ok(Some(made))
 }
 
 /// The set of `key` from the cache leased to this thread, else from `make`. No lock is held while it runs.
