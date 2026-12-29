@@ -31,6 +31,7 @@ use pr_imaging::cache_key::{CacheKeyError, ImageCacheKey, ImageSourceKind, KeyOp
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, DecodedImageView, ImageInfo, PlatformImage};
 use pr_imaging::decoder_traits::{CancellableImageDecoder, DecodeError, ImageDecoder, ImageDecoderFactory};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_imaging::preload::target::PreloadTarget;
 use pr_imaging::service::decode::DIAG_PRE_READ_BUFFER_SIZE;
 use pr_imaging::service::handle::{CANCEL_POLL_SLICE, PreviewHandle};
 use pr_imaging::service::{
@@ -3503,4 +3504,85 @@ fn golden_preview_service_sequence() {
         mismatches.len(),
         mismatches.join("\n")
     );
+}
+
+/// Rust only: the decode reads under the identity its key holds, so it costs no stat beyond the key's own.
+#[test]
+fn source_decode_reads_through_the_byte_cache_without_a_second_stat() {
+    let root = TempRoot::new("decode-one-stat");
+    let path = source(&root, "images/a.jpg");
+    let reader = Arc::new(CountingReader::default());
+    let decoder = TestDecoder::new();
+    let cache = Arc::new(SourceBytesCache::new(100_000, PHYSICAL_32_GIB, None).expect("cache"));
+    let (service, _) = service_with(&root, decoder.clone(), |config| {
+        config.source_reader = Some(reader.clone());
+        config.source_bytes_cache = Some(Arc::clone(&cache));
+    });
+
+    finish_ok(service.get_preview_path(&path));
+
+    assert_eq!(cache.whole_file_stats_for_tests(), 0);
+    assert_eq!(cache.count(), 1);
+    assert_eq!(
+        decoder
+            .calls()
+            .pop()
+            .expect("one decode")
+            .request
+            .bytes
+            .map(|bytes| bytes.len()),
+        Some(4)
+    );
+}
+
+/// Rust only: a file that no longer matches its key takes the stat-ing read and ends as "source changed", as before.
+#[test]
+fn source_that_no_longer_matches_its_key_is_still_reported_as_changed() {
+    let root = TempRoot::new("decode-stale-key");
+    let path = source(&root, "images/a.jpg");
+    let decoder = TestDecoder::new();
+    let cache = Arc::new(SourceBytesCache::new(100_000, PHYSICAL_32_GIB, None).expect("cache"));
+    let (service, _) = service_with(&root, decoder.clone(), |config| {
+        config.source_bytes_cache = Some(Arc::clone(&cache));
+    });
+    let key = service.get_current_cache_key(&path).expect("key");
+    std::fs::write(&path, [9u8; 9]).expect("rewrite the source");
+
+    let error = finish_err(service.get_preview(&path, &key));
+
+    assert!(matches!(error, PreviewError::SourceChanged { .. }), "{error:?}");
+    assert_eq!(cache.whole_file_stats_for_tests(), 1);
+}
+
+/// Rust only: a preload starts no thread of its own, decodes on the calling (preload worker) thread and leaves no
+/// in-flight entry behind, also when the decode fails.
+#[test]
+fn preload_target_decodes_on_the_calling_thread_without_starting_one() {
+    let root = TempRoot::new("decode-preload-inline");
+    let decoder = TestDecoder::new();
+    let spawner = RecordingSpawner::new();
+    let (service, _) = service_with(&root, decoder.clone(), |config| {
+        config.spawner = Some(spawner.clone());
+    });
+    let good = source(&root, "good.jpg");
+    let bad = source(&root, "bad.jpg");
+
+    PreloadTarget::preload(&service, &good, &CancelToken::none()).expect("decoded");
+    decoder.fail_next(DecodeError::InvalidData {
+        message: "bad file".to_owned(),
+    });
+    let failed = PreloadTarget::preload(&service, &bad, &CancelToken::none());
+
+    assert!(matches!(failed, Err(DecodeError::InvalidData { .. })), "{failed:?}");
+    assert!(
+        !spawner.kinds().contains(&DecodeThreadKind::Preview),
+        "{:?}",
+        spawner.kinds()
+    );
+    let threads: Vec<ThreadId> = decoder.calls().iter().map(|call| call.thread).collect();
+    assert_eq!(threads, [std::thread::current().id(); 2]);
+    let bad_key = service.get_current_cache_key(&bad).expect("key");
+    assert!(!service.has_inflight_preview(&bad_key));
+    let good_key = service.get_current_cache_key(&good).expect("key");
+    assert!(service.try_get_cached_preview(&good_key).is_some());
 }

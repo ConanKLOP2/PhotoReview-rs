@@ -19,7 +19,7 @@ use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
 
 // The .NET array length limit (`Array.MaxLength`), shared with the source-bytes cache.
-use crate::cache::source_bytes::ARRAY_MAX_LENGTH;
+use crate::cache::source_bytes::{ARRAY_MAX_LENGTH, SourceBytesCache, SourceBytesError};
 
 use super::deps::{
     DecodeBox, DecodeError, DecodeRequest, ImageCacheKey, ImageDecoder, ImageSourceKind, SourceBytes,
@@ -256,6 +256,17 @@ impl ServiceInner {
         self.get_preview_after_cache_miss(path, key, viewer, start_delay, token)
     }
 
+    /// Rust only: [`Self::get_preview_attempt`] of a preload for a caller that waits at once: a NEW load runs on the
+    /// calling thread (a preload worker, normal priority like a `Preview` thread) instead of a thread of its own, so
+    /// the returned handle is already complete for the creator. Joiners and retries behave as ever.
+    pub(crate) fn preload_on_this_thread(self: &Arc<Self>, path: &str, key: &ImageCacheKey) -> PreviewHandle {
+        if let Some(cached) = self.cache.try_get(key) {
+            self.metrics.record_cache_hit();
+            return PreviewHandle::ready(Ok(cached));
+        }
+        self.register_load(path, key, false, Duration::ZERO, &CancelToken::none(), true)
+    }
+
     /// Registration after the optimistic RAM miss. Kept as one stage so tests can arrange a completed
     /// publication between that miss and registration without timing, sleeps, or a production test hook.
     pub(super) fn get_preview_after_cache_miss(
@@ -265,6 +276,18 @@ impl ServiceInner {
         viewer: bool,
         start_delay: Duration,
         token: &CancelToken,
+    ) -> PreviewHandle {
+        self.register_load(path, key, viewer, start_delay, token, false)
+    }
+
+    fn register_load(
+        self: &Arc<Self>,
+        path: &str,
+        key: &ImageCacheKey,
+        viewer: bool,
+        start_delay: Duration,
+        token: &CancelToken,
+        on_this_thread: bool,
     ) -> PreviewHandle {
         // C# `cacheEpoch`: read before the registration; the load publishes and persists only under it (INV-2).
         let cache_epoch = self.current_epoch();
@@ -300,7 +323,9 @@ impl ServiceInner {
                 token: token.clone(),
                 perf_nav: PhotoReviewPerf::nav_context(),
             };
-            if let Err(error) = self.start_load(Arc::clone(&cell), job) {
+            if on_this_thread {
+                self.load_job(Arc::clone(&cell), job)();
+            } else if let Err(error) = self.start_load(Arc::clone(&cell), job) {
                 // The job was not run: unregister first, then fail every waiter.
                 self.remove_in_flight(&load_key, &cell);
                 cell.complete(Err(PreviewError::Spawn(Arc::new(error))));
@@ -349,35 +374,37 @@ impl ServiceInner {
     /// `Err(Panicked)`), REMOVES `(load_key, cell)` from the in-flight table (only if it is still this cell), THEN
     /// completes the cell (waiters observe the removal, C# `finally` before the awaiter resumes).
     pub(crate) fn start_load(self: &Arc<Self>, cell: Arc<LoadCell>, job: LoadJob) -> std::io::Result<()> {
-        let inner = Arc::clone(self);
         let kind = if job.viewer {
             DecodeThreadKind::Viewer
         } else {
             DecodeThreadKind::Preview
         };
-        self.spawner.spawn(
-            kind,
-            Box::new(move || {
-                PhotoReviewPerf::set_nav_context(job.perf_nav);
-                let result = run_catching(|| {
-                    if job.viewer {
-                        inner.run_viewer_load(&job.path, &job.key, job.cache_epoch, job.start_delay, &job.token)
-                    } else {
-                        // The preload / compare path tags its own source open `Preload`.
-                        inner.decode_and_cache(
-                            &job.path,
-                            &job.key,
-                            job.key.target_box(),
-                            job.cache_epoch,
-                            SourceReadPriority::Preload,
-                        )
-                    }
-                });
-                let load_key: LoadKey = (job.key, job.cache_epoch);
-                inner.remove_in_flight(&load_key, &cell);
-                cell.complete(result);
-            }),
-        )
+        self.spawner.spawn(kind, Box::new(self.load_job(cell, job)))
+    }
+
+    /// The work of one load, see [`Self::start_load`].
+    fn load_job(self: &Arc<Self>, cell: Arc<LoadCell>, job: LoadJob) -> impl FnOnce() + Send + 'static {
+        let inner = Arc::clone(self);
+        move || {
+            PhotoReviewPerf::set_nav_context(job.perf_nav);
+            let result = run_catching(|| {
+                if job.viewer {
+                    inner.run_viewer_load(&job.path, &job.key, job.cache_epoch, job.start_delay, &job.token)
+                } else {
+                    // The preload / compare path tags its own source open `Preload`.
+                    inner.decode_and_cache(
+                        &job.path,
+                        &job.key,
+                        job.key.target_box(),
+                        job.cache_epoch,
+                        SourceReadPriority::Preload,
+                    )
+                }
+            });
+            let load_key: LoadKey = (job.key, job.cache_epoch);
+            inner.remove_in_flight(&load_key, &cell);
+            cell.complete(result);
+        }
     }
 
     /// C# `DecodeForViewerAsync`: `wait_cancellable(start_delay)` (only when > 0), `viewer_slots.acquire(token)`, token
@@ -436,14 +463,28 @@ impl ServiceInner {
                 Err(error) if error.is_cache_entry_failure() => {
                     try_delete(cache_path, Some(self.log.as_ref()));
                     source_read = true;
-                    self.decode_from_source(path, key.length(), key.backend(), target_box, priority)?
+                    self.decode_from_source(
+                        path,
+                        key.length(),
+                        key.last_write_utc_ticks(),
+                        key.backend(),
+                        target_box,
+                        priority,
+                    )?
                 }
                 // C#: OutOfMemory / cancellation escape; the entry is kept and the source is not decoded.
                 Err(error) => return Err(PreviewError::DiskEntry(Arc::new(error))),
             },
             _ => {
                 source_read = true;
-                self.decode_from_source(path, key.length(), key.backend(), target_box, priority)?
+                self.decode_from_source(
+                    path,
+                    key.length(),
+                    key.last_write_utc_ticks(),
+                    key.backend(),
+                    target_box,
+                    priority,
+                )?
             }
         };
 
@@ -494,6 +535,7 @@ impl ServiceInner {
         &self,
         path: &str,
         source_length: i64,
+        source_ticks: i64,
         backend: DecoderBackend,
         target_box: DecodeBox,
         priority: SourceReadPriority,
@@ -506,8 +548,7 @@ impl ServiceInner {
             && source_bytes.can_cache(source_length)
         {
             pre_read = Some(
-                source_bytes
-                    .get_or_read_with_priority(Path::new(path), priority)
+                read_known_source(source_bytes, Path::new(path), source_length, source_ticks, priority)
                     .map_err(PreviewError::SourceBytes)?,
             );
         } else if !is_raw_source && self.diag.pre_read {
@@ -639,6 +680,7 @@ impl ServiceInner {
             None => self.decode_from_source(
                 path,
                 key.length(),
+                key.last_write_utc_ticks(),
                 key.backend(),
                 DecodeBox::UNBOUNDED,
                 SourceReadPriority::Viewer,
@@ -671,6 +713,25 @@ impl ServiceInner {
         );
         Ok(decoded)
     }
+}
+
+/// The whole file through the source-bytes cache under the identity the key already holds (no second stat). A file
+/// that no longer matches it, and a length outside `1..=i32::MAX`, go through the stat-ing read, so errors and the
+/// later staleness check stay those of C# `GetOrRead`.
+fn read_known_source(
+    cache: &SourceBytesCache,
+    path: &Path,
+    length: i64,
+    last_write_utc_ticks: i64,
+    priority: SourceReadPriority,
+) -> Result<SourceBytes, SourceBytesError> {
+    if let Ok(count) = i32::try_from(length)
+        && count > 0
+        && let Ok(bytes) = cache.get_or_read_range(path, length, last_write_utc_ticks, 0, count, priority)
+    {
+        return Ok(bytes);
+    }
+    cache.get_or_read_with_priority(path, priority)
 }
 
 /// C# `GetSourceBytesRead(image, key)`: `image.source_bytes_read()` when the image reports it (C# `ISourceReadMetrics`),

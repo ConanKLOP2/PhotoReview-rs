@@ -1,6 +1,6 @@
 //! Tests for `pr_shell::composition::factories`. Port of the `ServiceFactoriesTests` slice of the C# baseline d92d6aae (`tests/PhotoReview.App.Tests/Composition/ServiceFactoriesTests.cs`); `AppDecoderFactory_EveryBackendGoesThroughTheWebpHeicSwitch` is in `composition_registry.rs`.
 //!
-//! The recovery tests run on `FakeFileSystem` and `FakeRecycleBin` (never the real Recycle Bin, AGENTS.md). The prefetch tests use real temp files (the cache stats the file) and a counting `SourceReader`.
+//! The recovery tests run on `FakeFileSystem` and `FakeRecycleBin` (never the real Recycle Bin, AGENTS.md). The WebP/HEIC chain tests use counting `SourceReader`s.
 
 use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
@@ -20,19 +20,15 @@ use pr_core::settings::app_settings::{AppSettings, EnglishSettingsTexts};
 use pr_core::settings::store::SettingsStore;
 use pr_core::sync::CancelToken;
 use pr_core::time::DateTimeUtc;
-use pr_imaging::cache::source_bytes::SourceBytesCache;
 use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
-use pr_imaging::webp_heic::WicCodecSupport;
 use pr_imaging_raw::RawPreviewFallback;
 use pr_libraw::decoder::{LibRawApi, LibRawSession};
 use pr_shell::composition::decoders::{DecoderDeps, ProbeFn, ProbeResult};
-use pr_shell::composition::factories::{
-    create_recovery_retry_service, create_source_prefetch, create_webp_heic_decoder, raw_decoder_options,
-};
-use pr_test_support::{FakeClock, FakeFileSystem, FakeRecycleBin, RecordingLog, TempRoot};
+use pr_shell::composition::factories::{create_recovery_retry_service, create_webp_heic_decoder, raw_decoder_options};
+use pr_test_support::{FakeClock, FakeFileSystem, FakeRecycleBin, RecordingLog};
 use pr_turbojpeg::decoder::{EnglishTurboJpegTexts, FineScaleError};
 
 // Recovery retry: the live permanent-delete setting
@@ -298,151 +294,6 @@ fn create_raw_decoder_lib_raw_missing_wires_neither_and_never_creates_them() {
     assert!(options.no_preview_decoder.is_none());
     assert_eq!(created.load(Ordering::SeqCst), 0);
     assert_eq!(probes.load(Ordering::SeqCst), 1);
-}
-
-// Source prefetch
-
-/// C# `CountingSourceReader`: serves four bytes and records every opened path.
-#[derive(Default)]
-struct CountingSourceReader {
-    opened: Mutex<Vec<PathBuf>>,
-}
-
-impl CountingSourceReader {
-    fn opened(&self) -> Vec<PathBuf> {
-        self.opened.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-}
-
-impl SourceReader for CountingSourceReader {
-    fn open_source(
-        &self,
-        path: &Path,
-        _priority: SourceReadPriority,
-        _buffer_size: usize,
-    ) -> io::Result<Box<dyn ReadSeek>> {
-        self.opened
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(path.to_path_buf());
-        Ok(Box::new(Cursor::new(vec![1u8, 2, 3, 4])))
-    }
-}
-
-fn codecs(heif: bool) -> WicCodecSupport {
-    WicCodecSupport {
-        webp: true,
-        heif_container: heif,
-        hevc_decoder: heif,
-        detail: "t".to_owned(),
-    }
-}
-
-fn prefetch_for(
-    reader: &Arc<CountingSourceReader>,
-    enabled: bool,
-    heif: bool,
-) -> pr_imaging::preload::scheduler::PrefetchSourceBytesFn {
-    let reader_dyn: Arc<dyn SourceReader> = Arc::clone(reader) as Arc<dyn SourceReader>;
-    let cache = Arc::new(SourceBytesCache::new(1 << 20, 0, Some(reader_dyn)).expect("a positive capacity"));
-    create_source_prefetch(cache, Arc::new(move || enabled), Arc::new(move || codecs(heif)))
-}
-
-fn temp_file(root: &TempRoot, name: &str) -> PathBuf {
-    let path = root.join(name);
-    std::fs::write(&path, [1u8, 2, 3, 4]).expect("the temp folder is writable");
-    path
-}
-
-// C#: ServiceFactoriesTests.SourcePrefetch_SkipsTheReadOnlyForFilesTheRouterWouldRefuse
-#[test]
-fn source_prefetch_skips_the_read_only_for_files_the_router_would_refuse() {
-    let rows = [
-        ("a.jpg", true, false, true),
-        ("a.heic", true, false, false),  // HEIF codec missing
-        ("a.webp", true, false, true),   // WebP codec present
-        ("a.webp", false, false, false), // switch off
-        ("a.heic", true, true, true),
-    ];
-    for (name, enabled, heif, expect_read) in rows {
-        let root = TempRoot::new("webp-heic-prefetch");
-        let path = temp_file(&root, name);
-        let reader = Arc::new(CountingSourceReader::default());
-        let prefetch = prefetch_for(&reader, enabled, heif);
-
-        let result = prefetch(path.to_str().expect("utf-8 temp path"), &CancelToken::none());
-
-        assert!(result.is_ok(), "{name}: {result:?}");
-        let expected: Vec<PathBuf> = if expect_read { vec![path] } else { Vec::new() };
-        assert_eq!(reader.opened(), expected, "{name} enabled={enabled} heif={heif}");
-    }
-}
-
-// New test: the refusal is decided before the cancel check; a cancelled token never reads.
-#[test]
-fn source_prefetch_cancelled_token_gives_canceled_and_reads_nothing() {
-    let root = TempRoot::new("webp-heic-prefetch-cancel");
-    let jpg = temp_file(&root, "a.jpg");
-    let webp = temp_file(&root, "a.webp");
-    let reader = Arc::new(CountingSourceReader::default());
-    let cancelled = CancelToken::new();
-    cancelled.cancel();
-
-    // Readable file + cancelled token => Canceled, no read.
-    let enabled = prefetch_for(&reader, true, true);
-    let result = enabled(jpg.to_str().expect("utf-8 temp path"), &cancelled);
-    assert!(matches!(result, Err(DecodeError::Canceled)), "{result:?}");
-
-    // Refused file + cancelled token => Ok (the conditional of the C# returns the completed task first).
-    let switched_off = prefetch_for(&reader, false, true);
-    let refused = switched_off(webp.to_str().expect("utf-8 temp path"), &cancelled);
-    assert!(refused.is_ok(), "{refused:?}");
-
-    assert!(reader.opened().is_empty());
-}
-
-// New test: the switch is read per call, not captured as a value.
-#[test]
-fn source_prefetch_reads_the_switch_at_call_time() {
-    let root = TempRoot::new("webp-heic-prefetch-live");
-    let webp = temp_file(&root, "a.webp");
-    let reader = Arc::new(CountingSourceReader::default());
-    let reader_dyn: Arc<dyn SourceReader> = Arc::clone(&reader) as Arc<dyn SourceReader>;
-    let cache = Arc::new(SourceBytesCache::new(1 << 20, 0, Some(reader_dyn)).expect("a positive capacity"));
-    let switch = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let live = Arc::clone(&switch);
-    let prefetch = create_source_prefetch(
-        cache,
-        Arc::new(move || live.load(Ordering::SeqCst)),
-        Arc::new(|| codecs(true)),
-    );
-    let path = webp.to_str().expect("utf-8 temp path");
-
-    prefetch(path, &CancelToken::none()).expect("refused is Ok");
-    assert!(reader.opened().is_empty());
-
-    switch.store(true, Ordering::SeqCst);
-    prefetch(path, &CancelToken::none()).expect("read is Ok");
-    assert_eq!(reader.opened(), [webp]);
-}
-
-// New test: a failing read comes back as a DecodeError (a missing file is not a panic and not a success).
-#[test]
-fn source_prefetch_maps_a_missing_file_to_a_decode_error() {
-    let root = TempRoot::new("webp-heic-prefetch-missing");
-    let reader = Arc::new(CountingSourceReader::default());
-    let prefetch = prefetch_for(&reader, true, true);
-
-    let result = prefetch(
-        root.join("absent.jpg").to_str().expect("utf-8 temp path"),
-        &CancelToken::none(),
-    );
-
-    assert!(
-        matches!(result, Err(DecodeError::FileNotFound { .. } | DecodeError::Io(_))),
-        "{result:?}"
-    );
-    assert!(reader.opened().is_empty());
 }
 
 // WebP/HEIC decoder chain

@@ -19,7 +19,7 @@ use pr_core::abstractions::{Clock, Log};
 use pr_core::sync::CancelToken;
 use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_imaging::cache::disk_store::{
-    ACCESS_TOUCH_INTERVAL, DiskCacheStore, InvalidStoreArgument, PngEncoder, STALE_TEMP_FILE_AGE,
+    ACCESS_TOUCH_INTERVAL, DiskCacheStore, FULL_SCAN_EVERY, InvalidStoreArgument, PngEncoder, STALE_TEMP_FILE_AGE,
     clear_directory_matching, delete_stale_temp_files, prune_directory, try_delete, write_atomically,
     write_pixels_atomically,
 };
@@ -468,6 +468,31 @@ fn prune_pass_under_quota_skips_full_scan() {
         1,
         "600 bytes tracked <= 1000: no re-enumeration"
     );
+    assert_eq!(
+        store.loop_start_count(),
+        1,
+        "a pass that would skip the listing starts no thread"
+    );
+}
+
+// Rust only: the skipped requests are counted on the caller, so the periodic scan still comes due.
+#[test]
+fn schedule_prune_under_quota_starts_a_thread_only_for_the_periodic_scan() {
+    let root = TempRoot::new("disk-cache-store");
+    let dir = dir_of(&root, "periodic-scan");
+    write_file(&dir, "a.png", 100, mins(30));
+    let store = DiskCacheStore::new(dir, "*.png", 1_000, None, None).expect("store");
+    store.schedule_prune();
+    assert!(store.wait_for_prune(WAIT));
+
+    for _ in 1..FULL_SCAN_EVERY {
+        store.schedule_prune();
+    }
+    assert_eq!((store.loop_start_count(), store.full_scan_count()), (1, 1));
+
+    store.schedule_prune();
+    assert!(store.wait_for_prune(WAIT));
+    assert_eq!((store.loop_start_count(), store.full_scan_count()), (2, 2));
 }
 
 #[cfg(windows)]
