@@ -305,3 +305,42 @@ fn read_entries_parses_lines_that_are_slices_of_one_buffer() {
         assert_eq!(pair[1].0, pair[0].0 + pair[0].1 + "\r\n".len());
     }
 }
+
+// Rust-only (P-649): two damaged first bytes that look like a
+// UTF-16/32 byte-order mark cost the first line only, not the whole history.
+#[test]
+fn a_damaged_start_that_looks_like_a_byte_order_mark_keeps_the_pending_operations() {
+    for mark in [&b"\xFF\xFE"[..], b"\xFE\xFF", b"\0\0\xFE\xFF", b"\xFF\xFE\0\0"] {
+        let mut bytes = move_line("done");
+        for id in ["kept1", "kept2"] {
+            bytes.extend(format!("{}\r\n", entry(id, JournalState::Prepared).to_line()).into_bytes());
+        }
+        bytes[..mark.len()].copy_from_slice(mark);
+        let journal = fake_with_file(&bytes);
+        let pending = |journal: &OperationJournal| -> Vec<String> {
+            let entries = journal.read_pending_and_failed_operations().expect("read");
+            entries.into_iter().map(|e| e.id).collect()
+        };
+        assert_eq!(pending(&journal), ["kept1", "kept2"], "{mark:?}");
+        // What is appended to the damaged file is seen too.
+        journal.append(&entry("new", JournalState::Prepared)).expect("append");
+        assert_eq!(pending(&journal), ["kept1", "kept2", "new"], "{mark:?}");
+    }
+}
+
+// The encodings `StreamReader` detects stay readable.
+#[test]
+fn a_journal_saved_as_utf16_is_still_read() {
+    let line = format!("{}\r\n", entry("wide", JournalState::Prepared).to_line());
+    for (mark, unit) in [
+        ([0xFF, 0xFE], u16::to_le_bytes as fn(u16) -> [u8; 2]),
+        ([0xFE, 0xFF], u16::to_be_bytes),
+    ] {
+        let mut bytes = mark.to_vec();
+        bytes.extend(line.encode_utf16().flat_map(unit));
+        let entries = fake_with_file(&bytes)
+            .read_pending_and_failed_operations()
+            .expect("read");
+        assert_eq!(entries, [entry("wide", JournalState::Prepared)], "{mark:?}");
+    }
+}

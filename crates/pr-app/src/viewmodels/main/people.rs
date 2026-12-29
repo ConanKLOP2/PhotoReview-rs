@@ -1244,4 +1244,33 @@ mod tests {
         // Source columns 248 and 249.
         assert_eq!(at(&crop, 159, 0), [249, 0, 7, 255]);
     }
+
+    // Rust-only. The rectangle comes from a stored file: any four numbers may be in it.
+    #[test]
+    fn an_extreme_stored_face_rectangle_is_cut_inside_the_picture() {
+        let picture = picture(200, 100);
+        let values = [i32::MIN, -1, 0, 1, 199, i32::MAX];
+        for x in values {
+            for y in values {
+                for width in values {
+                    for height in values {
+                        let rect = [x, y, width, height];
+                        match face_crop(&picture, rect) {
+                            Some(crop) => {
+                                assert!(width > 0 && height > 0, "{rect:?}");
+                                assert_eq!(crop.width(), crop.height(), "{rect:?}");
+                                assert!((1..=100).contains(&crop.width()), "{rect:?}");
+                            }
+                            None => assert!(width <= 0 || height <= 0, "{rect:?}"),
+                        }
+                    }
+                }
+            }
+        }
+        // Far outside on both sides, the square stops at the nearest edge.
+        let first = face_crop(&picture, [i32::MIN, i32::MIN, 40, 40]).expect("crop");
+        assert_eq!(at(&first, 0, 0), [0, 0, 7, 255]);
+        let last = face_crop(&picture, [i32::MAX, i32::MAX, 40, 40]).expect("crop");
+        assert_eq!(at(&last, 49, 49), [199, 99, 7, 255]);
+    }
 }
