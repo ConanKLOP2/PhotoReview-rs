@@ -10,15 +10,17 @@ use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pr_core::abstractions::{AppendStream, FileSystem, ReadSeek};
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::{
     MAX_EXPORT_ATTEMPTS, export_file_name, export_folder, export_stem_file_name, export_version_file_name, pattern_stem,
 };
+use pr_core::file_actions::companions::stem_is_claimed;
 use pr_core::file_actions::errors::is_destination_exists;
 use pr_core::sync::{CancelToken, Canceled};
+use pr_core::time::DateTimeUtc;
 use pr_imaging::pixels::PixelBuffer;
 
 use crate::wic::cache_image::{self, EncodeError};
@@ -182,6 +184,8 @@ pub struct PublishTarget<'a> {
     pub name_pattern: Option<&'a str>,
     /// What `{date}` of the pattern stands for.
     pub date: Option<&'a str>,
+    /// What `{n}` of the pattern stands for; `None`: 1.
+    pub number: Option<usize>,
 }
 
 /// [`publish_export`], or [`publish_version_export`] with `version`, into `target`. Nothing is ever replaced, also when
@@ -195,7 +199,9 @@ pub fn publish_export_to(
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
     let stem = match target.name_pattern {
-        Some(pattern) => Some(pattern_stem(source, pattern, target.date).ok_or(ExportError::NamePattern)?),
+        Some(pattern) => Some(
+            pattern_stem(source, pattern, target.number.unwrap_or(1), target.date).ok_or(ExportError::NamePattern)?,
+        ),
         None => None,
     };
     let extension = content.extension();
@@ -245,7 +251,8 @@ fn publish_in_existing(
     })
 }
 
-/// Publishes `content` as a new file in `folder` and returns its path. `names` gives the file name of each attempt, from
+/// Publishes `content` as a new file in `folder` and returns its path. Temp files a crash left there long ago are
+/// removed on the way. `names` gives the file name of each attempt, from
 /// 1; the first free one is used, and an existing file or folder is never replaced. `folder` is created when missing,
 /// but never its parent. Any failure or cancel removes the temp file and a folder this call created.
 ///
@@ -289,6 +296,46 @@ fn create_output_folder(file_system: &dyn FileSystem, folder: &Path) -> io::Resu
     file_system.create_directory(folder)
 }
 
+/// A temp file older than this was left behind by a run that ended without removing it.
+const STALE_TEMP: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The nanoseconds since 1970 in a name exactly as [`temp_name`] makes it; `None` for any other name.
+fn temp_nanos(name: &str) -> Option<u128> {
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let mut parts = name.strip_prefix(".export-")?.strip_suffix(".tmp")?.split('-');
+    let (process, nanos, next) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || !number(process) || !number(nanos) || !number(next) {
+        return None;
+    }
+    nanos.parse().ok()
+}
+
+/// Removes the temp files that a crash left in `folder`: only names of our own shape, whose name and last write are both
+/// older than [`STALE_TEMP`]. One that is still open for writing cannot be deleted. Best effort: nothing is reported.
+fn sweep_stale_temps(file_system: &dyn FileSystem, folder: &Path) {
+    let Some(cutoff) = SystemTime::now().checked_sub(STALE_TEMP) else {
+        return;
+    };
+    let (Ok(since_epoch), Some(written_before)) =
+        (cutoff.duration_since(UNIX_EPOCH), DateTimeUtc::from_system_time(cutoff))
+    else {
+        return;
+    };
+    let Ok(files) = file_system.enumerate_files(folder, ".export-*.tmp") else {
+        return;
+    };
+    for file in files {
+        let made = file.file_name().and_then(|name| name.to_str()).and_then(temp_nanos);
+        if made.is_some_and(|made| made < since_epoch.as_nanos())
+            && file_system
+                .get_file_stat(&file)
+                .is_some_and(|stat| stat.last_write_utc.ticks() < written_before.ticks())
+        {
+            let _ = file_system.delete(&file);
+        }
+    }
+}
+
 fn temp_name() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
@@ -307,6 +354,7 @@ fn publish_in(
     cancel: &CancelToken,
     created: Option<&mut bool>,
 ) -> Result<PathBuf, ExportError> {
+    sweep_stale_temps(file_system, folder);
     let temp = folder.join(temp_name());
     // Not ours if it is already there: fail without touching it.
     if file_system.file_exists(&temp) {
@@ -500,7 +548,8 @@ impl Write for CompareWriter<'_> {
 }
 
 /// Renames the temp file to the first free name. [`FileSystem::move_file`] never overwrites, so a name taken
-/// between the check and the rename moves on to the next one.
+/// between the check and the rename moves on to the next one. A name whose base name belongs to a RAW or a sidecar in
+/// the folder ([`stem_is_claimed`]) is taken too.
 fn rename_to_free_name(
     file_system: &dyn FileSystem,
     folder: &Path,
@@ -512,7 +561,10 @@ fn rename_to_free_name(
         cancel.check()?;
         let name = names(attempt).ok_or(ExportError::SourcePath)?;
         let target = folder.join(name);
-        if file_system.file_exists(&target) || file_system.directory_exists(&target) {
+        if file_system.file_exists(&target)
+            || file_system.directory_exists(&target)
+            || stem_is_claimed(file_system, &target)?
+        {
             continue;
         }
         match file_system.move_file(temp, &target) {

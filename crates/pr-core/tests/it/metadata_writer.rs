@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::metadata::{
-    BackupStore, BackupUsage, Flag, Label, LabelNames, MAX_XMP_BYTES, Rating, Replaced, SidecarError, SidecarWriter,
-    WriteOutcome, XmpChange, XmpError, read,
+    BackupStore, BackupUsage, Flag, Label, LabelNames, MAX_XMP_BYTES, Rating, Replaced, SettingsBlock,
+    SettingsExpected, SettingsState, SidecarError, SidecarWriter, ToneSettings, WriteOutcome, XmpChange, XmpError,
+    XmpMetadata, read, settings_state,
 };
 use pr_core::settings::metadata_settings::{MIN_BACKUP_CAP_BYTES, MetadataSettings, MetadataSettingsFile};
 use pr_core::time::DateTimeUtc;
@@ -990,4 +991,136 @@ fn backups_of_another_process_are_seen_after_64_saves() {
     assert!(!listed.rig.disk.file_exists(Path::new(&foreign)));
     assert_eq!(listed.rig.backups("xmp").len(), 65);
     assert_eq!(listed.listings(), 2);
+}
+
+// Failures of the develop-settings write (`write_settings`), which goes the same way as a rating but has its own checks.
+
+fn settings_block() -> SettingsBlock {
+    SettingsBlock::of(&ToneSettings {
+        exposure: 50,
+        ..ToneSettings::default()
+    })
+    .expect("something to write")
+}
+
+fn write_settings(writer: &SidecarWriter) -> Result<WriteOutcome, SidecarError> {
+    writer
+        .write_settings(
+            Path::new(IMAGE),
+            Path::new(SIDECAR),
+            Some(&settings_block()),
+            SettingsExpected::Anything,
+            &LabelNames::default(),
+            &XmpMetadata::default(),
+        )
+        .map(|write| write.outcome)
+}
+
+/// A sidecar with a rating and no develop settings: ones of another program would be refused.
+fn rated_document(stars_of_other: u8) -> Vec<u8> {
+    let rig = Rig::new();
+    rig.write(stars(stars_of_other)).expect("rated");
+    rig.sidecar().expect("sidecar")
+}
+
+/// Another program saves a two-star sidecar just before the check of each of the first `times` attempts.
+fn rated_before_check(rig: &Rig, times: usize) -> Arc<HookFileSystem> {
+    let hooks = Arc::new(HookFileSystem::new(rig.disk.clone()));
+    let disk = rig.disk.clone();
+    let reads = AtomicUsize::new(0);
+    let other = rated_document(2);
+    hooks.set_open_read_hook(Some(Arc::new(move |path: &Path| {
+        if path == Path::new(SIDECAR) {
+            let n = reads.fetch_add(1, Ordering::SeqCst) + 1;
+            // Reads come in pairs (first read, check): the check of attempt k is read 2k. Each save differs.
+            if n % 2 == 0 && n / 2 <= times {
+                let mut bytes = other.clone();
+                bytes.extend(std::iter::repeat_n(b'\n', n));
+                disk.add_file(SIDECAR, &bytes);
+            }
+        }
+        None
+    })));
+    hooks
+}
+
+fn has_our_settings(bytes: &[u8]) -> bool {
+    settings_state(bytes) == Ok(SettingsState::Ours(settings_block()))
+}
+
+#[test]
+fn settings_never_go_into_a_read_only_sidecar() {
+    let old = rated_document(1);
+    let rig = Rig::with_sidecar(&old);
+    rig.replacer.read_only.store(true, Ordering::SeqCst);
+
+    let result = write_settings(&rig.writer());
+
+    assert!(matches!(result, Err(SidecarError::ReadOnly)), "{result:?}");
+    assert_eq!(rig.sidecar().unwrap(), old);
+    assert_eq!(rig.photo_files(), both());
+    assert_eq!(rig.backup_contents(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn settings_are_written_over_a_change_made_between_the_read_and_the_swap() {
+    let rig = Rig::with_sidecar(&rated_document(1));
+    let hooks = rated_before_check(&rig, 1);
+
+    let result = write_settings(&rig.writer_on(hooks, MIN_BACKUP_CAP_BYTES));
+
+    assert!(matches!(result, Ok(WriteOutcome::Updated)), "{result:?}");
+    let now = rig.sidecar().unwrap();
+    assert!(has_our_settings(&now));
+    // The other program's rating, not the one first read.
+    assert_eq!(rating(&now), 2);
+    assert_eq!(rig.photo_files(), both());
+}
+
+#[test]
+fn settings_leave_a_sidecar_that_keeps_changing_alone() {
+    let rig = Rig::with_sidecar(&rated_document(1));
+    let hooks = rated_before_check(&rig, 9);
+
+    let result = write_settings(&rig.writer_on(hooks, MIN_BACKUP_CAP_BYTES));
+
+    assert!(matches!(result, Err(SidecarError::Changed)), "{result:?}");
+    assert!(!has_our_settings(&rig.sidecar().unwrap()));
+    assert_eq!(rig.photo_files(), both());
+}
+
+#[test]
+fn settings_on_a_full_disk_change_nothing_and_leave_no_temp_file() {
+    let old = rated_document(1);
+    for existing in [true, false] {
+        let rig = if existing { Rig::with_sidecar(&old) } else { Rig::new() };
+        let faults = Arc::new(HookFileSystem::new(rig.disk.clone()));
+        faults.set_open_append_hook(Some(Arc::new(|path: &Path| {
+            (!path.starts_with(BACKUPS)).then(|| io::Error::from(io::ErrorKind::StorageFull))
+        })));
+
+        let result = write_settings(&rig.writer_on(faults, MIN_BACKUP_CAP_BYTES));
+
+        assert!(
+            matches!(&result, Err(SidecarError::Io(error)) if error.kind() == io::ErrorKind::StorageFull),
+            "{existing}: {result:?}"
+        );
+        assert_eq!(rig.sidecar(), existing.then(|| old.clone()));
+        assert!(rig.photo_files().iter().all(|name| name == "a.cr3" || name == "a.xmp"));
+    }
+}
+
+#[test]
+fn settings_whose_swap_fails_keep_the_old_file_and_no_temp_file() {
+    let old = rated_document(1);
+    for failure in [Failure::Untouched, Failure::Renamed] {
+        let rig = Rig::with_sidecar(&old);
+        *rig.replacer.failure.lock().unwrap() = failure;
+
+        let result = write_settings(&rig.writer());
+
+        assert!(matches!(result, Err(SidecarError::Io(_))), "{result:?}");
+        assert_eq!(rig.sidecar().unwrap(), old);
+        assert_eq!(rig.photo_files(), both());
+    }
 }

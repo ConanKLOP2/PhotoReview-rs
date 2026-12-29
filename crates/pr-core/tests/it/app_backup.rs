@@ -469,6 +469,8 @@ struct Sweeping {
     cancel_on_write: Option<CancelToken>,
     /// A file whose reads fail, and one whose write fails.
     broken: PathBuf,
+    /// Someone else's file: put there as the folder that holds it is made. `<folder>/<name>` of a backup.
+    planted: PathBuf,
 }
 
 impl FileSystem for Sweeping {
@@ -526,7 +528,14 @@ impl FileSystem for Sweeping {
         PhysicalFileSystem.enumerate_directories(directory)
     }
     fn create_directory(&self, path: &Path) -> io::Result<()> {
-        PhysicalFileSystem.create_directory(path)
+        PhysicalFileSystem.create_directory(path)?;
+        if let (Some(folder), Some(name)) = (self.planted.parent(), self.planted.file_name())
+            && !folder.as_os_str().is_empty()
+            && path.ends_with(folder)
+        {
+            fs::write(path.join(name), b"theirs")?;
+        }
+        Ok(())
     }
 }
 
@@ -545,6 +554,7 @@ fn files_swept_between_their_copy_and_the_write_of_the_edits_are_put_back() {
         watched_reads: AtomicUsize::new(0),
         cancel_on_write: None,
         broken: PathBuf::new(),
+        planted: PathBuf::new(),
     });
     let file_system: Arc<dyn FileSystem> = sweeping.clone();
     // With a file here, the dry run reads it once and the change a second time.
@@ -573,6 +583,7 @@ fn the_backup_is_not_read_again_under_the_lock_for_files_that_are_there() {
         watched_reads: AtomicUsize::new(0),
         cancel_on_write: None,
         broken: PathBuf::new(),
+        planted: PathBuf::new(),
     });
     let file_system: Arc<dyn FileSystem> = counting.clone();
     let planned = plan(&disk(), &b.paths, &folder, None).expect("plan");
@@ -747,6 +758,7 @@ fn a_cancelled_export_leaves_no_folder_of_its_own() {
         watched_reads: AtomicUsize::new(0),
         cancel_on_write: Some(cancel.clone()),
         broken: PathBuf::new(),
+        planted: PathBuf::new(),
     });
 
     let result = export_cancellable(&cancelling, &a.paths, &chosen, now(), &cancel);
@@ -757,6 +769,45 @@ fn a_cancelled_export_leaves_no_folder_of_its_own() {
         .map(|entry| entry.expect("entry").file_name())
         .collect();
     assert_eq!(left, ["theirs.txt"]);
+}
+
+#[test]
+fn an_export_never_changes_or_removes_a_file_it_did_not_make() {
+    let root = TempRoot::new("backup");
+    let a = Profile::new(&root, "a");
+    let key = a.fill();
+    let patch = a.locals().get_with(&a.blobs(), key).expect("locals").removals[0].patch;
+
+    for (folder, name) in [
+        ("edit-blobs", format!("{}.blob", patch.to_hex())),
+        ("edit-locals", format!("{}.json", key.to_hex())),
+    ] {
+        let chosen = root.path().join(format!("to-{folder}"));
+        let planted: Arc<dyn FileSystem> = Arc::new(Sweeping {
+            edits: PathBuf::new(),
+            doomed: Vec::new(),
+            reads: AtomicUsize::new(0),
+            watched: PathBuf::new(),
+            watched_reads: AtomicUsize::new(0),
+            cancel_on_write: None,
+            broken: PathBuf::new(),
+            planted: Path::new(folder).join(&name),
+        });
+
+        let result = export(&planted, &a.paths, &chosen, now());
+
+        assert!(
+            matches!(&result, Err(BackupError::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists),
+            "{folder}: {result:?}"
+        );
+        let backup = fs::read_dir(&chosen)
+            .expect("chosen")
+            .next()
+            .expect("kept")
+            .expect("entry");
+        let theirs = fs::read(backup.path().join(folder).join(&name)).expect("theirs");
+        assert_eq!(theirs, b"theirs", "{folder}");
+    }
 }
 
 #[test]
@@ -779,6 +830,7 @@ fn an_export_that_fails_leaves_no_folder_of_its_own() {
             watched_reads: AtomicUsize::new(0),
             cancel_on_write: None,
             broken: broken.clone(),
+            planted: PathBuf::new(),
         });
 
         let result = export(&failing, &a.paths, &chosen, now());

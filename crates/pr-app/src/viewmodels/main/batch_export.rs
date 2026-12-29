@@ -4,12 +4,11 @@
 //! other. The file gate is not held, so photos can be browsed and filed meanwhile; one that changed or left is reported.
 //! Esc, a window close and another folder stop it; what was exported stays.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use pr_core::abstractions::FileStat;
-use pr_core::edit::export_name::with_sequence;
 use pr_core::file_actions::batch::BatchStop;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
@@ -35,6 +34,15 @@ struct Item {
     source: String,
     /// `None` until the files were looked at, or not found then.
     seen: Option<FileStat>,
+    /// What `{n}` stands for, set when the question is answered.
+    number: usize,
+}
+
+/// The photos an export of the selection did not write, with their `{n}`: a retry keeps it. Of one folder load.
+pub(super) struct RetryNumbers {
+    epoch: i64,
+    /// By the key of the listed path.
+    numbers: HashMap<String, usize>,
 }
 
 /// An export of the selection from the key to its report.
@@ -104,6 +112,7 @@ impl MainViewModel {
                     entry: entry.clone(),
                     source: shown.clone().filter(|_| is_current).unwrap_or_else(|| entry.clone()),
                     seen: None,
+                    number: 0,
                 }
             })
             .collect();
@@ -150,6 +159,18 @@ impl MainViewModel {
             }),
         );
         self.show_export_progress()
+    }
+
+    /// `{n}` of an export of the current photo alone: the one it had in the run that left it, else 1.
+    pub(super) fn retry_number(&self) -> usize {
+        let current = self.catalog.current().map(|entry| ignore_case_key(entry.path()));
+        self.export
+            .retry
+            .as_ref()
+            .filter(|retry| retry.epoch == self.folder_load_epoch)
+            .zip(current)
+            .and_then(|(retry, key)| retry.numbers.get(&key).copied())
+            .unwrap_or(1)
     }
 
     /// Something is under way that an export of the selection must not overtake.
@@ -254,8 +275,19 @@ impl MainViewModel {
         {
             return self.refuse_changed_export();
         }
+        // A retry: every photo is one the last run left. Else the numbering starts anew.
+        let retry = self.export.retry.take().filter(|retry| retry.epoch == epoch);
         if let Some(run) = self.export.batch.as_mut() {
             run.confirmed = true;
+            let kept: Option<Vec<usize>> = retry.and_then(|retry| {
+                run.items
+                    .iter()
+                    .map(|item| retry.numbers.get(&ignore_case_key(&item.entry)).copied())
+                    .collect()
+            });
+            for (place, item) in run.items.iter_mut().enumerate() {
+                item.number = kept.as_ref().map_or(place + 1, |kept| kept[place]);
+            }
         }
         self.stacks_action_done(self.stacks_left(&selected));
         // An export has no Undo, and it takes its own place in the order of Ctrl+Z.
@@ -281,12 +313,8 @@ impl MainViewModel {
         let exporter = Arc::clone(&run.exporter);
         let source = item.source.clone();
         let planned = item.seen.map(|seen| (Arc::clone(&self.file_system), seen));
-        let (mut options, cancel) = (run.options.clone(), run.cancel.clone());
-        // `{n}` is the place of the photo in this run.
-        if let Some(pattern) = &mut options.target.name_pattern {
-            *pattern = with_sequence(pattern, run.ran + 1);
-        }
-        self.start_export_job(exporter, source, ChosenOptions::Known(options), cancel, planned);
+        let (number, options, cancel) = (item.number, run.options.clone(), run.cancel.clone());
+        self.start_export_job(exporter, source, number, ChosenOptions::Known(options), cancel, planned);
         self.show_export_progress()
     }
 
@@ -366,6 +394,16 @@ impl MainViewModel {
             .chain(run.items.iter().skip(run.ran).map(|item| &item.entry))
             .map(|entry| ignore_case_key(entry))
             .collect();
+        let numbers: HashMap<String, usize> = run
+            .items
+            .iter()
+            .map(|item| (ignore_case_key(&item.entry), item.number))
+            .filter(|(key, _)| left.contains(key))
+            .collect();
+        self.export.retry = (!numbers.is_empty()).then_some(RetryNumbers {
+            epoch: run.epoch,
+            numbers,
+        });
         let mut result = ChangeSet::default();
         if left.len() >= 2
             && left.len() < run.selected.len()
