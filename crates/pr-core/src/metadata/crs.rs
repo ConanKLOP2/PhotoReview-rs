@@ -5,7 +5,9 @@
 //! mark in an own namespace holds a digest of every setting. Anything else is another program's and is never touched.
 //! The settings go into an `rdf:Description` of their own, so that removing them gives the old bytes back.
 
-use roxmltree::{Document, Node};
+use std::collections::HashSet;
+
+use roxmltree::{Document, Node, NodeId};
 
 use crate::edit::recipe::{
     CURVE_UNIT, Calibration, ColorMix, Curves, Detail, EditRecipe, GRAIN_ROUGHNESS_DEFAULT, GRAIN_SIZE_DEFAULT,
@@ -546,14 +548,17 @@ fn state_of<'a, 'input>(document: &'a Document<'input>, descriptions: &[Node<'a,
     let mut values: Vec<(String, String)> = Vec::new();
     let mut curves: [Option<Vec<String>>; 4] = Default::default();
     let mut masks: [Option<Vec<Correction>>; 2] = Default::default();
-    // The mask elements read as a whole: what is inside them is not looked at again.
-    let mut read: Vec<Node<'a, 'input>> = Vec::new();
     let mut marks: Vec<&str> = Vec::new();
-    for node in document.descendants().filter(Node::is_element) {
-        if node.ancestors().skip(1).any(|ancestor| read.contains(&ancestor)) {
+    // Sets and a stack of its own, not `ancestors` and `contains`: those are quadratic on a large or deep document.
+    let tops: HashSet<NodeId> = descriptions.iter().map(Node::id).collect();
+    // In document order. A mask element read as a whole does not put its children here.
+    let mut open = vec![document.root()];
+    while let Some(node) = open.pop() {
+        if !node.is_element() {
+            open.extend(node.children().rev());
             continue;
         }
-        let top = descriptions.contains(&node);
+        let top = tops.contains(&node.id());
         for attribute in node.attributes() {
             if is_setting(attribute.namespace()) {
                 if !top || attribute.namespace() != Some(NS_SETTINGS) {
@@ -565,7 +570,7 @@ fn state_of<'a, 'input>(document: &'a Document<'input>, descriptions: &[Node<'a,
             }
         }
         if is_setting(node.tag_name().namespace()) {
-            let parented = node.parent().is_some_and(|parent| descriptions.contains(&parent));
+            let parented = node.parent().is_some_and(|parent| tops.contains(&parent.id()));
             let kind = MASKS
                 .iter()
                 .position(|name| parented && node.has_tag_name((NS_SETTINGS, *name)));
@@ -576,7 +581,6 @@ fn state_of<'a, 'input>(document: &'a Document<'input>, descriptions: &[Node<'a,
                     Some(found) if slot.is_none() => *slot = Some(found),
                     _ => return SettingsState::Foreign,
                 }
-                read.push(node);
                 continue;
             }
             // A second element of one name finds its slot taken.
@@ -591,6 +595,7 @@ fn state_of<'a, 'input>(document: &'a Document<'input>, descriptions: &[Node<'a,
                 _ => return SettingsState::Foreign,
             }
         }
+        open.extend(node.children().rev());
     }
     if values.is_empty() && curves.iter().all(Option::is_none) && masks.iter().all(Option::is_none) {
         return SettingsState::Absent;

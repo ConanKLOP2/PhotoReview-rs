@@ -390,6 +390,9 @@ fn offsets_stay_right(jpeg: &[u8], layout: &Layout) -> bool {
 
 /// The most image file directories looked at in one Exif block.
 const MAX_IFDS: usize = 16;
+/// The most numbers read from the tags that say where something else is, over all directories. Entries may share one
+/// table, so the size of the block does not bound this; tables that do not overlap hold half as many at most.
+const MAX_OFFSET_VALUES: usize = 65_536;
 
 /// `Some` when the TIFF structure `tiff` holds no maker note and every value and image it points to lies inside it.
 /// Anything not understood is `None`.
@@ -418,6 +421,7 @@ fn self_contained(tiff: &[u8]) -> Option<()> {
     };
     let mut waiting = vec![long(4)?];
     let mut seen = Vec::new();
+    let mut values = 0_usize;
     while let Some(ifd) = waiting.pop() {
         if seen.contains(&ifd) {
             continue;
@@ -456,6 +460,7 @@ fn self_contained(tiff: &[u8]) -> Option<()> {
                 tag,
                 0x0111 | 0x0117 | 0x014A | 0x0201 | 0x0202 | 0x8769 | 0x8825 | 0xA005
             ) {
+                values = values.checked_add(count).filter(|total| *total <= MAX_OFFSET_VALUES)?;
                 for index in 0..count {
                     let number = match width {
                         2 => usize::from(short(data.checked_add(index * 2)?)?),

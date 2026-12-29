@@ -772,3 +772,40 @@ fn the_log_of_an_import_counts_and_names_no_file() {
         assert!(lines.iter().all(|line| !line.contains(name)), "{name}: {lines:?}");
     }
 }
+
+#[test]
+fn a_photo_that_fails_holds_back_its_sidecars() {
+    let disk = card(&[
+        (r"C:\card\a.jpg", "a"),
+        (r"C:\card\a.xmp", "look"),
+        (r"C:\card\b.jpg", "b"),
+        (r"C:\card\b.xmp", "other"),
+    ]);
+    disk.fail(FsOp::Copy, r"C:\card\a.jpg", io::ErrorKind::StorageFull);
+    let tally = import(&plain_host(&disk), &flat());
+    assert_eq!(content(&disk, r"C:\library\a.xmp"), None);
+    assert_eq!(content(&disk, r"C:\library\b.xmp").as_deref(), Some("other"));
+    assert_eq!(tally.copied, 2);
+    assert_eq!(tally.failed.len(), 2);
+    assert_eq!(tally.failed[1].0, r"C:\card\a.xmp");
+}
+
+#[test]
+fn a_sidecar_of_a_duplicate_of_a_failed_photo_is_held_back() {
+    let disk = card(&[
+        (r"C:\card\1\a.jpg", "a"),
+        (r"C:\card\2\a.jpg", "a"),
+        (r"C:\card\2\a.xmp", "look"),
+    ]);
+    disk.fail(FsOp::Copy, r"C:\card\1\a.jpg", io::ErrorKind::Other);
+    let tally = import(&plain_host(&disk), &flat());
+    assert_eq!(content(&disk, r"C:\library\a.xmp"), None);
+    assert!(
+        tally
+            .failed
+            .contains(&(r"C:\card\2\a.xmp".to_owned(), ImportFailure::PhotoFailed)),
+        "{:?}",
+        tally.failed
+    );
+    assert!(texts::report("vi", &tally, true).contains("không chép vì ảnh đi cùng chưa chép được"));
+}

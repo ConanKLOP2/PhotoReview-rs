@@ -59,11 +59,41 @@ pub(super) fn read_up_to(file_system: &dyn FileSystem, path: &Path, max: usize) 
     read_limited_to(stream, max).map(Some)
 }
 
-/// `<path>.<32 hex>.<extension>`: a new name in the same folder.
+/// The longest file name NTFS takes, in UTF-16 units.
+const MAX_NAME_UNITS: usize = 255;
+
+/// `<path>.<32 hex>.<extension>`: a new name in the same folder. A name too long for that suffix is cut before its
+/// last two extensions (`.jpg.xmp`, which say what a kept file holds); the 32 hex keep it unique.
 pub(super) fn side_path(path: &Path, extension: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(".{}.{extension}", new_guid_n()));
-    PathBuf::from(name)
+    let suffix = format!(".{}.{extension}", new_guid_n());
+    let units = |text: &str| text.encode_utf16().count();
+    let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    let room = MAX_NAME_UNITS.saturating_sub(suffix.len());
+    if units(&name) <= room {
+        let mut whole = path.as_os_str().to_owned();
+        whole.push(suffix);
+        return PathBuf::from(whole);
+    }
+    let start = name
+        .rmatch_indices('.')
+        .take(2)
+        .map(|(at, _)| at)
+        .filter(|&at| at > 0 && units(&name[at..]) < room / 2)
+        .last()
+        .unwrap_or(name.len());
+    let (stem, rest) = name.split_at(start);
+    let mut left = room.saturating_sub(units(rest));
+    let mut short: String = stem
+        .chars()
+        .take_while(|c| {
+            let fits = c.len_utf16() <= left;
+            left = left.saturating_sub(c.len_utf16());
+            fits
+        })
+        .collect();
+    short.push_str(rest);
+    short.push_str(&suffix);
+    path.with_file_name(short)
 }
 
 /// Delete a file this module created; one retry, then it is left behind.
@@ -244,5 +274,31 @@ impl BackupStore {
             total = total.saturating_sub(length(&stat));
         }
         Ok(total)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pr_test_support::TempRoot;
+
+    #[test]
+    fn side_path_of_a_name_at_the_limit_can_be_created() {
+        let root = TempRoot::new("side");
+        // 251 UTF-16 units, a surrogate pair among them: valid on NTFS, with no room for a suffix.
+        let name = format!("{}\u{1F4F7}{}.jpg.xmp", "a".repeat(120), "b".repeat(121));
+        assert_eq!(name.encode_utf16().count(), 251);
+        let target = root.path().join(&name);
+        std::fs::write(&target, b"x").expect("the name itself is valid");
+
+        let (first, second) = (side_path(&target, "tmp"), side_path(&target, "old"));
+
+        for side in [&first, &second] {
+            std::fs::write(side, b"y").expect("side file");
+            assert_eq!(side.parent(), target.parent());
+        }
+        // The extensions of the target stay: a kept JPEG is recognised by them.
+        assert!(first.to_string_lossy().contains(".xmp."), "{first:?}");
+        assert_ne!(side_path(&target, "tmp"), first);
     }
 }
