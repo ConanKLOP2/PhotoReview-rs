@@ -4,6 +4,8 @@ Accepted records: `D59-decode-error-inner-hresult.md`, `D60-raw-orientation-test
 
 Added 2026-12-28: [`ADR-D-2026-12-28-dng-and-hdr.md`](ADR-D-2026-12-28-dng-and-hdr.md) (proposed, acted on; P-613, P-614; PARITY rows `D-dng-export`, `D-hdr-jpeg`, `D-hdr-merge`). The other choices of that round are rows P-605..P-622 without a record of their own.
 
+Added 2026-12-30: [`ADR-D-2026-12-30-journal-false-bom.md`](ADR-D-2026-12-30-journal-false-bom.md) (proposed, acted on; P-649; PARITY row `D-journal-false-bom`).
+
 ## Drafts for the "Different" rows of `PARITY-CLOSEOUT` (DOC-ADR-DRAFTS, status Proposed, not yet reviewed)
 
 | PARITY row | Draft or existing record |

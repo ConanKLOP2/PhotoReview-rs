@@ -417,3 +417,35 @@ fn input_cut_at_every_position_never_panics() {
         }
     }
 }
+
+// The parser must not recurse per element: a sidecar is another program's file and may nest as deep
+// as the node limit allows. A small stack makes a recursion overflow instead of passing by chance.
+#[test]
+fn very_deeply_nested_xmp_is_read_and_patched_without_exhausting_the_stack() {
+    let nested = |depth: usize| {
+        wrap(&format!(
+            "<rdf:Description {XMP} xmp:Rating=\"2\">{}x{}</rdf:Description>",
+            "<a>".repeat(depth),
+            "</a>".repeat(depth)
+        ))
+    };
+    let run = move || {
+        let text = nested(150_000);
+        assert_eq!(read_ok(&text).rating, Rating::new(2));
+        let changed = patched(&text, &stars(5));
+        assert_eq!(changed, text.replace("xmp:Rating=\"2\"", "xmp:Rating=\"5\""));
+
+        let beyond = nested(250_000);
+        assert_eq!(read(beyond.as_bytes(), &names()), Err(XmpError::TooComplex));
+        assert_eq!(
+            patch(beyond.as_bytes(), &stars(5), &names(), DATE),
+            Err(XmpError::TooComplex)
+        );
+    };
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(run)
+        .expect("thread")
+        .join()
+        .expect("nested XMP");
+}
