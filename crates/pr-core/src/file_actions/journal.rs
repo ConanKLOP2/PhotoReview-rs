@@ -554,7 +554,9 @@ impl OperationJournal {
     /// C# `ReadEntries(handle)`: under the gate; missing file -> `Ok(())` with no call; otherwise
     /// `open_read_shared(path, 64 KiB)`, read every byte once, split as [`decode_stream_reader_lines`] does (borrowing the
     /// lines from those bytes when they are UTF-8) and call `handle`
-    /// for every line `journal_line::try_parse` accepts, in file order. Open/read errors are returned. `handle` runs while
+    /// for every line `journal_line::try_parse` accepts, in file order. Rust only: when a UTF-16/32 byte-order mark
+    /// yields no accepted line at all, the bytes are read again as UTF-8 (the two first bytes of a UTF-8 journal were
+    /// damaged). Open/read errors are returned. `handle` runs while
     /// the gate is held (it may call back into this journal on the same thread: the gate is reentrant).
     /// Also `ReconcileJournal::read_entries`.
     pub fn read_entries(&self, handle: &mut dyn FnMut(JournalEntry)) -> io::Result<()> {
@@ -573,9 +575,21 @@ impl OperationJournal {
             let mut stream = self.fs.open_read_shared(&self.path, READ_BUFFER_SIZE)?;
             read_to_end(stream.as_mut())?
         };
-        for line in stream_reader_lines(&decode_journal_text(&bytes)) {
-            if let Some(entry) = journal_line::try_parse(line) {
-                handle(line, entry);
+        let mut accepted = false;
+        let mut accept = |text: &str| {
+            for line in stream_reader_lines(text) {
+                if let Some(entry) = journal_line::try_parse(line) {
+                    accepted = true;
+                    handle(line, entry);
+                }
+            }
+        };
+        accept(&decode_journal_text(&bytes));
+        if !accepted && has_wide_byte_order_mark(&bytes) {
+            for line in stream_reader_lines(&String::from_utf8_lossy(&bytes)) {
+                if let Some(entry) = journal_line::try_parse(line) {
+                    handle(line, entry);
+                }
             }
         }
         Ok(())
@@ -977,6 +991,14 @@ pub fn decode_journal_text(bytes: &[u8]) -> Cow<'_, str> {
         Some(0x00 | 0xEF | 0xFE | 0xFF) => Cow::Owned(decode_text_like_dotnet(bytes)),
         _ => String::from_utf8_lossy(bytes),
     }
+}
+
+/// Whether [`decode_journal_text`] takes `bytes` for UTF-16 or UTF-32.
+fn has_wide_byte_order_mark(bytes: &[u8]) -> bool {
+    matches!(
+        bytes,
+        [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] | [0x00, 0x00, 0xFE, 0xFF, ..]
+    )
 }
 
 /// Rule 3 of [`decode_stream_reader_lines`], as slices of `text`. Public for the test that pins the borrow.
