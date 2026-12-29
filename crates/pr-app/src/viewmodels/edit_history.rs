@@ -5,6 +5,7 @@
 //! is not the one asked about did not lead to what is on screen (another window, a replaced file), so it ends.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -13,6 +14,12 @@ use pr_core::text::ignore_case_key;
 
 /// Edit steps kept of one photo.
 pub const EDIT_HISTORY_LIMIT: usize = 100;
+
+/// A number no timeline had before, never 0.
+fn next_revision() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+}
 
 #[derive(Debug)]
 struct Timeline {
@@ -24,6 +31,8 @@ struct Timeline {
     at: usize,
     /// The wheel made the newest step, on this spot: its next notch changes that step instead of adding one.
     notched: Option<usize>,
+    /// Changes whenever the photo, the states or `at` do, and is unique among all timelines.
+    revision: u64,
 }
 
 impl Timeline {
@@ -35,6 +44,7 @@ impl Timeline {
         let recipe = self.states.get(state)?.clone();
         self.at = state;
         self.notched = None;
+        self.revision = next_revision();
         Some(recipe)
     }
 }
@@ -58,6 +68,7 @@ impl EditHistory {
             states: vec![before.clone()],
             at: 0,
             notched: None,
+            revision: 0,
         });
         if !entry.leads_to(of, &before) {
             entry.of = of;
@@ -71,6 +82,7 @@ impl EditHistory {
         }
         entry.at = entry.states.len() - 1;
         entry.notched = None;
+        entry.revision = next_revision();
     }
 
     /// As [`Self::push`] for a wheel notch on `spot`: notches that follow each other are one step, which goes when they
@@ -89,6 +101,7 @@ impl EditHistory {
             } else if let Some(newest) = entry.states.get_mut(entry.at) {
                 *newest = after;
             }
+            entry.revision = next_revision();
             return;
         }
         self.push(photo, of, before, after);
@@ -107,6 +120,7 @@ impl EditHistory {
         }
         for state in entry.states.iter_mut().filter(|state| state.raw.needs_camera_match()) {
             state.raw.base_exposure = Some(found);
+            entry.revision = next_revision();
         }
     }
 
@@ -157,6 +171,15 @@ impl EditHistory {
             .then_some((entry.states.as_slice(), entry.at))
     }
 
+    /// Tells apart what [`Self::view`] would answer, without copying a state: 0 for `None`.
+    #[must_use]
+    pub fn stamp(&self, photo: &str, of: Fingerprint, current: &EditRecipe) -> u64 {
+        self.photos
+            .get(&ignore_case_key(photo))
+            .filter(|entry| entry.leads_to(of, current))
+            .map_or(0, |entry| entry.revision)
+    }
+
     /// Drops the steps of `photo`.
     pub fn forget(&mut self, photo: &str) {
         self.photos.remove(&ignore_case_key(photo));
@@ -178,6 +201,7 @@ impl EditHistory {
         for mut entry in moved {
             if let Some(renamed) = renames.get(&entry.photo) {
                 entry.photo.clone_from(renamed);
+                entry.revision = next_revision();
             }
             self.photos.insert(ignore_case_key(&entry.photo), entry);
         }

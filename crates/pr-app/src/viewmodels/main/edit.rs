@@ -2439,6 +2439,18 @@ impl MainViewModel {
         self.edit.history.view(&session.photo, handle.fingerprint, current)
     }
 
+    /// Changes whenever [`Self::edit_history`] does; 0 while it answers `None`.
+    pub(super) fn edit_history_stamp(&self) -> u64 {
+        let Some(session) = self.edit.session.as_ref() else {
+            return 0;
+        };
+        let Some(handle) = session.handle.as_ref() else {
+            return 0;
+        };
+        let current = session.drag.as_ref().map_or(&handle.recipe, |drag| &drag.start);
+        self.edit.history.stamp(&session.photo, handle.fingerprint, current)
+    }
+
     /// Brings back the step the last undo or jump left (Ctrl+Y in Develop). Like [`Self::edit_undo`] it changes edits
     /// only. A drag open at the time becomes a step of its own first, so nothing is left to redo after a changed one.
     pub fn edit_redo(&mut self) -> ChangeSet {

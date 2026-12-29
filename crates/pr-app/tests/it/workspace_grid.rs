@@ -533,3 +533,41 @@ fn the_loader_gets_each_photo_once_and_the_cells_of_the_grid_first() {
     assert_eq!(names(&visible), ["a", "b", "c"]);
     assert_eq!(names(&ahead), ["d", "e"]);
 }
+
+#[test]
+fn arrived_thumbnails_read_only_the_panels_with_cells() {
+    let rig = Rig::new(20);
+    let info = rig.env.vm.workspace_frame_info();
+    let layout = compute(
+        SizeD {
+            width: 1400.0,
+            height: 900.0,
+        },
+        1.0,
+        &info.chrome,
+    );
+    let shell = ShellSnapshot {
+        grid_area: grid_area(&layout, false),
+        ..ShellSnapshot::default()
+    };
+    let visible = panels::visible(&info.chrome, &layout);
+    let mut cache = PanelCache::default();
+    cache.refresh(&rig.env.vm, &shell, &visible);
+    let before: Vec<u64> = visible.iter().map(|&kind| cache.reads(kind)).collect();
+
+    assert!(!cache.refresh_thumbnails(&rig.env.vm, &shell), "nothing arrived");
+
+    let read: Vec<PanelKind> = visible
+        .iter()
+        .zip(before)
+        .filter(|&(&kind, before)| cache.reads(kind) != before)
+        .map(|(&kind, _)| kind)
+        .collect();
+    let cells: Vec<PanelKind> = visible
+        .iter()
+        .copied()
+        .filter(|kind| matches!(kind, PanelKind::Grid | PanelKind::Filmstrip))
+        .collect();
+    assert!(cells.contains(&PanelKind::Grid));
+    assert_eq!(read, cells);
+}

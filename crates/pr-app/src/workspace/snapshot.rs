@@ -76,6 +76,12 @@ impl PanelCache {
         changed
     }
 
+    /// What arrived thumbnails change: the panels whose cells show them. Badges and stored edits come with change sets
+    /// of their own, which refresh every panel.
+    pub fn refresh_thumbnails(&mut self, vm: &MainViewModel, shell: &ShellSnapshot) -> bool {
+        self.refresh_only(vm, shell, &[PanelKind::Grid, PanelKind::Filmstrip])
+    }
+
     pub fn get(&self, kind: PanelKind) -> Option<&PanelSnapshot> {
         self.slots.get(&kind).map(|(_, snapshot)| snapshot)
     }

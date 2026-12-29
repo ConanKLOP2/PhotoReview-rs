@@ -11,6 +11,7 @@
 //!   folders without a library) is listed and never run.
 //! - A window close waits until nothing is left to write.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -539,7 +540,10 @@ impl MainViewModel {
             .collect();
         let needs_collections = queries.iter().flatten().any(|query| query.needs().collections);
         let collections = needs_collections.then(|| self.collections.index()).flatten();
-        let counts = self.count_matches(&queries, collections.as_ref(), COUNT_BUDGET);
+        // One list for the counts of the rows and of the result list; none when nothing is counted.
+        let counted = queries.iter().any(Option::is_some) || self.found_view().is_some();
+        let photos = counted.then(|| self.counted_photos()).flatten().unwrap_or_default();
+        let counts = self.count_matches(&photos, &queries, collections.as_ref(), COUNT_BUDGET);
         let shown = self.library_search();
         let found_name = self.found_search_name();
         let rows = self
@@ -579,13 +583,13 @@ impl MainViewModel {
             }),
             found: self.found_view().map(|view| FoundRow {
                 view: view.clone(),
-                changed: self.found_changed(),
+                changed: self.found_changed(&photos),
             }),
         })
     }
 
     /// Photos of the result list that its filter does not match any more, by the values in memory.
-    fn found_changed(&self) -> usize {
+    fn found_changed(&self, photos: &[(&CatalogEntry, Cow<'_, PhotoMeta>)]) -> usize {
         let Some(SearchEntry::Ready(search)) = self.found_search_name().and_then(|name| self.searches.entry(name))
         else {
             return 0;
@@ -595,8 +599,8 @@ impl MainViewModel {
             return 0;
         }
         let collections = needs.collections.then(|| self.collections.index()).flatten();
-        let matched = self.count_matches(&[Some(&search.query)], collections.as_ref(), COUNT_BUDGET);
-        let total = self.catalog.base_entry_refs().len();
+        let matched = self.count_matches(photos, &[Some(&search.query)], collections.as_ref(), COUNT_BUDGET);
+        let total = photos.len();
         matched
             .first()
             .copied()

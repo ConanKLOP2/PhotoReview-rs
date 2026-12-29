@@ -1025,9 +1025,37 @@ impl WorkspaceFeature {
 
     /// A frame after thumbnails arrived.
     fn thumbnail_frame(&self) {
-        if self.thumbs.frame().is_some() {
+        if self.thumbs.frame().is_some() && !self.refresh_thumbnail_cells() {
             self.schedule_refresh();
         }
+    }
+
+    /// Reads the panels with thumbnail cells only, and asks the loader again so that stored edits are drawn into the new
+    /// pictures. False when a full refresh is due instead: one that is asked for or running (the grid may not have
+    /// followed its photo yet), another window size, or a busy view model.
+    fn refresh_thumbnail_cells(&self) -> bool {
+        let Some(inner) = self.inner.upgrade() else {
+            return true;
+        };
+        let Some(info) = self.info.borrow().clone() else {
+            return true;
+        };
+        let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
+        if inner.is_disposed() || !self.need.borrow().is_idle() || self.refreshed_for.get() != (client, scale) {
+            return false;
+        }
+        let shell = self.shell_snapshot(&info, &compute(client, scale, &info.chrome));
+        let changed = {
+            let Ok(view_model) = inner.view_model().try_borrow() else {
+                return false;
+            };
+            self.cache.borrow_mut().refresh_thumbnails(&view_model, &shell)
+        };
+        self.want_thumbnails(&inner);
+        if changed {
+            self.window.invalidate();
+        }
+        true
     }
 
     /// Follows the view model: area, overlay and canvas. Does nothing and answers false when nothing the frame shows

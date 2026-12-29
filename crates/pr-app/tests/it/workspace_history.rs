@@ -622,17 +622,70 @@ fn a_refresh_with_an_unchanged_history_keeps_the_row_ids() {
     build(&cache);
     assert_eq!(known(&cache), [true; 3]);
 
-    // A drag step changes the sliders and nothing of the history.
+    // A drag step changes the sliders and nothing of the history, which is not read again.
     let (photo, epoch) = target(&env);
     env.vm.edit_drag(&photo, epoch, EditParam::Exposure, 50);
     assert!(cache.refresh(&env.vm, &shell, &visible));
-    assert_eq!(cache.reads(PanelKind::History), 2);
+    assert_eq!(cache.reads(PanelKind::History), 1);
     assert_eq!(known(&cache), [true; 3]);
 
     // The drag ends as a new step.
     env.vm.edit_drag_end();
     assert!(cache.refresh(&env.vm, &shell, &visible));
+    assert_eq!(cache.reads(PanelKind::History), 2);
     assert_eq!(known(&cache), [false; 4]);
+}
+
+#[test]
+fn every_change_of_the_history_is_read() {
+    let (mut env, _) = editing();
+    let visible = [PanelKind::History];
+    let shell = ShellSnapshot::default();
+    let mut cache = PanelCache::default();
+    type Step = fn(&mut MainEnv);
+    let steps: [Step; 10] = [
+        |env| {
+            env.vm.edit_adjust(1, false);
+        },
+        |env| {
+            env.vm.edit_adjust(1, false);
+        },
+        |env| {
+            env.vm.edit_undo();
+        },
+        |env| {
+            env.vm.edit_redo();
+        },
+        |env| jump(env, 0, toned(0)),
+        |env| {
+            env.vm.edit_adjust(-1, false);
+        },
+        |env| {
+            let (photo, epoch) = target(env);
+            env.vm.edit_reset_all(&photo, epoch);
+        },
+        |env| {
+            env.vm.toggle_edit_mode();
+            settle(env);
+        },
+        |env| {
+            env.vm.toggle_edit_mode();
+            settle(env);
+        },
+        |env| {
+            env.vm.next();
+            settle(env);
+        },
+    ];
+    for (case, step) in steps.into_iter().enumerate() {
+        step(&mut env);
+        cache.refresh(&env.vm, &shell, &visible);
+        assert_eq!(
+            cache.get(PanelKind::History),
+            Some(&PanelSnapshot::History(panel(&env))),
+            "case {case}"
+        );
+    }
 }
 
 #[test]
