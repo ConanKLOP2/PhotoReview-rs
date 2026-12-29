@@ -50,6 +50,7 @@
 //! ```
 
 use std::fmt::{self, Write as _};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -182,14 +183,14 @@ const TONE_KEYS: [&str; 13] = [
 ];
 
 /// A position on the upright source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Point {
     pub x: i32,
     pub y: i32,
 }
 
 /// One brush stroke.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Stroke {
     /// [`BRUSH_RADIUS_MIN`]`..=`[`BRUSH_RADIUS_MAX`].
     pub radius: i32,
@@ -202,7 +203,7 @@ pub struct Stroke {
     pub points: Vec<Point>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Shape {
     /// Full at `from`, nothing at `to`.
     Linear { from: Point, to: Point },
@@ -226,7 +227,7 @@ pub enum Shape {
 }
 
 /// What a mask picture shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PictureOrigin {
     Subject,
     Sky,
@@ -254,6 +255,21 @@ impl PartialEq for Picture {
 }
 
 impl Eq for Picture {}
+
+impl Hash for Picture {
+    /// What [`PartialEq`] compares: not the pixels.
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let Self {
+            key,
+            origin,
+            model,
+            version,
+            frame,
+            pixels: _,
+        } = self;
+        (key, origin, model, version, frame).hash(state);
+    }
+}
 
 impl fmt::Debug for Picture {
     /// Without the pixels: the text of a shape is hashed and logged.
@@ -326,13 +342,13 @@ impl fmt::Debug for Removal {
 }
 
 /// What narrows a mask by the photo itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Range {
     pub invert: bool,
     pub kind: RangeKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RangeKind {
     /// By brightness; all four are `0..=`[`RANGE_VALUE_MAX`].
     Luma {

@@ -9,13 +9,16 @@
 use std::fmt;
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use pr_core::sync::CancelToken;
+
+use crate::develop::render::for_each_band;
+use crate::pixel_memory::NativePixelMemory;
+
 /// Bytes per pixel of every layout (C# `BytesPerPixel`).
 pub const BYTES_PER_PIXEL: i32 = 4;
 
 /// Side of the square tile of the transposing copy (orientations 5 to 8): 32 x 32 pixels, 4 KB in and 4 KB out.
 const TRANSPOSE_TILE: usize = 32;
-
-use crate::pixel_memory::NativePixelMemory;
 
 /// Byte order of a pixel in memory: B, G, R, then X (Bgr32, unused) or A (Pbgra32). C# `PixelLayout`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -412,27 +415,32 @@ pub fn is_fully_opaque(px: &PixelBuffer) -> Result<bool, PixelBufferError> {
 }
 
 /// Orientations 2..=4: destination row `y` is source row `y` (2) or `height-1-y` (3, 4), mirrored per PIXEL (not per
-/// byte) for 2 and 3.
+/// byte) for 2 and 3. Big images are copied in bands of rows by several threads.
 fn copy_rows(src: &PixelBuffer, dst: &mut PixelBuffer, orientation: i32) {
     let stride = src.stride as usize;
     let height = src.height as usize;
+    let pixels = i64::from(src.width) * i64::from(src.height);
     let (Ok(source), Ok(target)) = (src.bytes(), dst.bytes_mut()) else {
         return;
     };
+    if stride == 0 {
+        return;
+    }
     let mirror_columns = orientation == 2 || orientation == 3;
     let flip_rows = orientation == 3 || orientation == 4;
-    for y in 0..height {
-        let src_y = if flip_rows { height - 1 - y } else { y };
-        let from = &source[src_y * stride..(src_y + 1) * stride];
-        let to = &mut target[y * stride..(y + 1) * stride];
-        if mirror_columns {
-            for (dst_pixel, src_pixel) in to.chunks_exact_mut(4).zip(from.chunks_exact(4).rev()) {
-                dst_pixel.copy_from_slice(src_pixel);
+    for_each_band(target, stride, pixels, &CancelToken::none(), |first_row, band| {
+        for (y, to) in (first_row..).zip(band.chunks_exact_mut(stride)) {
+            let src_y = if flip_rows { height - 1 - y } else { y };
+            let from = &source[src_y * stride..(src_y + 1) * stride];
+            if mirror_columns {
+                for (dst_pixel, src_pixel) in to.chunks_exact_mut(4).zip(from.chunks_exact(4).rev()) {
+                    dst_pixel.copy_from_slice(src_pixel);
+                }
+            } else {
+                to.copy_from_slice(from);
             }
-        } else {
-            to.copy_from_slice(from);
         }
-    }
+    });
 }
 
 /// Orientations 5..=8, tiled by [`TRANSPOSE_TILE`]. Destination `(x, y)` takes source pixel index
@@ -454,28 +462,36 @@ fn copy_transposed(src: &PixelBuffer, dst: &mut PixelBuffer, orientation: i32) {
         return;
     };
     let dst_width = src.height as usize; // H
-    let dst_height = src.width as usize; // W
-    let mut tile_y = 0;
-    while tile_y < dst_height {
-        let end_y = (tile_y + TRANSPOSE_TILE).min(dst_height);
-        let mut tile_x = 0;
-        while tile_x < dst_width {
-            let end_x = (tile_x + TRANSPOSE_TILE).min(dst_width);
-            for y in tile_y..end_y {
-                let row_base = if rows_descend {
-                    origin - y as i64
-                } else {
-                    origin + y as i64
-                };
-                for x in tile_x..end_x {
-                    let src_index = row_base + x as i64 * step_x;
-                    let from = src_index as usize * 4;
-                    let to = (y * dst_width + x) * 4;
-                    target[to..to + 4].copy_from_slice(&source[from..from + 4]);
-                }
-            }
-            tile_x = end_x;
-        }
-        tile_y = end_y;
+    let pixels = i64::from(src.width) * i64::from(src.height);
+    let stride = dst_width * 4;
+    if stride == 0 {
+        return;
     }
+    // Every destination row is written by one band only, so the bands are independent.
+    for_each_band(target, stride, pixels, &CancelToken::none(), |first_row, band| {
+        let end_row = first_row + band.len() / stride;
+        let mut tile_y = first_row;
+        while tile_y < end_row {
+            let end_y = (tile_y + TRANSPOSE_TILE).min(end_row);
+            let mut tile_x = 0;
+            while tile_x < dst_width {
+                let end_x = (tile_x + TRANSPOSE_TILE).min(dst_width);
+                for y in tile_y..end_y {
+                    let row_base = if rows_descend {
+                        origin - y as i64
+                    } else {
+                        origin + y as i64
+                    };
+                    for x in tile_x..end_x {
+                        let src_index = row_base + x as i64 * step_x;
+                        let from = src_index as usize * 4;
+                        let to = ((y - first_row) * dst_width + x) * 4;
+                        band[to..to + 4].copy_from_slice(&source[from..from + 4]);
+                    }
+                }
+                tile_x = end_x;
+            }
+            tile_y = end_y;
+        }
+    });
 }

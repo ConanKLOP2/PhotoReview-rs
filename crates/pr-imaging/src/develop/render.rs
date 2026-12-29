@@ -949,16 +949,20 @@ fn render_plan(
     };
     let src = own.as_ref().or(kept.as_deref()).unwrap_or(src);
     let painter = plan.painter(Some(&stages));
-    let mut rendered = if plan.keeps_reshaped(src) {
+    let kept = if plan.keeps_reshaped(src) {
         let key = ReshapeKey {
             buffer: src.id(),
             rect: plan.rect,
             shape: plan.shape,
             warp: plan.warp,
         };
-        let kept = plane_cache::reshaped(key, cancel, || {
+        plane_cache::reshaped(key, cancel, || {
             geometry::reshape(src, plan.rect, plan.shape, plan.warp, &|_, _, _, _| {}, cancel)
-        })?;
+        })?
+    } else {
+        None
+    };
+    let mut rendered = if let Some(kept) = kept {
         let mut copy = render_region(&kept, whole(&kept), None, cancel)?;
         if let Some(painter) = painter {
             paint_buffer(&mut copy, painter, plan.positions, cancel)?;
@@ -1649,24 +1653,26 @@ mod tests {
                 },
                 ..Look::default()
             };
-            // Renders with and without the cache; `made`: whether the picture had to be reshaped anew.
+            // Renders without the cache and three times with it; `made`: whether the shape is new, so that the second
+            // of those makes the picture it keeps.
             let check = |picture: &PixelBuffer, look: &Look, made: u64, step: &str| {
-                let before = cache.reshaped_made();
                 let plain = render_look(picture, look).expect("render").expect("edited");
-                let kept = lease
-                    .run(|| render_look(picture, look))
-                    .expect("render")
-                    .expect("edited");
-                assert_eq!((kept.width(), kept.height()), (plain.width(), plain.height()), "{step}");
-                assert!(
-                    kept.bytes().expect("bytes") == plain.bytes().expect("bytes"),
-                    "{layout:?} {step}"
-                );
-                assert_eq!(cache.reshaped_made() - before, made, "{layout:?} {step}");
+                for expected in [0, made, 0] {
+                    let before = cache.reshaped_made();
+                    let kept = lease
+                        .run(|| render_look(picture, look))
+                        .expect("render")
+                        .expect("edited");
+                    assert_eq!((kept.width(), kept.height()), (plain.width(), plain.height()), "{step}");
+                    assert!(
+                        kept.bytes().expect("bytes") == plain.bytes().expect("bytes"),
+                        "{layout:?} {step}"
+                    );
+                    assert_eq!(cache.reshaped_made() - before, expected, "{layout:?} {step}");
+                }
             };
 
             check(&picture, &look, 1, "first");
-            check(&picture, &look, 0, "again");
             look.tone.exposure = 60;
             check(&picture, &look, 0, "tone");
             look.develop.grain = Grain {
@@ -1712,6 +1718,7 @@ mod tests {
 
             cache.clear();
             let before = cache.reshaped_made();
+            drop(lease.run(|| render_look(&picture, &look)));
             drop(lease.run(|| render_look(&picture, &look)));
             assert_eq!(cache.reshaped_made(), before, "a cleared lease keeps nothing");
         }

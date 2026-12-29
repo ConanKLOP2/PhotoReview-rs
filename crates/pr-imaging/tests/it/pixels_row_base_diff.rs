@@ -52,3 +52,36 @@ fn new_row_base_equals_old_formula_for_every_orientation_and_size() {
         }
     }
 }
+
+/// Above the size at which the copy is split between threads; the odd sides leave partial bands and tiles.
+#[test]
+fn an_image_copied_by_several_threads_is_placed_as_by_one() {
+    let (w, h) = (1201, 907);
+    for orientation in 5..=8 {
+        check(orientation, w, h);
+    }
+    for orientation in 2..=4 {
+        let mut src = PixelBuffer::allocate(w, h, PixelLayout::Pbgra32).expect("allocate");
+        for y in 0..h {
+            let row = src.get_row_mut(y).expect("row");
+            for x in 0..w {
+                row[x as usize * 4..x as usize * 4 + 4].copy_from_slice(&((y * w + x) as u32).to_le_bytes());
+            }
+        }
+        let out = apply_orientation(src, orientation).expect("apply");
+        for y in 0..h {
+            let row = out.get_row(y).expect("dst row");
+            let from_y = if orientation == 2 { y } else { h - 1 - y };
+            for x in 0..w {
+                let from_x = if orientation == 4 { x } else { w - 1 - x };
+                let at = x as usize * 4;
+                let got = u32::from_le_bytes(row[at..at + 4].try_into().unwrap());
+                assert_eq!(
+                    got,
+                    (from_y * w + from_x) as u32,
+                    "orientation {orientation} at ({x},{y})"
+                );
+            }
+        }
+    }
+}
