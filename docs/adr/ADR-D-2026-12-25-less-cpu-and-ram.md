@@ -118,6 +118,30 @@ One Windows 11 PC, release builds of the develop code alone, a generated picture
 
 The whole app opens and rests as before: 1,000 photos with 20 steps took 66.4 s of CPU time before and 65.6 s after (one run each, both 6.1 GB, "Save CPU and RAM" off); four photos took 82 MB before and 84 MB after (mean of nine runs, 78 to 92 and 74 to 92 MB). At rest neither used CPU time worth naming.
 
+## Release measurement (2026-12-30)
+
+One Windows 10 PC (Ryzen 5 3600, 12 threads, 48 GB), release build of `7bd91a57`, default settings (WicDirect), window client 1484x861, warm Windows file cache, generated JPEGs, 3 runs each (min to max). Each run opens the first file, waits for 6 s of quiet and closes; there is no stepping. CPU time and bytes read cover the whole process. "Preload done" is process start to the last `PreloadItem` trace row.
+
+| Folder | Open | Peak working set | CPU time | Disk read | Preload done |
+|---|---|---|---|---|---|
+| 300 photos of 24 MP (2.06 GB) | first | 1.87 GB | 46.0 to 46.3 s | 2.06 GB | 5.5 to 5.6 s |
+| | second | 1.87 GB | 3.5 to 3.7 s | 0.11 GB | 0.64 to 0.67 s |
+| 3,000 photos of 900 x 600 | first | 6.15 GB | 27.8 to 28.1 s | 0.50 GB | 3.70 to 3.73 s |
+| | second | 6.15 GB | 27.8 to 28.1 s | 0.50 GB | 3.71 to 3.82 s |
+| 400 photos of 900 x 600 | first | 0.91 GB | 2.6 to 2.8 s | 0.07 GB | 0.54 to 0.57 s |
+| | second | 0.91 GB | 2.4 to 2.6 s | 0.07 GB | 0.54 to 0.57 s |
+
+The small photos are decoded again on the second open. The figures are not comparable with the tables above (other files, window and harness). The build just before #1301 (`ea1e7b3e~1`), alternated with this one in the same harness, gave the same CPU time and working set within about 1 s on the 24 MP and 3,000-photo folders.
+
+400 photos, span from the first to the last `PreloadItem` row, 5 alternating runs each, median (range). This is not the test behind the figures in the body of #1301, and "current" includes every later change too.
+
+| Source-bytes cache | Before #1301 | `7bd91a57` |
+|---|---|---|
+| On | 246 ms (239 to 253) | 225 ms (213 to 248) |
+| Off (default) | 270 ms (259 to 299) | 241 ms (233 to 263) |
+
+The ranges overlap. Not measured: stepping or a held key, time to the first picture, a cold file cache.
+
 ## To measure (not measured yet)
 
 Startup with and without the warm-up and for the first instance after the later Explorer query; full decodes started while an arrow key is held zoomed; 4 against 8 preload workers on a 2 to 4 thread machine; one `<name>.*` listing in a folder of about 15 000 files; CPU time of a canceled 45 MP render; CPU time while scrolling and at rest on a 5 000-photo grid on a 4K screen.
