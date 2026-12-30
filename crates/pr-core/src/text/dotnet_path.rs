@@ -115,11 +115,63 @@ pub fn get_full_path(path: &str) -> Result<String, PathError> {
     // form, except that .NET garbles it when the walk-back reaches the root (see `expand_short_names`).
     if full.contains('~')
         && !path.starts_with("\x5c\x5c?\x5c")
+        && !expansion_is_identity(&full)
         && let Some(long) = expand_short_names(&full)
     {
         return Ok(long);
     }
     Ok(full)
+}
+
+/// True only when [`expand_short_names`] is known to return `full` unchanged, found more cheaply than by asking
+/// `GetLongPathNameW`, which lists one folder per component that may be a short name (~0.5 ms for a deep path).
+///
+/// `canonicalize` opens one handle and returns the file system's own long, on-disk-case spelling of the whole path.
+/// When that equals `full`, every component already is its long name. For a last component with no directory entry
+/// the same is asked of the parent (the expansion keeps the missing tail as given). Every other case (short name,
+/// other letter case, link, mapped drive, UNC, device, missing folder, any other error) is false, so the .NET port
+/// decides. Nothing is cached.
+#[cfg(windows)]
+fn expansion_is_identity(full: &str) -> bool {
+    let b = full.as_bytes();
+    // Drive-letter paths only: `X:\` followed by something.
+    if !(b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\') {
+        return false;
+    }
+    match is_final_spelling(full) {
+        Ok(same) => same,
+        Err(error) if error.raw_os_error() == Some(2) => {
+            // ERROR_FILE_NOT_FOUND. `canonicalize` follows links, so a dangling link also ends up here although
+            // its own name exists and may have to be rewritten: only a name with no entry at all qualifies. A
+            // parent that is the root stays with the port (its walk-back treats the root specially).
+            std::fs::symlink_metadata(format!(r"\\?\{full}")).is_err_and(|e| e.raw_os_error() == Some(2))
+                && full
+                    .rfind('\\')
+                    .is_some_and(|end| end > 2 && is_final_spelling(&full[..end]).unwrap_or(false))
+        }
+        Err(_) => false,
+    }
+}
+
+/// Whether the final path of `path` (a drive-letter full path) is spelled exactly like it (drive letter in any case).
+#[cfg(windows)]
+fn is_final_spelling(path: &str) -> std::io::Result<bool> {
+    let extended = format!(r"\\?\{path}");
+    let real = std::fs::canonicalize(&extended)?;
+    let Some(real) = real.to_str() else {
+        return Ok(false);
+    };
+    let (real, extended) = (real.as_bytes(), extended.as_bytes());
+    // `\\?\X:`: index 4 is the drive letter.
+    Ok(real.len() == extended.len()
+        && real[..4] == extended[..4]
+        && real[4].eq_ignore_ascii_case(&extended[4])
+        && real[5..] == extended[5..])
+}
+
+#[cfg(not(windows))]
+fn expansion_is_identity(_full: &str) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -346,4 +398,28 @@ fn normalize_directory_separators(path: &str) -> String {
         out.push(c);
     }
     out
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::expansion_is_identity;
+
+    // Behaviour tests pass with or without the shortcut; this pins that it is taken at all (and when it is not).
+    #[test]
+    fn expansion_is_identity_only_for_the_final_spelling() {
+        let root = pr_test_support::TempRoot::new("identity");
+        std::fs::create_dir_all(root.join("x~y")).expect("folder");
+        std::fs::write(root.join("x~y").join("File~.txt"), b"").expect("file");
+        let long = std::fs::canonicalize(root.join("x~y"))
+            .expect("canonical")
+            .to_string_lossy()
+            .into_owned();
+        let long = long.strip_prefix(r"\\?\").expect("verbatim");
+        for yes in [r"\File~.txt", r"\missing~1.txt", ""] {
+            assert!(expansion_is_identity(&format!("{long}{yes}")), "{yes:?}");
+        }
+        for no in [r"\file~.TXT", r"\no~\file.txt", r"\*~"] {
+            assert!(!expansion_is_identity(&format!("{long}{no}")), "{no:?}");
+        }
+    }
 }
