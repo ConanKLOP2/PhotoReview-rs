@@ -212,16 +212,19 @@ fn get_full_path_restores_the_case_of_components_that_may_be_short_names() {
 /// The 8.3 spelling of an existing path (unchanged where the volume makes no short names).
 #[cfg(windows)]
 fn short_path(path: &str) -> String {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetShortPathNameW(long: *const u16, short: *mut u16, cch: u32) -> u32;
-    }
-    let input: Vec<u16> = path.encode_utf16().chain([0]).collect();
-    let mut buf = vec![0_u16; 1024];
-    // SAFETY: `input` is NUL-terminated; `buf` is valid for 1024 u16 writes.
-    let n = unsafe { GetShortPathNameW(input.as_ptr(), buf.as_mut_ptr(), 1024) } as usize;
-    assert!(n > 0 && n < buf.len(), "no short path for {path:?}");
-    String::from_utf16_lossy(&buf[..n])
+    use std::os::windows::process::CommandExt;
+
+    // `%~sI` is cmd's GetShortPathName; `raw_arg` keeps the quotes as written.
+    let out = std::process::Command::new("cmd")
+        .raw_arg(format!(r#"/d /c for %I in ("{path}") do @echo %~sI"#))
+        .output()
+        .expect("cmd");
+    let short = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    assert!(
+        out.status.success() && !short.is_empty(),
+        "no short path for {path:?}: {out:?}"
+    );
+    short
 }
 
 #[cfg(windows)]
@@ -263,6 +266,9 @@ fn get_full_path_does_not_resolve_a_junction() {
         let path = format!("{link}{tail}");
         assert_eq!(get_full_path(&path), Ok(path.clone()), "{tail:?}");
     }
+    // A junction whose target is gone still has its own entry, whose on-disk case is restored.
+    std::fs::remove_dir_all(&base).expect("remove target");
+    assert_eq!(get_full_path(&format!(r"{parent}\LINK~")), Ok(link.clone()));
     std::fs::remove_dir(&link).expect("remove junction");
     drop(root);
 }
