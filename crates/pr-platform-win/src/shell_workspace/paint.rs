@@ -282,17 +282,24 @@ pub fn paint_crop(context: &mut dyn DrawContext, area: RectD, frame: &crop::Fram
     let _ = context.pop_clip();
 }
 
-/// The guide lines over the photo, with a square at each end.
+/// The guide lines over the photo, with a square at each end. A line is a row of overlapping squares: their soft edges
+/// add up, so one stroke or merged rectangles would not give the same pixels.
 pub fn paint_guides(context: &mut dyn DrawContext, area: RectD, frame: &upright_guides::Frame) {
     const WIDTH: f64 = 2.0;
     const END: f64 = 8.0;
     /// More steps than a line across the screen needs.
     const MOST_STEPS: f64 = 8000.0;
+    /// At least a pixel at 100 % and above: what the pixel-aligned clip can show outside `area`.
+    const SLACK: f64 = 1.0;
     let accent = WorkspacePalette::default().accent;
     let photo = upright_guides::photo_rect(area, frame);
     context.push_clip(area);
     let square = |context: &mut dyn DrawContext, x: f64, y: f64, side: f64| {
-        context.fill_rectangle(rect(x - side / 2.0, y - side / 2.0, side, side), accent);
+        // Zoomed in, most of a line can be outside the clip, and each fill there still costs a draw call.
+        let reach = side / 2.0 + SLACK;
+        if x + reach > area.x && x - reach < area.right() && y + reach > area.y && y - reach < area.bottom() {
+            context.fill_rectangle(rect(x - side / 2.0, y - side / 2.0, side, side), accent);
+        }
     };
     for &(from, to) in &frame.lines {
         let (from, to) = (mask_overlay::point_on(photo, from), mask_overlay::point_on(photo, to));
@@ -811,7 +818,10 @@ fn paint_icon(context: &mut dyn DrawContext, icon: IconKind, bounds: RectD, colo
 
 #[cfg(test)]
 mod tests {
+    use pr_app::services::render::{GpuImage, RenderError, TextLayout};
+
     use super::*;
+    use crate::render::surface::D2dRenderSurface;
 
     /// WCAG contrast of two opaque greys.
     fn contrast(a: ColorF, b: ColorF) -> f64 {
@@ -897,5 +907,123 @@ mod tests {
         assert!(!on_side_panel(PanelKind::FilterBar.owner()));
         // The frame's own items.
         assert!(!on_side_panel(1));
+    }
+
+    /// The guide lines with no square left out: what [`paint_guides`] has to look like.
+    fn every_square(context: &mut dyn DrawContext, area: RectD, frame: &upright_guides::Frame) {
+        let accent = WorkspacePalette::default().accent;
+        let photo = upright_guides::photo_rect(area, frame);
+        context.push_clip(area);
+        let mut square = |x: f64, y: f64, side: f64| {
+            context.fill_rectangle(rect(x - side / 2.0, y - side / 2.0, side, side), accent);
+        };
+        for &(from, to) in &frame.lines {
+            let (from, to) = (mask_overlay::point_on(photo, from), mask_overlay::point_on(photo, to));
+            let steps = (to.x - from.x).hypot(to.y - from.y).ceil().clamp(1.0, 8000.0) as u32;
+            for step in 0..=steps {
+                let t = f64::from(step) / f64::from(steps);
+                square(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, 2.0);
+            }
+            square(from.x, from.y, 8.0);
+            square(to.x, to.y, 8.0);
+        }
+        context.pop_clip().unwrap();
+    }
+
+    /// An image area away from the origin and off the pixel grid, under a photo zoomed to twice its width: lines
+    /// across it, lines that run beside each edge (partly in, just out) and ends outside.
+    fn zoomed_guides() -> (RectD, upright_guides::Frame) {
+        let area = rect(40.3, 30.7, 150.0, 110.0);
+        let photo = rect(-75.0, -55.0, 300.0, 220.0);
+        // A point of the area's coordinates as fractions of the photo.
+        let at = |x: f64, y: f64| PointD {
+            x: (x - area.x - photo.x) / photo.width,
+            y: (y - area.y - photo.y) / photo.height,
+        };
+        let mut lines = vec![(at(0.0, 0.0), at(260.0, 190.0)), (at(5.0, 180.0), at(250.0, 3.0))];
+        for off in [-1.9, -1.25, -0.6, 0.0, 0.6, 1.25, 1.9] {
+            let (from, to) = (60.0 + off * 20.0, 80.0 + off * 20.0);
+            lines.push((at(from, area.y + off), at(to, area.y + off)));
+            lines.push((at(from, area.bottom() + off), at(to, area.bottom() + off)));
+            lines.push((at(area.x + off, from), at(area.x + off, to)));
+            lines.push((at(area.right() + off, from), at(area.right() + off, to)));
+        }
+        let target = pr_app::workspace::panels::develop::Target {
+            photo: String::new(),
+            folder_epoch: 0,
+            gesture: 0,
+        };
+        (area, upright_guides::Frame { target, photo, lines })
+    }
+
+    #[test]
+    fn paint_guides_zoomed_past_the_area_keeps_the_pixels_of_every_square() {
+        type Paint = fn(&mut dyn DrawContext, RectD, &upright_guides::Frame);
+        let (area, frame) = zoomed_guides();
+        for dpi in [1.0, 1.25, 1.5, 2.0] {
+            let mut surface = D2dRenderSurface::create_offscreen_surface(400, 300, dpi, false).unwrap();
+            let mut draw = |paint: Paint| {
+                let context = surface.begin_draw_context().unwrap();
+                DrawContext::clear(context, WorkspacePalette::default().canvas);
+                paint(context, area, &frame);
+                let pixels = DrawContext::try_read_pixels(context).unwrap().unwrap();
+                surface.end_draw_and_present().unwrap();
+                pixels.bytes().unwrap().to_vec()
+            };
+            let (all, painted) = (draw(every_square), draw(paint_guides));
+            let empty = draw(|_, _, _| {});
+            assert!(all != empty, "nothing drawn at {dpi}");
+            assert!(all == painted, "pixels differ at {dpi}");
+        }
+    }
+
+    #[test]
+    fn paint_guides_zoomed_past_the_area_fills_only_the_squares_near_it() {
+        let (area, frame) = zoomed_guides();
+        let (mut all, mut painted) = (Fills::default(), Fills::default());
+        every_square(&mut all, area, &frame);
+        paint_guides(&mut painted, area, &frame);
+        // Within a pixel of the area; the rest is left out.
+        let near: Vec<RectD> = all
+            .0
+            .iter()
+            .copied()
+            .filter(|fill| {
+                fill.right() + 1.0 > area.x
+                    && fill.x - 1.0 < area.right()
+                    && fill.bottom() + 1.0 > area.y
+                    && fill.y - 1.0 < area.bottom()
+            })
+            .collect();
+        assert!(near.len() < all.0.len() * 3 / 4, "{} of {}", near.len(), all.0.len());
+        assert_eq!(painted.0, near);
+    }
+
+    /// Keeps the filled rectangles.
+    #[derive(Default)]
+    struct Fills(Vec<RectD>);
+
+    impl DrawContext for Fills {
+        fn clear(&mut self, _: ColorF) {}
+        fn draw_image(&mut self, _: &dyn GpuImage, _: RectD, _: Option<RectD>, _: ImageInterpolation, _: f32) {}
+        fn fill_rectangle(&mut self, rect: RectD, _: ColorF) {
+            self.0.push(rect);
+        }
+        fn fill_rounded_rectangle(&mut self, _: RectD, _: f64, _: ColorF) {}
+        fn draw_rectangle(&mut self, _: RectD, _: ColorF, _: f64) {}
+        fn draw_text(&mut self, _: &dyn TextLayout, _: PointD, _: ColorF) -> Result<(), RenderError> {
+            Ok(())
+        }
+        fn push_clip(&mut self, _: RectD) {}
+        fn pop_clip(&mut self) -> Result<(), RenderError> {
+            Ok(())
+        }
+        fn push_opacity(&mut self, _: f32) {}
+        fn pop_opacity(&mut self) -> Result<(), RenderError> {
+            Ok(())
+        }
+        fn try_read_pixels(&mut self) -> Result<Option<PixelBuffer>, RenderError> {
+            Ok(None)
+        }
     }
 }
