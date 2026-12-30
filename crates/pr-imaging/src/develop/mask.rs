@@ -27,15 +27,18 @@ use std::collections::TryReserveError;
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use pr_core::edit::blob_store::{Blob, BlobKind};
 use pr_core::edit::local::{
     BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, LOCALS_SCALE, MASK_ANGLE_LIMIT, MASK_RADIUS_MAX, Mask,
     MaskTone, Point, Range, RangeKind, Shape, Stroke,
 };
+use pr_core::sync::CancelToken;
 
 use super::lut::{brighten, darken, inverse, linear_to_srgb, srgb_to_linear, white_balance_stops};
 use super::range::RangePlane;
+use super::render::{PARALLEL_MIN_PIXELS, for_each_band};
 use super::wide::{LocalStage, RUN_PIXELS, WIDE_MAX, WIDE_WHITE, WideRun, change_each};
 use super::{EXPOSURE_LIMIT, SLIDER_LIMIT};
 
@@ -57,7 +60,15 @@ pub const RASTER_MAX_SIDE: i32 = 2048;
 pub const RASTER_CACHE_BYTES: usize = 32 << 20;
 
 /// A box of a raster this small is computed pixel by pixel.
-const LEAF_SIDE: usize = 4;
+const LEAF_SIDE: usize = 8;
+/// A stroke that changes this many pixels is covered strip by strip, on several threads.
+const STRIPPED_PIXELS: usize = 1 << 16;
+/// The rows of a strip. Fixed, so the pixels and the work of a stroke do not depend on the machine.
+const STRIP_ROWS: usize = 32;
+/// How near, in radii from the edge of the hardness or of the radius, a quickly measured distance does not decide.
+const EDGE_DOUBT: f64 = 1e-9;
+/// How near to half a level a value from a quickly measured distance does not decide.
+const HALF_DOUBT: f64 = 1e-6;
 /// A segment this far, in parts of the soft fall of its stroke, from an earlier one adds nothing that shows: at most 3
 /// levels of 255.
 const SAME_WITHIN: f64 = 1.0 / 128.0;
@@ -1010,6 +1021,170 @@ impl Tip {
         // In `0..=255`.
         (share * self.flow * 255.0).round() as u8
     }
+
+    /// [`Self::value`] of the distance to the nearest of `near` (not empty) from `(x, y)`, whose square is about
+    /// `square`. That square settles it without `hypot` unless the value lies on an edge or between two levels.
+    #[inline]
+    fn value_near(&self, square: f64, near: &[Reach], x: f64, y: f64) -> u8 {
+        let share_at = square.sqrt() / self.radius;
+        if (share_at - 1.0).abs() > EDGE_DOUBT && (share_at - self.hardness).abs() > EDGE_DOUBT {
+            if share_at >= 1.0 {
+                return 0;
+            }
+            let share = if share_at <= self.hardness {
+                1.0
+            } else {
+                1.0 - smooth((share_at - self.hardness) / (1.0 - self.hardness))
+            };
+            let level = share * self.flow * 255.0;
+            // In `0..=255`, so what follows the whole part is exact.
+            if (level - f64::from(level as u8) - 0.5).abs() > HALF_DOUBT {
+                return rounded(level) as u8;
+            }
+        }
+        let distance = near
+            .iter()
+            .map(|reach| reach.segment.distance(x, y))
+            .fold(f64::INFINITY, f64::min);
+        self.value(distance)
+    }
+}
+
+/// A [`Segment`] with what measuring against it again and again needs.
+#[derive(Debug, Clone, Copy)]
+struct Reach {
+    segment: Segment,
+    along: (f64, f64),
+    /// 1 over the square of the length; 0 of a point.
+    per_length: f64,
+}
+
+impl Reach {
+    fn of(segment: Segment) -> Self {
+        let along = (segment.to.0 - segment.from.0, segment.to.1 - segment.from.1);
+        let length = along.0 * along.0 + along.1 * along.1;
+        Self {
+            segment,
+            along,
+            per_length: if length > 0.0 { length.recip() } else { 0.0 },
+        }
+    }
+
+    /// The square of [`Segment::distance`], but for rounding.
+    #[inline]
+    fn square(&self, x: f64, y: f64) -> f64 {
+        let (dx, dy) = (x - self.segment.from.0, y - self.segment.from.1);
+        let t = ((dx * self.along.0 + dy * self.along.1) * self.per_length).clamp(0.0, 1.0);
+        let (u, v) = (dx - t * self.along.0, dy - t * self.along.1);
+        u * u + v * v
+    }
+}
+
+/// Covers one strip of a raster: `rows`, whole rows of `width` pixels, the first of them row `first`.
+struct Strip<'a> {
+    rows: &'a mut [u8],
+    first: usize,
+    width: usize,
+    tip: Tip,
+    /// The segments of the boxes being covered, a box after the one that holds it.
+    near: Vec<Reach>,
+    /// Scratch: the distances of one box.
+    distances: Vec<f64>,
+    work: u64,
+}
+
+impl Strip<'_> {
+    /// Raises the pixels of `area` (not empty, inside the strip) to what the stroke of `near[from..]` gives. A box is cut
+    /// into halves or quarters until few segments can be the nearest of any of its pixels, so thousands of wide segments
+    /// do not each visit every pixel.
+    fn cover(&mut self, area: PixelBox, from: usize) {
+        let (columns, rows) = (area.right - area.left, area.bottom - area.top);
+        // The middle of the pixel centres, and how far the furthest of them lies from it.
+        let x = (area.left + area.right) as f64 / 2.0;
+        let y = (area.top + area.bottom) as f64 / 2.0;
+        let reach = ((columns - 1) as f64 / 2.0).hypot((rows - 1) as f64 / 2.0) + 1e-6;
+        let count = self.near.len() - from;
+        self.distances.clear();
+        self.distances
+            .extend(self.near[from..].iter().map(|segment| segment.square(x, y).sqrt()));
+        self.work = self.work.saturating_add(count as u64);
+        let nearest = self.distances.iter().copied().fold(f64::INFINITY, f64::min);
+        if nearest - reach >= self.tip.radius {
+            return;
+        }
+        if self.tip.is_full_at(nearest + reach) {
+            let full = self.tip.value(0.0);
+            for row in area.top - self.first..area.bottom - self.first {
+                for pixel in &mut self.rows[row * self.width..][area.left..area.right] {
+                    *pixel = (*pixel).max(full);
+                }
+            }
+            return;
+        }
+        // A pixel's nearest segment is at most this far from the middle, and no segment beyond it reaches a pixel.
+        let limit = (nearest + 2.0 * reach).min(self.tip.radius + reach);
+        let own = self.near.len();
+        for (at, &distance) in self.distances.iter().enumerate() {
+            if distance <= limit {
+                let segment = self.near[from + at];
+                self.near.push(segment);
+            }
+        }
+        if columns <= LEAF_SIDE && rows <= LEAF_SIDE {
+            self.cover_pixels(area, own);
+        } else {
+            // A side less than half the other is left whole: a strip is far wider than high.
+            let middle_column = if 2 * columns <= rows {
+                area.right
+            } else {
+                area.left + columns.div_ceil(2)
+            };
+            let middle_row = if 2 * rows <= columns {
+                area.bottom
+            } else {
+                area.top + rows.div_ceil(2)
+            };
+            for (top, bottom) in [(area.top, middle_row), (middle_row, area.bottom)] {
+                for (left, right) in [(area.left, middle_column), (middle_column, area.right)] {
+                    let part = PixelBox {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    };
+                    if !part.is_empty() {
+                        self.cover(part, own);
+                    }
+                }
+            }
+        }
+        self.near.truncate(own);
+    }
+
+    /// [`Self::cover`] of a box of at most [`LEAF_SIDE`] pixels a side, pixel by pixel.
+    fn cover_pixels(&mut self, area: PixelBox, from: usize) {
+        let near = &self.near[from..];
+        let columns = area.right - area.left;
+        let xs: [f64; LEAF_SIDE] = std::array::from_fn(|at| (area.left + at) as f64 + 0.5);
+        for row in area.top..area.bottom {
+            let y = row as f64 + 0.5;
+            // All of a row at once, so the compiler can measure several pixels in one instruction.
+            let mut squares = [f64::INFINITY; LEAF_SIDE];
+            for segment in near {
+                for (square, &x) in squares.iter_mut().zip(&xs) {
+                    let other = segment.square(x, y);
+                    *square = if other < *square { other } else { *square };
+                }
+            }
+            let start = (row - self.first) * self.width + area.left;
+            for ((pixel, &square), &x) in self.rows[start..start + columns].iter_mut().zip(&squares).zip(&xs) {
+                *pixel = (*pixel).max(self.tip.value_near(square, near, x, y));
+            }
+        }
+        self.work = self
+            .work
+            .saturating_add((near.len() * columns * (area.bottom - area.top)) as u64);
+    }
 }
 
 impl BrushRaster {
@@ -1211,67 +1386,40 @@ impl BrushRaster {
         }
     }
 
-    /// Raises `top` in `area` (not empty) to what the stroke of `segments` gives. A box is quartered until few segments
-    /// can be the nearest of any of its pixels, so thousands of wide segments do not each visit every pixel.
+    /// Raises `top` in `area` (not empty) to what the stroke of `segments` gives. A large area is cut into strips of
+    /// [`STRIP_ROWS`] rows that several threads cover.
     fn cover(&mut self, area: PixelBox, segments: &[Segment], tip: Tip) {
-        let (columns, rows) = (area.right - area.left, area.bottom - area.top);
-        // The middle of the pixel centres, and how far the furthest of them lies from it.
-        let x = (area.left + area.right) as f64 / 2.0;
-        let y = (area.top + area.bottom) as f64 / 2.0;
-        let reach = ((columns - 1) as f64 / 2.0).hypot((rows - 1) as f64 / 2.0) + 1e-6;
-        let distances: Vec<f64> = segments.iter().map(|segment| segment.distance(x, y)).collect();
-        self.work = self.work.saturating_add(segments.len() as u64);
-        let nearest = distances.iter().copied().fold(f64::INFINITY, f64::min);
-        if nearest - reach >= tip.radius {
-            return;
-        }
-        if tip.is_full_at(nearest + reach) {
-            let full = tip.value(0.0);
-            for row in area.rows(self.width) {
-                for pixel in &mut self.top[row] {
-                    *pixel = (*pixel).max(full);
-                }
-            }
-            return;
-        }
-        // A pixel's nearest segment is at most this far from the middle, and no segment beyond it reaches a pixel.
-        let limit = (nearest + 2.0 * reach).min(tip.radius + reach);
-        let near: Vec<Segment> = segments
-            .iter()
-            .zip(&distances)
-            .filter(|&(_, &distance)| distance <= limit)
-            .map(|(&segment, _)| segment)
-            .collect();
-        if columns <= LEAF_SIDE && rows <= LEAF_SIDE {
-            for row in area.top..area.bottom {
-                for column in area.left..area.right {
-                    let (x, y) = (column as f64 + 0.5, row as f64 + 0.5);
-                    let distance = near
-                        .iter()
-                        .map(|segment| segment.distance(x, y))
-                        .fold(f64::INFINITY, f64::min);
-                    let pixel = &mut self.top[row * self.width + column];
-                    *pixel = (*pixel).max(tip.value(distance));
-                }
-            }
-            self.work = self.work.saturating_add((near.len() * columns * rows) as u64);
-            return;
-        }
-        let middle_column = area.left + columns.div_ceil(2);
-        let middle_row = area.top + rows.div_ceil(2);
-        for (top, bottom) in [(area.top, middle_row), (middle_row, area.bottom)] {
-            for (left, right) in [(area.left, middle_column), (middle_column, area.right)] {
+        let width = self.width;
+        let reaches: Vec<Reach> = segments.iter().map(|&segment| Reach::of(segment)).collect();
+        let large = (area.right - area.left) * (area.bottom - area.top) >= STRIPPED_PIXELS;
+        let strip = if large { STRIP_ROWS } else { area.bottom - area.top };
+        let work = AtomicU64::new(0);
+        let cover = |first_strip: usize, rows: &mut [u8]| {
+            for (index, rows) in rows.chunks_mut(strip * width).enumerate() {
+                let first = area.top + (first_strip + index) * strip;
                 let part = PixelBox {
-                    left,
-                    top,
-                    right,
-                    bottom,
+                    top: first,
+                    bottom: first + rows.len() / width,
+                    ..area
                 };
-                if !part.is_empty() {
-                    self.cover(part, &near, tip);
-                }
+                let mut strip = Strip {
+                    rows,
+                    first,
+                    width,
+                    tip,
+                    near: reaches.clone(),
+                    distances: Vec::new(),
+                    work: 0,
+                };
+                strip.cover(part, 0);
+                work.fetch_add(strip.work, Ordering::Relaxed);
             }
-        }
+        };
+        let rows = &mut self.top[area.top * width..area.bottom * width];
+        // A pixel of a brush costs far more than one of a picture: every large area is worth the threads.
+        let pixels = if large { PARALLEL_MIN_PIXELS } else { 0 };
+        for_each_band(rows, strip * width, pixels, &CancelToken::new(), cover);
+        self.work = self.work.saturating_add(work.into_inner());
     }
 }
 
@@ -1473,6 +1621,144 @@ mod run_tests {
             let single: Vec<f64> = x.iter().zip(&y).map(|(&x, &y)| weight.at(x, y)).collect();
             assert!(single.iter().any(|&value| value > 0.0), "mask {mask} weighs nothing");
             assert_eq!(run.to_vec(), single, "mask {mask}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+
+    /// The covering as it was before strips and `hypot`-free pixels: every distance by [`Segment::distance`], on one
+    /// thread, down to boxes of 4 pixels a side.
+    fn cover_before(raster: &mut BrushRaster, area: PixelBox, segments: &[Segment], tip: Tip) {
+        let (columns, rows) = (area.right - area.left, area.bottom - area.top);
+        let x = (area.left + area.right) as f64 / 2.0;
+        let y = (area.top + area.bottom) as f64 / 2.0;
+        let reach = ((columns - 1) as f64 / 2.0).hypot((rows - 1) as f64 / 2.0) + 1e-6;
+        let distances: Vec<f64> = segments.iter().map(|segment| segment.distance(x, y)).collect();
+        let nearest = distances.iter().copied().fold(f64::INFINITY, f64::min);
+        if nearest - reach >= tip.radius {
+            return;
+        }
+        if tip.is_full_at(nearest + reach) {
+            let full = tip.value(0.0);
+            for row in area.rows(raster.width) {
+                for pixel in &mut raster.top[row] {
+                    *pixel = (*pixel).max(full);
+                }
+            }
+            return;
+        }
+        let limit = (nearest + 2.0 * reach).min(tip.radius + reach);
+        let near: Vec<Segment> = segments
+            .iter()
+            .zip(&distances)
+            .filter(|&(_, &distance)| distance <= limit)
+            .map(|(&segment, _)| segment)
+            .collect();
+        if columns <= 4 && rows <= 4 {
+            for row in area.top..area.bottom {
+                for column in area.left..area.right {
+                    let (x, y) = (column as f64 + 0.5, row as f64 + 0.5);
+                    let distance = near
+                        .iter()
+                        .map(|segment| segment.distance(x, y))
+                        .fold(f64::INFINITY, f64::min);
+                    let pixel = &mut raster.top[row * raster.width + column];
+                    *pixel = (*pixel).max(tip.value(distance));
+                }
+            }
+            return;
+        }
+        let middle_column = area.left + columns.div_ceil(2);
+        let middle_row = area.top + rows.div_ceil(2);
+        for (top, bottom) in [(area.top, middle_row), (middle_row, area.bottom)] {
+            for (left, right) in [(area.left, middle_column), (middle_column, area.right)] {
+                let part = PixelBox {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+                if !part.is_empty() {
+                    cover_before(raster, part, &near, tip);
+                }
+            }
+        }
+    }
+
+    fn assert_as_before((width, height): (i32, i32), segments: &[Segment], tip: Tip, what: &str) {
+        let mut before = BrushRaster::new(width, height).unwrap();
+        let mut now = before.clone();
+        let area = segments.iter().fold(PixelBox::default(), |area, segment| {
+            area.joined(now.reach_of(segment, tip.radius))
+        });
+        if area.is_empty() {
+            return;
+        }
+        cover_before(&mut before, area, segments, tip);
+        now.cover(area, segments, tip);
+        let differs = before.top.iter().zip(&now.top).position(|(a, b)| a != b);
+        assert_eq!(differs, None, "{what}: {tip:?} {segments:?}");
+    }
+
+    #[test]
+    fn a_stroke_covers_the_bytes_it_covered_before() {
+        let mut seed = 7_u64;
+        let mut below = move |limit: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % limit
+        };
+        for case in 0..400 {
+            let size = [(2048, 1365), (600, 400), (700, 1000), (900, 12)][case % 4];
+            // Some positions outside the raster, some on a half pixel, some anywhere.
+            let shift = [0.0, 0.5, 0.013_7][below(3) as usize];
+            let spread = [1, 8, 100, 900][below(4) as usize];
+            let middle = (below(size.0 as u64) as f64, below(size.1.min(1365) as u64) as f64);
+            let mut point = || {
+                let mut side = |middle: f64| middle + below(2 * spread + 1) as f64 - spread as f64 + shift;
+                (side(middle.0), side(middle.1))
+            };
+            let mut segments = Vec::new();
+            for at in 0..1 + case % 23 {
+                let from = point();
+                // Points among the pieces.
+                let to = if at % 5 == 4 { from } else { point() };
+                segments.push(Segment { from, to });
+            }
+            let large = below(4) == 0;
+            let radius = 0.5 + below(if large { 500 } else { 60 }) as f64 * [1.0, 0.77][below(2) as usize];
+            let hardness = [0, 1, 50, 99, 100, below(101)][below(6) as usize] as f64 / 100.0;
+            let flow = [1, 10, 30, 50, 90, 100, 1 + below(100)][below(7) as usize] as f64 / 100.0;
+            let tip = Tip { radius, hardness, flow };
+            assert_as_before(size, &segments, tip, &format!("case {case}"));
+        }
+    }
+
+    #[test]
+    fn a_pixel_exactly_on_an_edge_or_between_two_levels_is_as_before() {
+        // Pixel centres lie exactly 10 and 5 pixels from these, also aslant (6 and 8, 3 and 4).
+        let dot = Segment {
+            from: (100.5, 100.5),
+            to: (100.5, 100.5),
+        };
+        let aslant = Segment {
+            from: (40.5, 40.5),
+            to: (70.5, 80.5),
+        };
+        // A flow of 10 makes 25.5 levels, one of 50 makes 127.5; half a soft fall halves them again.
+        for segment in [dot, aslant] {
+            for radius in [5.0, 10.0, 20.0] {
+                for hardness in [0.0, 0.5, 1.0] {
+                    for flow in [0.1, 0.5, 1.0] {
+                        let tip = Tip { radius, hardness, flow };
+                        assert_as_before((512, 512), &[segment], tip, "edge");
+                    }
+                }
+            }
         }
     }
 }
