@@ -257,6 +257,7 @@ pub struct RecordingHost {
     pub has_images: Cell<bool>,
     pub is_fullscreen: Cell<bool>,
     pub is_compare_visible: Cell<bool>,
+    pub basic: Cell<bool>,
     /// The room below the compare panel the host reports.
     pub compare_bottom: Cell<f64>,
     pub current_has_compare_pair: Cell<bool>,
@@ -310,6 +311,7 @@ impl RecordingHost {
             has_images: Cell::new(true),
             is_fullscreen: Cell::new(false),
             is_compare_visible: Cell::new(false),
+            basic: Cell::new(false),
             compare_bottom: Cell::new(40.0),
             current_has_compare_pair: Cell::new(false),
             current_has_capture_pair: Cell::new(false),
@@ -359,6 +361,9 @@ impl ShellInputHost for RecordingHost {
     }
     fn is_fullscreen(&self) -> bool {
         self.is_fullscreen.get()
+    }
+    fn basic_mode(&self) -> bool {
+        self.basic.get()
     }
     fn is_compare_visible(&self) -> bool {
         self.is_compare_visible.get()

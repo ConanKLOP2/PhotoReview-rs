@@ -82,6 +82,8 @@ pub struct LoggingCommands {
     pub hook: Rc<RefCell<CommandHook>>,
     /// `Some(workspace on)`: the Tools menu gets the layout entry.
     pub layout: Rc<Cell<Option<bool>>>,
+    /// `Some`: Basic mode has an entry, on or off (and rating is offered).
+    pub basic: Rc<Cell<Option<bool>>>,
 }
 
 impl LoggingCommands {
@@ -128,6 +130,15 @@ impl OverlayCommands for LoggingCommands {
     fn toggle_layout(&mut self) {
         self.record("ToggleLayout");
     }
+    fn rating_switch(&mut self) -> Option<(bool, String)> {
+        self.basic.get().map(|_| (true, "en".to_owned()))
+    }
+    fn basic_switch(&mut self) -> Option<(bool, String)> {
+        self.basic.get().map(|on| (on, "en".to_owned()))
+    }
+    fn toggle_basic(&mut self) {
+        self.record("ToggleBasic");
+    }
 }
 
 /// C# `OverlayRig` with menus.
@@ -147,6 +158,8 @@ pub struct InputRig {
     pub menu_failures: Rc<RefCell<Vec<String>>>,
     /// See [`LoggingCommands::layout`].
     pub layout: Rc<Cell<Option<bool>>>,
+    /// See [`LoggingCommands::basic`].
+    pub basic: Rc<Cell<Option<bool>>>,
 }
 
 /// A point far from the toolbar (outside its hot zone) and from every panel.
@@ -183,6 +196,7 @@ impl InputRig {
         let command_failures = Rc::new(RefCell::new(Vec::new()));
         let menu_failures = Rc::new(RefCell::new(Vec::new()));
         let layout = Rc::new(Cell::new(None));
+        let basic = Rc::new(Cell::new(None));
 
         let overlay = ShellOverlay::new(ShellOverlayOptions {
             text,
@@ -197,6 +211,7 @@ impl InputRig {
                 calls: Rc::clone(&calls),
                 hook: Rc::clone(&command_hook),
                 layout: Rc::clone(&layout),
+                basic: Rc::clone(&basic),
             }),
             request_render: {
                 let counter = Rc::clone(&render_requests);
@@ -245,6 +260,7 @@ impl InputRig {
             command_failures,
             menu_failures,
             layout,
+            basic,
         };
         if images {
             rig.update(|model| model.has_images = true);

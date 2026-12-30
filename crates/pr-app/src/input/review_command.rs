@@ -178,6 +178,85 @@ pub enum ReviewCommandType {
 }
 
 impl ReviewCommandType {
+    /// Rust-only: the command exists in Basic mode (the C# commands). No wildcard arm: a new command does not build
+    /// until it is put on one side.
+    pub const fn available_in_basic_mode(self) -> bool {
+        match self {
+            Self::Fullscreen
+            | Self::ExitFullscreen
+            | Self::Close
+            | Self::NextFolder
+            | Self::PreviousFolder
+            | Self::FirstImage
+            | Self::LastImage
+            | Self::Undo
+            | Self::ToggleCompare
+            | Self::RunAction
+            | Self::Recycle
+            | Self::Skip
+            | Self::ToggleFit
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomActualSize
+            | Self::ToggleInfoOverlay
+            | Self::Next
+            | Self::Previous
+            | Self::MoveToFolder
+            | Self::CopyToFolder
+            | Self::ClickZoom
+            | Self::FitWidth
+            | Self::FitHeight
+            | Self::ToggleKeepZoom
+            | Self::OpenFolder
+            | Self::CustomZoom
+            | Self::ToggleCaptureMember
+            | Self::FitWidth2
+            | Self::Refresh
+            | Self::OpenInDefaultEditor
+            | Self::RenameFile => true,
+            Self::SetRating
+            | Self::SetFlag
+            | Self::SetLabel
+            | Self::ToggleQuickCollection
+            | Self::MarkForSurvey
+            | Self::ToggleSurvey
+            | Self::SurveyPrevious
+            | Self::SurveyNext
+            | Self::SurveyDrop
+            | Self::ExportJpeg
+            | Self::ToggleEdit
+            | Self::EditSelect
+            | Self::EditAdjust
+            | Self::EditReset
+            | Self::ShowGrid
+            | Self::ShowLoupe
+            | Self::ShowDevelop
+            | Self::TwoPhotoView
+            | Self::TogglePanels
+            | Self::GridMove
+            | Self::CellSize
+            | Self::WorkspaceEscape
+            | Self::ZoomToggleActual
+            | Self::ToggleFilterBar
+            | Self::ToggleBeforeAfter
+            | Self::ToggleCrop
+            | Self::CopyEdits
+            | Self::PasteEdits
+            | Self::EditUndo
+            | Self::SelectAll
+            | Self::EditRedo
+            | Self::EditTurn
+            | Self::AddKeywords
+            | Self::MaskKey
+            | Self::ApplyMetadataTemplate
+            | Self::GuideKey
+            | Self::CurveDelete
+            | Self::AutoTone
+            | Self::ToggleSpot
+            | Self::Feature => false,
+        }
+    }
+
     /// C# `IgnoresAutoRepeat(this ReviewCommandType)` (`ReviewCommandTypeExtensions`). True for these 16 C# kinds:
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the

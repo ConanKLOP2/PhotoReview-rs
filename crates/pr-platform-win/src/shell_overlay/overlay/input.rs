@@ -265,12 +265,19 @@ impl ShellOverlay {
         self.apply_toolbar_visibility();
 
         let mut items = tools_menu::build(has_images);
+        let basic = self
+            .commands
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut commands| commands.basic_switch());
+        // Basic mode: the C# items, "save CPU and RAM" (speed, not a feature) and the way back.
+        let extras = !matches!(basic, Some((true, _)));
         let switch = self
             .commands
             .try_borrow_mut()
             .ok()
             .and_then(|mut commands| commands.rating_switch());
-        if let Some((enabled, language)) = switch {
+        if let Some((enabled, language)) = switch.filter(|_| extras) {
             items.extend(tools_menu::rating_entries(enabled, &language));
             let jpeg = self
                 .commands
@@ -294,8 +301,11 @@ impl ShellOverlay {
             .try_borrow_mut()
             .ok()
             .and_then(|mut commands| commands.layout_switch());
-        if let Some((workspace_on, language)) = layout {
+        if let Some((workspace_on, language)) = layout.filter(|_| extras) {
             items.extend(tools_menu::layout_entries(workspace_on, &language));
+        }
+        if let Some((enabled, language)) = basic {
+            items.extend(tools_menu::basic_entries(enabled, &language));
         }
         let chosen = match menus.show(&items, anchor) {
             Ok(chosen) => chosen,

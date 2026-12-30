@@ -120,6 +120,12 @@ pub trait OverlayViewModel {
     }
     /// Rust-only: `MainViewModel::toggle_low_resource`.
     fn toggle_low_resource(&self) {}
+    /// Rust-only: `MainViewModel::basic_switch_state`.
+    fn basic_switch(&self) -> Option<(bool, String)> {
+        None
+    }
+    /// Rust-only: `MainViewModel::toggle_basic_mode`.
+    fn toggle_basic(&self) {}
 }
 
 /// A thread-safe "something is pending for the overlay" signal. `wake` may be called from any thread and must be cheap and
@@ -229,6 +235,14 @@ impl OverlayCommands for ViewModelOverlayCommands {
 
     fn toggle_low_resource(&mut self) {
         self.view_model.toggle_low_resource();
+    }
+
+    fn basic_switch(&mut self) -> Option<(bool, String)> {
+        self.view_model.basic_switch()
+    }
+
+    fn toggle_basic(&mut self) {
+        self.view_model.toggle_basic();
     }
 }
 

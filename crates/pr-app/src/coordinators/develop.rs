@@ -1330,6 +1330,8 @@ pub(crate) struct DevelopLoader {
     runner: Arc<dyn BackgroundRunner>,
     inbox: CompletionInbox<Done>,
     backend: Option<(Arc<dyn EditSource>, ToneRenderer)>,
+    /// Basic mode: the loader answers as without a backend.
+    suppressed: bool,
     /// The sensor data of the RAW on screen; `None` without a linear decoder.
     sensor: Option<Arc<RawSensor>>,
     /// Low-resource mode: the sensor data is kept reduced.
@@ -1383,6 +1385,7 @@ impl DevelopLoader {
             runner,
             inbox: CompletionInbox::new(wake),
             backend: None,
+            suppressed: false,
             sensor: None,
             low_resource: false,
             lens: None,
@@ -1625,14 +1628,23 @@ impl DevelopLoader {
         Arc::clone(&self.planes)
     }
 
+    /// See the field. Turning it on frees the sensor data and forgets what was on screen.
+    pub(crate) fn set_suppressed(&mut self, suppressed: bool) {
+        self.suppressed = suppressed;
+        if suppressed {
+            self.clear_current();
+            self.release_sensor();
+        }
+    }
+
     /// Edits are connected at all.
     pub(crate) fn is_connected(&self) -> bool {
-        self.backend.is_some()
+        self.backend.is_some() && !self.suppressed
     }
 
     /// Whether any photo may have an edit.
     pub(crate) fn is_active(&self) -> bool {
-        self.backend.is_some() && !self.no_edits
+        self.is_connected() && !self.no_edits
     }
 
     /// The presenter is about to show `base`, the picture at `path`. `full` = it is the full-resolution image; `swap` =
@@ -2111,6 +2123,9 @@ impl DevelopLoader {
 
     /// The look the photo at `path` is known to have; `None` for an unedited photo and for an edit not read yet.
     pub(crate) fn edit_of(&self, path: &str) -> Option<EditLook> {
+        if self.suppressed {
+            return None;
+        }
         self.look_of_key(&ignore_case_key(path))
             .filter(|look| !look.is_neutral())
     }
@@ -2121,6 +2136,9 @@ impl DevelopLoader {
 
     /// The look this window read or set for the photo at `path`.
     pub(crate) fn window_look(&self, path: &str) -> Option<EditLook> {
+        if self.suppressed {
+            return None;
+        }
         self.overrides.get(&ignore_case_key(path)).map(|set| set.look.clone())
     }
 

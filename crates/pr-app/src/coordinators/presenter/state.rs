@@ -850,6 +850,11 @@ impl ImagePresenter {
         self.develop.set_backend(source, renderer);
     }
 
+    /// Rust-only (Basic mode): draws every photo without its edit; the edits stay stored.
+    pub fn set_edits_suppressed(&mut self, suppressed: bool) {
+        self.develop.set_suppressed(suppressed);
+    }
+
     /// Rust-only: connects the decoder of "develop from sensor data". Without it such a photo keeps its preview.
     pub fn set_raw_sensor(&mut self, backend: RawSensorBackend) {
         self.develop.set_raw_sensor(backend);

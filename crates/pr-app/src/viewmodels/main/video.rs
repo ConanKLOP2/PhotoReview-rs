@@ -226,7 +226,7 @@ impl MainViewModel {
 
     /// "Show videos".
     pub fn videos_shown(&self) -> bool {
-        self.features.video.show
+        self.features.video.show && !self.basic_mode()
     }
 
     /// The video navigated to and what was read about it.
@@ -277,7 +277,7 @@ impl MainViewModel {
 
     /// A load of `folder` starts, asked to show `initial_path`.
     pub(super) fn video_load_started(&mut self, folder: &str, initial_path: Option<&str>) {
-        let listed = self.features.video.show
+        let listed = self.videos_shown()
             || self
                 .folder_coordinator
                 .videos_folder()
@@ -289,7 +289,7 @@ impl MainViewModel {
     /// Starts a user's load again that runs without the videos the switch asks for. Waiting for it to end would lose a
     /// saved position on a video: the load falls back to a photo, and a reload keeps that one.
     fn video_restart_load(&mut self) -> ChangeSet {
-        if !self.features.video.show || self.features.video.listed || self.is_closed {
+        if !self.videos_shown() || self.features.video.listed || self.is_closed {
             return ChangeSet::default();
         }
         // Taken, so the old load gets no completion of its own: the folder was claimed once and is released once.
@@ -301,7 +301,7 @@ impl MainViewModel {
     }
 
     fn video_apply_switch(&mut self) {
-        let show = self.features.video.show;
+        let show = self.videos_shown();
         self.folder_coordinator.set_videos_listed(show);
         self.sibling_navigator.set_videos_listed(show);
     }
@@ -320,7 +320,7 @@ impl MainViewModel {
         }
         self.features.video.reload = false;
         // Nothing was opened yet, or the last load already lists what the switch asks for.
-        if self.folder_load_epoch == 0 || self.features.video.listed == self.features.video.show {
+        if self.folder_load_epoch == 0 || self.features.video.listed == self.videos_shown() {
             return ChangeSet::default();
         }
         if let Some(preload) = &self.preload_controller {
@@ -417,6 +417,18 @@ impl MainViewModel {
         result
     }
 
+    /// Basic mode changed: videos leave the list, or come back to it.
+    pub(super) fn video_follow_basic_mode(&mut self) -> ChangeSet {
+        if self.basic_mode() {
+            // A folder a video was opened in keeps listing them until this.
+            self.folder_coordinator.forget_videos_folder();
+            self.features.video.hint = None;
+        }
+        self.video_apply_switch();
+        self.features.video.reload = true;
+        self.video_reload()
+    }
+
     pub(super) fn video_takes(&self, key: FeatureKey) -> bool {
         matches!(
             key,
@@ -455,7 +467,7 @@ impl MainViewModel {
 
     /// As [`video_in_loupe`](Self::video_in_loupe), when it may be played now; a slideshow shows the poster.
     fn video_playable(&self) -> Option<&str> {
-        if self.features.video.playback.is_none() || self.slideshow_running() {
+        if self.features.video.playback.is_none() || self.slideshow_running() || self.basic_mode() {
             return None;
         }
         self.video_in_loupe()

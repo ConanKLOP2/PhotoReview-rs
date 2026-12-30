@@ -6,7 +6,7 @@
 //! Reading never fails: a missing, unreadable or damaged file, or a newer `version`, gives the defaults. A missing
 //! field takes its default, an unknown field is ignored. Writing is an atomic replace and never overwrites a file of a
 //! newer version. `"saveCpuAndRam":true` is written only while that switch is on; a value that is not a boolean reads as
-//! off and leaves the other fields alone. `"closed":["curve",...]`, the closed sections in the order of
+//! off and leaves the other fields alone. `"basicMode":true` (Basic mode) follows the same two rules. `"closed":["curve",...]`, the closed sections in the order of
 //! [`SECTION_NAMES`], is written only once the user has opened or closed one; unknown names, entries that are no string
 //! and a value that is no list are ignored. `"known"` beside it is how many sections the writer had: a later one that
 //! starts closed stays closed.
@@ -179,6 +179,9 @@ pub struct WorkspaceSettings {
     pub cell_dip: u16,
     /// Preload only around the current photo and keep a smaller preview cache.
     pub save_cpu_and_ram: bool,
+    /// Basic mode: the app as before the Lightroom-style features. The stored layout and every other choice are kept
+    /// and count again once it is off.
+    pub basic_mode: bool,
     /// `None` until the user has opened or closed a section.
     pub closed: Option<ClosedSections>,
 }
@@ -190,6 +193,7 @@ impl Default for WorkspaceSettings {
             panels: PanelFlags::default(),
             cell_dip: DEFAULT_CELL_DIP,
             save_cpu_and_ram: false,
+            basic_mode: false,
             closed: None,
         }
     }
@@ -230,6 +234,7 @@ fn try_parse(text: &str) -> Option<WorkspaceSettings> {
         result.cell_dip = u16::try_from(cell).unwrap_or(DEFAULT_CELL_DIP);
     }
     result.save_cpu_and_ram = object.get("saveCpuAndRam").and_then(Value::as_bool).unwrap_or(false);
+    result.basic_mode = object.get("basicMode").and_then(Value::as_bool).unwrap_or(false);
     let known = object
         .get("known")
         .and_then(Value::as_u64)
@@ -260,13 +265,14 @@ pub fn to_text(value: &WorkspaceSettings) -> String {
     } else {
         ""
     };
+    let basic = if value.basic_mode { ",\"basicMode\":true" } else { "" };
     let closed = value.closed.map_or_else(String::new, |set| {
         let names: Vec<String> = set.names().map(|name| format!("\"{name}\"")).collect();
         let known = SECTION_NAMES.len();
         format!(",\"known\":{known},\"closed\":[{}]", names.join(","))
     });
     format!(
-        "{{\"version\":{VERSION},\"layout\":\"{}\",\"panels\":{{\"top\":{top},\"left\":{left},\"right\":{right},\"film\":{film}}},\"cell\":{}{low_resource}{closed}}}",
+        "{{\"version\":{VERSION},\"layout\":\"{}\",\"panels\":{{\"top\":{top},\"left\":{left},\"right\":{right},\"film\":{film}}},\"cell\":{}{low_resource}{basic}{closed}}}",
         value.layout.as_str(),
         value.cell_dip.clamp(MIN_CELL_DIP, MAX_CELL_DIP),
     )

@@ -29,6 +29,7 @@ mod action_list_json;
 mod action_profiles;
 mod app_backup_vm;
 mod auto_adjust;
+mod basic_mode;
 mod batch_collection;
 mod batch_edit;
 mod batch_export;

@@ -100,6 +100,14 @@ pub trait OverlayCommands {
 
     /// Rust-only: switch "save CPU and RAM" on or off.
     fn toggle_low_resource(&mut self) {}
+
+    /// Rust-only: `(Basic mode on, UI language code)` for its entry; `None` shows no entry.
+    fn basic_switch(&mut self) -> Option<(bool, String)> {
+        None
+    }
+
+    /// Rust-only: switch Basic mode on or off.
+    fn toggle_basic(&mut self) {}
 }
 
 /// C# `ToolsMenu.Build(bool hasImages)`: the menu model (`ContextMenuModelBuilder.BuildToolsMenu`). The six
@@ -170,6 +178,27 @@ pub fn low_resource_entries(enabled: bool, language_code: &str) -> [MenuItemMode
     ]
 }
 
+/// Rust-only: the Basic mode entry, not one of the C# items.
+pub const TOGGLE_BASIC: &str = "Tools.BasicMode";
+
+/// Rust-only: a separator and the Basic mode switch, the last entries in either mode.
+pub fn basic_entries(enabled: bool, language_code: &str) -> [MenuItemModel; 2] {
+    let text = text_for(language_code, FeatureText::BasicModeSwitch);
+    [
+        separator("Separator.Tools.BasicMode".to_owned()),
+        MenuItemModel {
+            id: TOGGLE_BASIC.to_owned(),
+            kind: MenuItemKind::Toggle,
+            text: text.clone(),
+            shortcut_text: None,
+            is_enabled: true,
+            is_checked: enabled,
+            children: Vec::new(),
+            automation_name: Some(text),
+        },
+    ]
+}
+
 /// Rust-only (W5): the layout entry, not one of the C# items.
 pub const TOGGLE_LAYOUT: &str = "Tools.Layout";
 
@@ -225,6 +254,7 @@ pub fn execute(id: Option<&str>, commands: &mut dyn OverlayCommands, has_images:
         Some(TOGGLE_JPEG_XMP) => commands.toggle_jpeg_xmp(),
         Some(TOGGLE_LAYOUT) => commands.toggle_layout(),
         Some(TOGGLE_LOW_RESOURCE) => commands.toggle_low_resource(),
+        Some(TOGGLE_BASIC) => commands.toggle_basic(),
         _ => return false,
     }
     true

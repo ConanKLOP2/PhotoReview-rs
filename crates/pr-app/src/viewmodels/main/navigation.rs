@@ -355,6 +355,9 @@ impl MainViewModel {
 
     /// The mark key: [`toggle_survey_mark`](Self::toggle_survey_mark) and a status line that says what happened.
     pub fn mark_for_survey(&mut self) -> ChangeSet {
+        if self.basic_mode() {
+            return ChangeSet::default();
+        }
         let outcome = self.toggle_survey_mark();
         self.show_mark_outcome(outcome)
     }
@@ -386,6 +389,9 @@ impl MainViewModel {
     /// The survey key: closes the open survey, else opens one and says why it cannot when the reason lasts (a file
     /// action, fewer than two photos).
     pub fn toggle_survey(&mut self) -> ChangeSet {
+        if self.basic_mode() {
+            return ChangeSet::default();
+        }
         if self.presenter.survey().is_open() {
             return self.close_survey();
         }
@@ -1054,7 +1060,7 @@ impl MainViewModel {
         let mut input = parse(listed);
         // Rust-only: a video opened while "Show videos" is off is shown for its folder.
         let mut video_folder = None;
-        if !listed && !input.is_valid() {
+        if !listed && !self.basic_mode() && !input.is_valid() {
             let with_videos = parse(true);
             if with_videos.is_valid() && with_videos.initial_image_path.as_deref().is_some_and(is_video_path) {
                 video_folder = with_videos.folder_path.clone();
@@ -1359,6 +1365,16 @@ impl MainViewModel {
         let result = self.presenter.compare_mut().apply_request(request, step);
         let changes = self.with_presenter(|presenter, env| presenter.refresh_multi_detail(env));
         (result, self.finish_presenter_call(changes))
+    }
+
+    /// Basic mode: the cells are at Fit again, as there is no zoom to take it back with.
+    pub(super) fn reset_compare_view(&mut self) -> ChangeSet {
+        if !self.presenter.multi_view_visible() {
+            return ChangeSet::default();
+        }
+        *self.presenter.compare_mut().sync_view_mut() = crate::viewport::sync_view::SyncView::fit();
+        let changes = self.with_presenter(|presenter, env| presenter.refresh_multi_detail(env));
+        self.finish_presenter_call(changes)
     }
 
     /// Rust-only (C4): the Compare cells may have moved without a gesture (window size, DPI, status panel height). Loads or

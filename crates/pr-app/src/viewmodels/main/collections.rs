@@ -298,7 +298,7 @@ pub(super) fn is_quick_name(name: &str) -> bool {
 impl MainViewModel {
     /// True when the `B` key and the collections menu are on.
     pub fn collections_enabled(&self) -> bool {
-        self.collections.store.is_some()
+        self.collections.store.is_some() && !self.basic_mode()
     }
 
     /// The `B` key: the photo on screen goes into the Quick Collection, or out of it. It waits behind the keys that
@@ -585,6 +585,9 @@ impl MainViewModel {
 
     /// What the collections submenu shows now; `None` without a store or a photo. Reads no file.
     pub fn collection_menu_state(&self) -> Option<CollectionMenuState> {
+        if self.basic_mode() {
+            return None;
+        }
         self.collections.store.as_ref()?;
         let photo = self.action_source()?;
         let mine: Vec<String> = self

@@ -155,6 +155,9 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn set_menu_open(&self, open: bool) {
         self.services.with_view_model(&mut |vm| vm.follow_menu_shown(open));
     }
+    fn basic_mode(&self) -> bool {
+        self.read(MainViewModel::basic_mode)
+    }
     fn can_copy_path(&self) -> bool {
         self.read(MainViewModel::can_copy_current_file_path)
     }

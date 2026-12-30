@@ -55,6 +55,10 @@ pub trait ContextMenuActions {
     fn report_file_command_not_run(&self);
     /// Rust-only: the menu opened, or it closed and the chosen command has run (`MainViewModel::follow_menu_shown`).
     fn set_menu_open(&self, _open: bool) {}
+    /// Rust-only: Basic mode, the menu of the C# app only.
+    fn basic_mode(&self) -> bool {
+        false
+    }
     /// C# `CanCopyPath` (`MainViewModel.CanCopyCurrentFilePath`).
     fn can_copy_path(&self) -> bool;
     /// C# `CanUndo` (always true in the window: an empty history is a no-op).
@@ -262,6 +266,15 @@ impl ContextMenuController {
         // Read before the menu shows: the one the user sees under the pointer.
         let file_target = self.actions.file_target();
         *self.file_target.borrow_mut() = file_target;
+        if self.actions.basic_mode() {
+            // No entry of a later menu can be chosen: forget what the last one was made for.
+            *self.rating_target.borrow_mut() = None;
+            *self.library_target.borrow_mut() = None;
+            *self.collection_target.borrow_mut() = None;
+            *self.edit_target.borrow_mut() = None;
+            self.export_presets.borrow_mut().clear();
+            return Ok(items);
+        }
         let rating_menu = self.actions.rating_menu();
         if let Some((values, language, _)) = &rating_menu {
             let mut entries = rating::entries(values, language, &settings, route);

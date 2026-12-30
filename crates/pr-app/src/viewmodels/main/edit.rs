@@ -625,7 +625,12 @@ impl MainViewModel {
 
     /// What the "Quick edit" submenu shows now; `None` without edits connected or one photo on screen. Reads no file.
     pub fn edit_menu_state(&self) -> Option<EditMenuState> {
-        if self.is_closed || self.edit.source.is_none() || !self.has_images() || self.multi_view_visible() {
+        if self.is_closed
+            || self.basic_mode()
+            || self.edit.source.is_none()
+            || !self.has_images()
+            || self.multi_view_visible()
+        {
             return None;
         }
         let photo = self.presenter.current_presented_path()?.to_owned();
@@ -827,6 +832,7 @@ impl MainViewModel {
             return self.leave_edit_mode();
         }
         if self.is_closed
+            || self.basic_mode()
             || self.edit.source.is_none()
             || !self.has_images()
             || self.multi_view_visible()

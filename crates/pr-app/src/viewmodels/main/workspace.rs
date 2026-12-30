@@ -125,7 +125,7 @@ pub struct Revisions {
 #[derive(Default)]
 pub(super) struct WorkspaceState {
     pub(super) settings: WorkspaceSettings,
-    store: Option<Arc<dyn WorkspaceStore>>,
+    pub(super) store: Option<Arc<dyn WorkspaceStore>>,
     /// The Library view is the grid.
     pub(super) grid: bool,
     /// The open survey is the two-photo view of Compare.
@@ -158,6 +158,9 @@ impl MainViewModel {
     pub fn set_workspace_store(&mut self, store: Arc<dyn WorkspaceStore>, initial: WorkspaceSettings) {
         self.workspace.store = Some(store);
         self.workspace.settings = initial;
+        if initial.basic_mode {
+            self.presenter.set_edits_suppressed(true);
+        }
         if initial.save_cpu_and_ram {
             self.apply_low_resource(true);
         }
@@ -227,7 +230,7 @@ impl MainViewModel {
         let has_images = self.has_images();
         FrameInfo {
             chrome: self.workspace_chrome(),
-            switch_available: self.workspace.store.is_some(),
+            switch_available: self.workspace.store.is_some() && !self.basic_mode(),
             has_images,
             develop_available: has_images && self.edit.source.is_some(),
             cropping: self.is_cropping(),
@@ -246,7 +249,7 @@ impl MainViewModel {
         }
     }
 
-    fn language_code(&self) -> String {
+    pub(super) fn language_code(&self) -> String {
         self.with_ctx(|ctx| ctx.texts.code().to_owned())
     }
 
@@ -257,8 +260,12 @@ impl MainViewModel {
 
     /// What decides the layout besides the window size.
     pub fn workspace_chrome(&self) -> Chrome {
+        let mut settings = self.workspace.settings;
+        if !self.workspace_layout_on() {
+            settings.layout = LayoutChoice::Classic;
+        }
         Chrome {
-            settings: self.workspace.settings,
+            settings,
             module: self.workspace_module(),
             view: self.workspace_view(),
             fullscreen: self.viewer.borrow().is_fullscreen(),
@@ -301,7 +308,7 @@ impl MainViewModel {
 
     /// The layout is the workspace one.
     pub(super) fn workspace_layout_on(&self) -> bool {
-        self.workspace.settings.layout == LayoutChoice::Workspace
+        !self.basic_mode() && self.workspace.settings.layout == LayoutChoice::Workspace
     }
 
     /// Which keys the router takes over. Develop counts from the wish on, so that Ctrl+Z never falls through to the
@@ -389,24 +396,13 @@ impl MainViewModel {
     /// Changes between the Classic and the workspace layout. Photo, zoom, filter, Compare, Survey and the edit session
     /// stay; Classic forgets the grid and a wait for Develop, and ends Before/After (it has no key for it).
     pub fn switch_layout(&mut self) -> ChangeSet {
-        if self.is_closed {
+        if self.is_closed || self.basic_mode() {
             return ChangeSet::default();
         }
         let mut result = workspace_change();
         let to_classic = self.workspace_layout_on();
         let next = if to_classic {
-            result.merge(self.set_before_after(false));
-            result.merge(self.close_crop());
-            result.merge(self.close_masks());
-            result.merge(self.close_neutral_pick());
-            result.merge(self.close_guided_upright());
-            self.workspace.grid = false;
-            self.forget_develop_wish();
-            // Classic never has a selection.
-            result.merge(self.clear_selection());
-            // Classic has no list for the result.
-            result.merge(self.cancel_library_search());
-            result.merge(self.leave_unlisted_param(true));
+            result.merge(self.leave_workspace_views());
             LayoutChoice::Classic
         } else {
             result.merge(self.leave_unlisted_param(false));
@@ -422,6 +418,23 @@ impl MainViewModel {
             result.merge(self.leave_list_for_classic());
         }
         result.workspace = true;
+        result
+    }
+
+    /// Ends what only the workspace layout can show.
+    pub(super) fn leave_workspace_views(&mut self) -> ChangeSet {
+        let mut result = self.set_before_after(false);
+        result.merge(self.close_crop());
+        result.merge(self.close_masks());
+        result.merge(self.close_neutral_pick());
+        result.merge(self.close_guided_upright());
+        self.workspace.grid = false;
+        self.forget_develop_wish();
+        // Classic never has a selection.
+        result.merge(self.clear_selection());
+        // Classic has no list for the result.
+        result.merge(self.cancel_library_search());
+        result.merge(self.leave_unlisted_param(true));
         result
     }
 
@@ -830,7 +843,7 @@ impl MainViewModel {
         std::mem::take(&mut *self.workspace.waiters.borrow_mut())
     }
 
-    fn queue_workspace_save(&mut self) {
+    pub(super) fn queue_workspace_save(&mut self) {
         let Some(store) = self.workspace.store.clone() else {
             return;
         };

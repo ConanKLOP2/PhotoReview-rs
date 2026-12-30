@@ -593,6 +593,9 @@ impl MainViewModel {
 
     /// What the "Filter and sort" submenu shows now; `None` without an index or a photo. Reads no file.
     pub fn library_menu_state(&self) -> Option<LibraryMenuState> {
+        if self.basic_mode() {
+            return None;
+        }
         let index = self.library.index.as_ref()?;
         if self.catalog.count() == 0 {
             return None;

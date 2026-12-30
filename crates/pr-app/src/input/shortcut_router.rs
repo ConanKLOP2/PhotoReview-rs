@@ -82,6 +82,8 @@ pub struct RouteState {
     pub curve_point: bool,
     /// Rust-only: the feature keys that are on. Empty: none of them exists.
     pub features: FeatureKeySet,
+    /// Rust-only: Basic mode. Every Rust-only key is off, whatever the other flags say.
+    pub basic: bool,
 }
 
 impl RouteState {
@@ -101,6 +103,21 @@ impl RouteState {
             workspace: WorkspaceKeys::Off,
             curve_point: false,
             features: FeatureKeySet::default(),
+            basic: false,
+        }
+    }
+
+    /// Basic mode: the flags of the C# router only.
+    fn without_extras(self) -> Self {
+        Self {
+            is_edit_mode: false,
+            workspace: WorkspaceKeys::Off,
+            rating_enabled: false,
+            collections_enabled: false,
+            survey: SurveyKeys::Off,
+            curve_point: false,
+            features: FeatureKeySet::default(),
+            ..self
         }
     }
 }
@@ -246,6 +263,7 @@ impl ShortcutRouter {
         modifiers: KeyModifiers,
         state: RouteState,
     ) -> Option<ReviewCommand> {
+        let state = if state.basic { state.without_extras() } else { state };
         let b = &self.bindings;
         let pressed = if key == KeyId::SYSTEM { system_key } else { key };
         let is = |binding: Option<KeyId>| binding == Some(key);
@@ -317,13 +335,15 @@ impl ShortcutRouter {
             return None;
         }
         // Rust-only (E4): not in Compare or the survey.
-        if !state.is_compare_visible
+        if !state.basic
+            && !state.is_compare_visible
             && let Some(command) = self.edit_command(key, modifiers, state.is_edit_mode)
         {
             return Some(command);
         }
         // Rust-only (E6): Ctrl+E is a fixed key; a binding of the user that keeps every chord still wins. Not in a survey.
         if key == KeyId::E
+            && !state.basic
             && state.survey != SurveyKeys::Open
             && modifiers == KeyModifiers::CONTROL
             && !(is(b.toggle_fit) || is(b.zoom_in) || is(b.zoom_out))
