@@ -115,11 +115,77 @@ pub fn get_full_path(path: &str) -> Result<String, PathError> {
     // form, except that .NET garbles it when the walk-back reaches the root (see `expand_short_names`).
     if full.contains('~')
         && !path.starts_with("\x5c\x5c?\x5c")
+        && !expansion_is_identity(&full)
         && let Some(long) = expand_short_names(&full)
     {
         return Ok(long);
     }
     Ok(full)
+}
+
+/// True only when [`expand_short_names`] is known to return `full` unchanged, found more cheaply than by asking
+/// `GetLongPathNameW`, which lists one folder per component that may be a short name (~0.5 ms for a deep path).
+///
+/// One handle gives the file system's own long, on-disk-case spelling of the whole path. When that equals `full`,
+/// every component already is its long name. For a missing last component the same is asked of the parent (the
+/// expansion keeps the missing tail as given). Every other case (short name, other letter case, junction, mapped
+/// drive, UNC, device, missing folder, any other error) is false, so the .NET port decides. Nothing is cached.
+#[cfg(windows)]
+fn expansion_is_identity(full: &str) -> bool {
+    let b = full.as_bytes();
+    // Drive-letter paths only: `X:\` followed by something.
+    if !(b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\') {
+        return false;
+    }
+    match is_final_spelling(full) {
+        Ok(same) => same,
+        Err(error) if error.raw_os_error() == Some(2) => {
+            // ERROR_FILE_NOT_FOUND: the folder exists and has no entry of this long or short name. A parent that is
+            // the root stays with the port (its walk-back treats the root specially).
+            full.rfind('\\')
+                .is_some_and(|end| end > 2 && is_final_spelling(&full[..end]).unwrap_or(false))
+        }
+        Err(_) => false,
+    }
+}
+
+/// Whether the final path of `path` (a drive-letter full path) is spelled exactly like it (drive letter in any case).
+/// Opens the entry itself (a link is not followed) with no access rights, so sharing modes do not matter.
+#[cfg(windows)]
+fn is_final_spelling(path: &str) -> std::io::Result<bool> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFinalPathNameByHandleW(file: RawHandle, path: *mut u16, cch: u32, flags: u32) -> u32;
+    }
+
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // needed to open a folder
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    let extended = format!(r"\\?\{path}");
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&extended)?;
+    let expected: Vec<u16> = extended.encode_utf16().collect();
+    // A longer final path cannot be equal, so it does not need to fit.
+    let mut buf = vec![0_u16; expected.len() + 1];
+    let cap = u32::try_from(buf.len()).unwrap_or(u32::MAX);
+    // SAFETY: the handle is open for the whole call (`file` is alive); `buf` is valid for `cap` u16 writes.
+    // Flags 0 = normalized name with a drive letter.
+    let n = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), cap, 0) } as usize;
+    // `\\?\X:`: index 4 is the drive letter.
+    Ok(n == expected.len()
+        && buf[..4] == expected[..4]
+        && u8::try_from(buf[4]).is_ok_and(|d| d.eq_ignore_ascii_case(&path.as_bytes()[0]))
+        && buf[5..n] == expected[5..])
+}
+
+#[cfg(not(windows))]
+fn expansion_is_identity(_full: &str) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -346,4 +412,28 @@ fn normalize_directory_separators(path: &str) -> String {
         out.push(c);
     }
     out
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::expansion_is_identity;
+
+    // Behaviour tests pass with or without the shortcut; this pins that it is taken at all (and when it is not).
+    #[test]
+    fn expansion_is_identity_only_for_the_final_spelling() {
+        let root = pr_test_support::TempRoot::new("identity");
+        std::fs::create_dir_all(root.join("x~y")).expect("folder");
+        std::fs::write(root.join("x~y").join("File~.txt"), b"").expect("file");
+        let long = std::fs::canonicalize(root.join("x~y"))
+            .expect("canonical")
+            .to_string_lossy()
+            .into_owned();
+        let long = long.strip_prefix(r"\\?\").expect("verbatim");
+        for yes in [r"\File~.txt", r"\missing~1.txt", ""] {
+            assert!(expansion_is_identity(&format!("{long}{yes}")), "{yes:?}");
+        }
+        for no in [r"\file~.TXT", r"\no~\file.txt", r"\*~"] {
+            assert!(!expansion_is_identity(&format!("{long}{no}")), "{no:?}");
+        }
+    }
 }

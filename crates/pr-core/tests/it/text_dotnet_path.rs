@@ -149,6 +149,124 @@ fn get_full_path_expands_existing_short_names() {
     assert_eq!(get_full_path(r"C:\NOSUCH~1\x"), Ok(r"C:\NOSUCH~1\x".to_owned()));
 }
 
+/// A temp folder in the file system's own long, on-disk-case spelling, holding a folder with a literal `~`.
+#[cfg(windows)]
+fn tilde_tree(label: &str) -> (pr_test_support::TempRoot, String) {
+    let root = pr_test_support::TempRoot::new(label);
+    let dir = root.join("x~y");
+    std::fs::create_dir_all(dir.join("Long Folder Name ~ Here")).expect("folders");
+    std::fs::create_dir_all(dir.join("MiXeD")).expect("folders");
+    std::fs::write(dir.join("MiXeD").join("ImG_1.JpG"), b"").expect("file");
+    std::fs::write(dir.join("Long Folder Name ~ Here").join("Another Long File~.jpeg"), b"").expect("file");
+    let long = std::fs::canonicalize(&dir)
+        .expect("canonical")
+        .to_string_lossy()
+        .into_owned();
+    let long = long.strip_prefix(r"\\?\").expect("verbatim").to_owned();
+    (root, long)
+}
+
+// A literal `~` in a long name is no short name: the path comes back as given, whether or not the tail exists.
+#[cfg(windows)]
+#[test]
+fn get_full_path_keeps_a_literal_tilde_in_long_names() {
+    let (_root, base) = tilde_tree("tilde-literal");
+    for tail in [
+        "",
+        r"\",
+        r"\MiXeD\ImG_1.JpG",
+        r"\Long Folder Name ~ Here",
+        r"\Long Folder Name ~ Here\Another Long File~.jpeg",
+        r"\Long Folder Name ~ Here\Another Long File~.jpeg:stream",
+        r"\Long Folder Name ~ Here\Missing File ~1.jpeg",
+        r"\MiXeD\NOPE~1.JPG",
+        r"\No Such Folder~1\ImG_1.JpG",
+        r"\MiXeD\ImG_1.JpG\below~1",
+        r"\MiXeD\*~1",
+    ] {
+        let path = format!("{base}{tail}");
+        assert_eq!(get_full_path(&path), Ok(path.clone()), "{tail:?}");
+    }
+}
+
+// .NET (GetLongPathNameW) rewrites a component that may be a short name to its on-disk letter case, keeps the case of
+// a long one, and keeps a missing tail and the drive letter as given.
+#[cfg(windows)]
+#[test]
+fn get_full_path_restores_the_case_of_components_that_may_be_short_names() {
+    let (_root, base) = tilde_tree("tilde-case");
+    assert_eq!(
+        get_full_path(&format!(r"{base}\mixed\img_1.jpg")),
+        Ok(format!(r"{base}\MiXeD\ImG_1.JpG"))
+    );
+    assert_eq!(
+        get_full_path(&format!(r"{base}\mixed\NOPE.JPG")),
+        Ok(format!(r"{base}\MiXeD\NOPE.JPG"))
+    );
+    let lower_long = format!(r"{base}\long folder name ~ here\another long file~.jpeg");
+    assert_eq!(get_full_path(&lower_long), Ok(lower_long.clone()));
+    let lower_drive = format!("{}{}", base[..1].to_ascii_lowercase(), &base[1..]);
+    assert_eq!(get_full_path(&lower_drive), Ok(lower_drive.clone()));
+}
+
+/// The 8.3 spelling of an existing path (unchanged where the volume makes no short names).
+#[cfg(windows)]
+fn short_path(path: &str) -> String {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetShortPathNameW(long: *const u16, short: *mut u16, cch: u32) -> u32;
+    }
+    let input: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let mut buf = vec![0_u16; 1024];
+    // SAFETY: `input` is NUL-terminated; `buf` is valid for 1024 u16 writes.
+    let n = unsafe { GetShortPathNameW(input.as_ptr(), buf.as_mut_ptr(), 1024) } as usize;
+    assert!(n > 0 && n < buf.len(), "no short path for {path:?}");
+    String::from_utf16_lossy(&buf[..n])
+}
+
+#[cfg(windows)]
+#[test]
+fn get_full_path_expands_short_names_of_files_and_folders_with_missing_tails() {
+    let (_root, base) = tilde_tree("tilde-short");
+    let folder = format!(r"{base}\Long Folder Name ~ Here");
+    let file = format!(r"{folder}\Another Long File~.jpeg");
+    let (short_folder, short_file) = (short_path(&folder), short_path(&file));
+    if short_file.eq_ignore_ascii_case(&file) {
+        return; // this volume has no 8.3 aliases
+    }
+    let leaf = short_file.rsplit('\\').next().expect("leaf").to_owned();
+    assert!(leaf.contains('~'), "{leaf:?}");
+    assert_eq!(get_full_path(&short_file), Ok(file.clone()));
+    assert_eq!(get_full_path(&format!(r"{folder}\{leaf}")), Ok(file.clone()));
+    for tail in ["", r"\NOPE.JPG", r"\No Such~1\a.jpg"] {
+        assert_eq!(
+            get_full_path(&format!("{short_folder}{tail}")),
+            Ok(format!("{folder}{tail}")),
+            "{tail:?}"
+        );
+    }
+}
+
+// .NET does not resolve links: a path through a junction stays spelled through it.
+#[cfg(windows)]
+#[test]
+fn get_full_path_does_not_resolve_a_junction() {
+    let (root, base) = tilde_tree("tilde-junction");
+    let parent = base.strip_suffix(r"\x~y").expect("parent");
+    let link = format!(r"{parent}\link~");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J", &link, &base])
+        .output()
+        .expect("mklink");
+    assert!(made.status.success(), "{made:?}");
+    for tail in ["", r"\MiXeD\ImG_1.JpG", r"\MiXeD\NOPE.JPG"] {
+        let path = format!("{link}{tail}");
+        assert_eq!(get_full_path(&path), Ok(path.clone()), "{tail:?}");
+    }
+    std::fs::remove_dir(&link).expect("remove junction");
+    drop(root);
+}
+
 // Kills the `i > 4` guard mutation: a bare device prefix followed by a separator has root length 4.
 #[test]
 fn bare_device_prefix_with_separator() {
