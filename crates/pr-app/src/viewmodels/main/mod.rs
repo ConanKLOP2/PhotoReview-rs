@@ -42,6 +42,7 @@ mod analysis;
 mod app_backup;
 mod assistant;
 mod assistant_undo;
+mod basic;
 mod batch;
 mod batch_collection;
 mod batch_edit;

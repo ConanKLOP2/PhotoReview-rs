@@ -373,6 +373,11 @@ impl FolderLoadCoordinator {
             .map(|full| trim_ending_directory_separator(&full).to_owned());
     }
 
+    /// Takes back [`show_videos_in`](Self::show_videos_in).
+    pub fn forget_videos_folder(&mut self) {
+        self.videos_folder = None;
+    }
+
     /// Rust-only: the folder of [`show_videos_in`](Self::show_videos_in).
     pub fn videos_folder(&self) -> Option<&str> {
         self.videos_folder.as_deref()

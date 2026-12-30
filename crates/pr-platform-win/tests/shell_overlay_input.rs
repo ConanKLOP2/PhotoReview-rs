@@ -378,6 +378,37 @@ fn tools_button_shows_the_tools_menu_below_the_button_in_screen_dips() {
     assert_eq!(ids, TOOLS_IDS.to_vec());
 }
 
+// Rust-only: Basic mode leaves the C# items and the way back.
+#[test]
+fn basic_mode_leaves_only_the_csharp_tools_and_its_own_switch() {
+    let rig = rig();
+    rig.layout.set(Some(false));
+    rig.basic.set(Some(true));
+    *rig.menus.answer.borrow_mut() = MenuAnswer::Chosen("Tools.BasicMode");
+    rig.click(OverlayButton::Tools);
+
+    let shown = rig.menus.shown.borrow();
+    let ids: Vec<&str> = shown[0].0.iter().map(|(id, _)| id.as_str()).collect();
+    let mut expected = TOOLS_IDS.to_vec();
+    expected.extend(["Separator.Tools.BasicMode", "Tools.BasicMode"]);
+    assert_eq!(ids, expected);
+    assert_eq!(rig.log(), vec!["ToggleBasic".to_owned()]);
+}
+
+// Rust-only: with Basic mode off the other entries are there as well.
+#[test]
+fn the_basic_mode_switch_is_the_last_tools_entry_when_it_is_off() {
+    let rig = rig();
+    rig.layout.set(Some(false));
+    rig.basic.set(Some(false));
+    rig.click(OverlayButton::Tools);
+
+    let shown = rig.menus.shown.borrow();
+    let ids: Vec<&str> = shown[0].0.iter().map(|(id, _)| id.as_str()).collect();
+    assert!(ids.contains(&"Tools.Rating") && ids.contains(&"Tools.Layout"));
+    assert_eq!(ids.last(), Some(&"Tools.BasicMode"));
+}
+
 // C#: ShellOverlayBehaviorTests.ToolsMenu_ChosenItemRunsItsCommand
 #[test]
 fn tools_menu_chosen_item_runs_its_command() {

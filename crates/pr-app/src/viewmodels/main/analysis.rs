@@ -921,6 +921,11 @@ impl MainViewModel {
         ChangeSet::default()
     }
 
+    /// Photos are being sent for analysis.
+    pub(super) fn analysis_running(&self) -> bool {
+        self.analysis.running.is_some()
+    }
+
     /// For a closing window: it does not wait for the run.
     pub(super) fn stop_analysis(&self) {
         if let Some(run) = &self.analysis.running {

@@ -182,6 +182,9 @@ impl MainViewModel {
 
     /// The "More tools" end of the right-click menu; empty while no feature has an entry.
     pub fn feature_menu(&self) -> Vec<MenuItemModel> {
+        if self.basic_mode() {
+            return Vec::new();
+        }
         let mut entries = self.second_screen_menu();
         entries.extend(self.stacks_menu());
         entries.extend(self.slideshow_menu());
@@ -200,6 +203,9 @@ impl MainViewModel {
 
     /// Runs the menu entry `id` (`Feature.<Name>...`); a feature ignores the ids of the others.
     pub fn apply_feature(&mut self, id: &str) -> ChangeSet {
+        if self.basic_mode() {
+            return ChangeSet::default();
+        }
         let mut result = self.second_screen_action(id);
         result.merge(self.stacks_action(id));
         result.merge(self.slideshow_action(id));
@@ -218,6 +224,9 @@ impl MainViewModel {
 
     /// The feature keys that are on now, for the shortcut router.
     pub fn feature_keys(&self) -> FeatureKeySet {
+        if self.basic_mode() {
+            return FeatureKeySet::default();
+        }
         FeatureKey::ALL
             .into_iter()
             .filter(|key| self.feature_takes(*key))
@@ -242,7 +251,7 @@ impl MainViewModel {
 
     /// A key of a feature: the first one that takes it gets it.
     pub fn apply_feature_command(&mut self, command: ReviewCommand) -> ChangeSet {
-        let Some(key) = command.feature_key() else {
+        let Some(key) = command.feature_key().filter(|_| !self.basic_mode()) else {
             return ChangeSet::default();
         };
         if self.second_screen_takes(key) {
@@ -344,6 +353,23 @@ impl MainViewModel {
         self.places_close();
         self.people_close();
         self.video_close();
+    }
+
+    /// Basic mode turns on: whatever a feature has running or on screen ends. Stored settings stay as they are.
+    pub(super) fn stop_features_for_basic_mode(&mut self) -> ChangeSet {
+        let mut result = self.slideshow_stop_for_dialog();
+        result.merge(self.video_stop());
+        result.merge(self.follow_stop_for_basic_mode());
+        self.second_screen_source_left();
+        self.leave_second_grid();
+        result
+    }
+
+    /// Basic mode changed: what a feature shows without being asked follows it.
+    pub(super) fn follow_basic_mode_in_features(&mut self) -> ChangeSet {
+        let mut result = self.video_follow_basic_mode();
+        result.merge(self.proof_follow_basic_mode());
+        result
     }
 
     /// Esc: stops what the first feature has to stop.

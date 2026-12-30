@@ -134,6 +134,10 @@ pub enum FeatureText<'a> {
     RatingSwitch,
     /// The menu entry that saves CPU and RAM by preloading less.
     LowResourceSwitch,
+    /// The menu entry that switches Basic mode.
+    BasicModeSwitch,
+    /// Basic mode was asked for while a job runs.
+    BasicModeBusy,
     /// The on/off switch could not be kept.
     SwitchNotSaved {
         detail: &'a str,
@@ -842,6 +846,8 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::PreviewOnly { files } => format!("Preview only: {files}"),
         FeatureText::RatingSwitch => "Rating, flags and labels".to_owned(),
         FeatureText::LowResourceSwitch => "Save CPU and RAM".to_owned(),
+        FeatureText::BasicModeSwitch => "Basic mode".to_owned(),
+        FeatureText::BasicModeBusy => "Wait for the running job to finish, then switch to Basic mode.".to_owned(),
         FeatureText::JpegSwitch => "Write ratings into JPEG files (changes the photo file)".to_owned(),
         FeatureText::JpegSwitchNotSaved { detail } => format!("The JPEG rating switch was not saved ({detail})."),
         FeatureText::SwitchNotSaved { detail } => format!("The rating switch was not saved ({detail})."),
@@ -1061,6 +1067,8 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::PreviewOnly { files } => format!("Chỉ có bản xem trước: {files}"),
         FeatureText::RatingSwitch => "Xếp hạng, cờ và nhãn màu".to_owned(),
         FeatureText::LowResourceSwitch => "Tiết kiệm CPU và RAM".to_owned(),
+        FeatureText::BasicModeSwitch => "Chế độ cơ bản".to_owned(),
+        FeatureText::BasicModeBusy => "Hãy chờ việc đang chạy kết thúc rồi bật chế độ cơ bản.".to_owned(),
         FeatureText::JpegSwitch => "Ghi xếp hạng vào tệp JPEG (thay đổi chính tệp ảnh)".to_owned(),
         FeatureText::JpegSwitchNotSaved { detail } => format!("Chưa lưu được công tắc ghi vào tệp JPEG ({detail})."),
         FeatureText::SwitchNotSaved { detail } => format!("Chưa lưu được công tắc xếp hạng ({detail})."),
@@ -1313,6 +1321,8 @@ mod tests {
             FeatureText::PreviewOnly { files: "F.cr3" },
             FeatureText::RatingSwitch,
             FeatureText::LowResourceSwitch,
+            FeatureText::BasicModeSwitch,
+            FeatureText::BasicModeBusy,
             FeatureText::SwitchNotSaved { detail: "D" },
             FeatureText::JpegSwitch,
             FeatureText::JpegSwitchNotSaved { detail: "D" },

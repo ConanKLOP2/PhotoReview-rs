@@ -130,6 +130,8 @@ struct FakeActions {
     presets: RefCell<Vec<ExportPreset>>,
     /// The workspace layout is on.
     workspace: Cell<bool>,
+    /// Basic mode is on.
+    basic: Cell<bool>,
     /// The entries of the features.
     features: RefCell<Vec<MenuItemModel>>,
     /// The state the router is asked with; `None`: the trait default.
@@ -160,6 +162,7 @@ impl FakeActions {
             export: Cell::new(false),
             presets: RefCell::new(Vec::new()),
             workspace: Cell::new(false),
+            basic: Cell::new(false),
             features: RefCell::new(Vec::new()),
             route: Cell::new(None),
             menu_open: RefCell::new(Vec::new()),
@@ -190,6 +193,9 @@ impl ContextMenuActions for FakeActions {
     }
     fn has_image(&self) -> bool {
         self.has_image.get()
+    }
+    fn basic_mode(&self) -> bool {
+        self.basic.get()
     }
     fn file_target(&self) -> Option<MenuFileTarget> {
         self.target.borrow().map(|photo| (photo.to_owned(), None))
@@ -750,6 +756,34 @@ fn show_builds_the_model_from_the_settings_at_open_time_not_at_construction() {
     assert!(!first.contains(&"MoveToRecycleBin".to_owned()));
     assert!(second.contains(&"MoveToRecycleBin".to_owned()));
     assert!(second.contains(&"ZoomSubmenu".to_owned()));
+}
+
+// Rust-only: whatever the later features would offer, Basic mode shows the menu of the C# app.
+#[test]
+fn basic_mode_shows_the_menu_without_any_later_entry() {
+    let env = create(nothing_hidden());
+    env.controller.show(PointD::default());
+    let plain = env.host.ids();
+
+    *env.actions.rated_photo.borrow_mut() = Some("a.jpg");
+    env.actions.export.set(true);
+    env.actions.workspace.set(true);
+    *env.actions.features.borrow_mut() = vec![MenuItemModel {
+        id: "Feature.Extra".to_owned(),
+        kind: MenuItemKind::Command,
+        text: "Extra".to_owned(),
+        shortcut_text: None,
+        is_enabled: true,
+        is_checked: false,
+        children: Vec::new(),
+        automation_name: None,
+    }];
+    env.controller.show(PointD::default());
+    assert_ne!(env.host.ids(), plain);
+
+    env.actions.basic.set(true);
+    env.controller.show(PointD::default());
+    assert_eq!(env.host.ids(), plain);
 }
 
 // C#: Show_ReadsClickZoomPercentLive_ForTheZoomToLevelTextAndThePresetCheck

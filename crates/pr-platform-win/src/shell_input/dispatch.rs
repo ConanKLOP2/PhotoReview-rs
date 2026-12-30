@@ -95,6 +95,10 @@ pub trait ShellInputHost {
     }
     /// C# `CurrentHasComparePair`.
     fn current_has_compare_pair(&self) -> bool;
+    /// Rust-only: Basic mode, without the later keys and the Compare gestures.
+    fn basic_mode(&self) -> bool {
+        false
+    }
     /// C# `CurrentHasCapturePair`.
     fn current_has_capture_pair(&self) -> bool;
     /// Rust-only (R5a): the rating, flag and label keys are on. Default: off.
@@ -660,7 +664,7 @@ impl ShellInput {
     /// C# `ApplyFitAsync()`: `apply_fit_start(.., cancel_pan = Pointer.cancel_pan)`; an `AwaitRender` continuation is posted at Render priority and
     /// resumed with `apply_fit_resume`.
     pub fn apply_fit(&self) {
-        if self.core.deps.host.is_compare_visible() {
+        if self.core.deps.host.is_compare_visible() && !self.core.deps.host.basic_mode() {
             self.core.compare_apply(CompareGesture::Fit, None, None);
             return;
         }
@@ -677,7 +681,7 @@ impl ShellInput {
     /// C# `Input.Pointer.SetClickZoomLevelAsync(percent)` (used by the Zoom menu, 14c and 14f): `set_click_zoom_level` plus its continuation.
     pub fn set_click_zoom_level(&self, percent: i32) {
         let core = &self.core;
-        if core.deps.host.is_compare_visible() {
+        if core.deps.host.is_compare_visible() && !core.deps.host.basic_mode() {
             core.compare_apply(CompareGesture::Level(percent), None, None);
             return;
         }
@@ -1013,6 +1017,7 @@ impl InputCore {
             return Ok(());
         }
         if self.deps.host.is_compare_visible()
+            && !self.deps.host.basic_mode()
             && let Some(gesture) = self.compare_command_gesture(command.kind)
         {
             self.compare_apply(gesture, None, Some(self.compare_keyboard_anchor()));
@@ -1129,6 +1134,9 @@ impl InputCore {
             return false;
         };
         self.deps.host.select_compare_side(side == CompareSide::Left);
+        if self.deps.host.basic_mode() {
+            return false;
+        }
         let side = side as usize;
         let request = self.compare_request(CompareGesture::CanPan, Some(side), None);
         if !self.deps.host.compare_gesture(&request) {
@@ -1179,6 +1187,9 @@ impl InputCore {
     }
 
     fn compare_wheel(&self, input: WheelInput, client_dip: PointD) -> bool {
+        if self.deps.host.basic_mode() {
+            return false;
+        }
         let settings = (self.deps.settings)();
         // The cell under the cursor takes the gesture (outside both cells: the selected one).
         let bottom = self.deps.host.compare_bottom_margin();
@@ -1274,6 +1285,7 @@ impl InputCore {
             workspace,
             curve_point: host.curve_point_armed(),
             features: host.feature_keys(),
+            basic: host.basic_mode(),
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },

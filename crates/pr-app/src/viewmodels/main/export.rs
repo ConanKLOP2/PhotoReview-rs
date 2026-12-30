@@ -481,6 +481,9 @@ impl MainViewModel {
 
     /// Makes the preset of this name the current options; nothing is exported. Nothing happens for a name not read.
     pub fn apply_export_preset(&mut self, name: &str) -> ChangeSet {
+        if self.basic_mode() {
+            return ChangeSet::default();
+        }
         let options = self
             .export
             .remembered
@@ -513,6 +516,9 @@ impl MainViewModel {
 
     /// Exports the current photo (in Compare: the selected one) with its saved edit.
     pub fn export_current(&mut self) -> ChangeSet {
+        if self.basic_mode() {
+            return ChangeSet::default();
+        }
         let Some(exporter) = self.export.exporter.clone() else {
             return ChangeSet::default();
         };
@@ -1002,6 +1008,9 @@ impl MainViewModel {
 
     /// What the "Export" submenu shows now; `None` without an exporter or a photo.
     pub fn export_menu_state(&self) -> Option<ExportMenuState> {
+        if self.basic_mode() {
+            return None;
+        }
         self.export.exporter.as_ref()?;
         if !self.has_images() {
             return None;
@@ -1017,6 +1026,9 @@ impl MainViewModel {
 
     /// An entry of that submenu was chosen.
     pub fn apply_export_action(&mut self, action: ExportMenuAction) -> ChangeSet {
+        if self.basic_mode() {
+            return ChangeSet::default();
+        }
         match action {
             ExportMenuAction::Run => return self.export_current(),
             ExportMenuAction::Options => return self.export_with_options(),

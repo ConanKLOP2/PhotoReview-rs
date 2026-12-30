@@ -169,6 +169,10 @@ impl MainViewModel {
     pub fn proof_window_shown(&mut self, window: ColourWindow, hwnd: isize) -> ChangeSet {
         let state = &mut self.features.proof;
         state.windows[window.index()].hwnd = Some(hwnd);
+        if self.basic_mode() {
+            return ChangeSet::default();
+        }
+        let state = &mut self.features.proof;
         if state.ready {
             return self.request_tables(window);
         }
@@ -184,6 +188,16 @@ impl MainViewModel {
             revision,
             ..WindowColour::default()
         };
+    }
+
+    /// Basic mode changed: the windows drop their conversion, or get it back.
+    pub(super) fn proof_follow_basic_mode(&mut self) -> ChangeSet {
+        let state = &self.features.proof;
+        if !self.basic_mode() && !state.ready && state.windows.iter().any(|window| window.hwnd.is_some()) {
+            self.load_proof_settings();
+            return ChangeSet::default();
+        }
+        self.proof_refresh()
     }
 
     /// Asks again for every window: a changed Windows profile sends no reliable message.
@@ -347,6 +361,8 @@ impl MainViewModel {
     }
 
     fn request_tables(&mut self, window: ColourWindow) -> ChangeSet {
+        // Basic mode draws every window unconverted; the stored settings stay.
+        let basic = self.basic_mode();
         let state = &mut self.features.proof;
         let Some(deps) = state.deps.clone() else {
             return ChangeSet::default();
@@ -354,8 +370,8 @@ impl MainViewModel {
         if self.is_closed || !state.ready {
             return ChangeSet::default();
         }
-        let manage = state.manage() && !state.effect_failed;
-        let proof = state.request();
+        let manage = !basic && state.manage() && !state.effect_failed;
+        let proof = state.request().filter(|_| !basic);
         let slot = &mut state.windows[window.index()];
         let Some(hwnd) = slot.hwnd else {
             return ChangeSet::default();

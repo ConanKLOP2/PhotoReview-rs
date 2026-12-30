@@ -1258,6 +1258,7 @@ impl MainViewModel {
             is_edit_mode: self.is_edit_mode(),
             workspace: self.workspace_keys(),
             curve_point: self.curve_point_armed(),
+            basic: self.basic_mode(),
             ..RouteState::new(false, self.has_images())
         }
     }

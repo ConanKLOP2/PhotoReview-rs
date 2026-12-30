@@ -307,7 +307,7 @@ impl MainViewModel {
 
     /// The user's on/off switch: shows at once, saved on a worker.
     pub fn toggle_rating(&mut self) -> ChangeSet {
-        if self.metadata.is_none() {
+        if self.metadata.is_none() || self.basic_mode() {
             return ChangeSet::default();
         }
         let enabled = !self.rating_enabled;
@@ -447,6 +447,9 @@ impl MainViewModel {
     /// The badge of the photo on screen: its rating values (with rating on) and the Quick Collection mark (L8); empty
     /// (hidden) when there is neither.
     pub(super) fn metadata_badge_text(&self) -> String {
+        if self.basic_mode() {
+            return String::new();
+        }
         let mut text = match self.rating_menu_state() {
             Some((values, code, _)) => badge_text(&values, &code),
             None => String::new(),
@@ -521,7 +524,7 @@ impl MainViewModel {
 
     /// True when the rating keys, badge and menu are on.
     pub fn rating_enabled(&self) -> bool {
-        self.rating_enabled && self.metadata.is_some()
+        self.rating_enabled && self.metadata.is_some() && !self.basic_mode()
     }
 
     /// Rating, flag and label to show for `photo`: what its sidecar held at the last read (the photo on screen is read,

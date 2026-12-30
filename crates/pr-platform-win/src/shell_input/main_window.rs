@@ -306,6 +306,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.current_has_capture_pair()).unwrap_or(false)
     }
 
+    fn basic_mode(&self) -> bool {
+        self.query(|vm| vm.basic_mode()).unwrap_or(false)
+    }
+
     fn rating_enabled(&self) -> bool {
         self.query(|vm| vm.rating_enabled()).unwrap_or(false)
     }
@@ -438,6 +442,10 @@ impl ShellInputHost for MainWindowInputHost {
             if command.kind == ReviewCommandType::Close {
                 return Ok(());
             }
+        }
+        // Rust-only: in Basic mode a later command does nothing, wherever it came from.
+        if !command.kind.available_in_basic_mode() && self.query(|vm| vm.basic_mode()).unwrap_or(false) {
+            return Ok(());
         }
         // Rust-only: a list from several folders runs only the commands it allows.
         if !list_view_allows(command.kind) && self.query(|vm| vm.is_list_view()).unwrap_or(false) {

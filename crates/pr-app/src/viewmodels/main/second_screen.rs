@@ -296,6 +296,11 @@ impl MainViewModel {
         ChangeSet::default()
     }
 
+    /// The second window is to be open: asked for by the user, and not in Basic mode (which keeps the wish stored).
+    pub fn second_screen_wanted(&self) -> bool {
+        self.features.second_screen.settings.open && !self.basic_mode()
+    }
+
     /// The settings, for the placement of the window.
     pub fn second_screen_settings(&self) -> &SecondScreenSettings {
         &self.features.second_screen.settings
@@ -305,7 +310,7 @@ impl MainViewModel {
         let settings = &self.features.second_screen.settings;
         let content = self.second_screen_content();
         SecondScreenView {
-            open: settings.open,
+            open: self.second_screen_wanted(),
             mode: settings.mode,
             full_screen: self.features.second_screen.full_screen(),
             follow_zoom: settings.follow_zoom,
@@ -461,7 +466,7 @@ impl MainViewModel {
         }
     }
 
-    fn leave_second_grid(&mut self) {
+    pub(super) fn leave_second_grid(&mut self) {
         self.features.second_screen.grid = SecondGrid::default();
         self.clear_second_thumbnails();
     }

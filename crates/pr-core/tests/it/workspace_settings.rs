@@ -269,3 +269,19 @@ fn a_new_install_starts_with_the_rarely_used_sections_closed() {
     assert!(ClosedSections::initial().contains("lens"));
     assert!(!ClosedSections::initial().contains("develop"));
 }
+
+#[test]
+fn basic_mode_is_written_only_when_on_and_an_older_file_loads_with_it_off() {
+    assert!(!to_text(&WorkspaceSettings::default()).contains("basicMode"));
+    assert!(!parse_text(r#"{"version":1,"layout":"workspace"}"#).basic_mode);
+    let on = WorkspaceSettings {
+        layout: LayoutChoice::Workspace,
+        basic_mode: true,
+        ..WorkspaceSettings::default()
+    };
+    assert_eq!(parse_text(&to_text(&on)), on);
+    // A value of another type is off and leaves the rest alone.
+    let damaged = parse_text(r#"{"version":1,"layout":"workspace","basicMode":"yes"}"#);
+    assert_eq!(damaged.layout, LayoutChoice::Workspace);
+    assert!(!damaged.basic_mode);
+}

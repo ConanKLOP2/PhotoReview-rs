@@ -1143,6 +1143,7 @@ fn state_at(inputs: &Value, index: i64) -> RouteState {
         is_edit_mode: false,
         workspace: WorkspaceKeys::Off,
         curve_point: false,
+        basic: false,
         features: FeatureKeySet::default(),
     }
 }

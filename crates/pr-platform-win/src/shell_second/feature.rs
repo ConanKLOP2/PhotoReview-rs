@@ -410,7 +410,7 @@ impl SecondScreenFeature {
             let Ok(view_model) = main.view_model().try_borrow() else {
                 return;
             };
-            let wanted = view_model.second_screen_settings().open;
+            let wanted = view_model.second_screen_wanted();
             let view = (wanted && self.window().is_some()).then(|| view_model.second_screen_view());
             let nothing_to_show =
                 wanted && !self.released.get() && view_model.current_image().is_none() && view_model.is_idle();
@@ -618,6 +618,12 @@ impl SecondScreenFeature {
         index_of(monitors, self.deps.monitors.rect_of(main.image_window().hwnd()))
     }
 
+    fn wanted(main: &MainWindowInner) -> bool {
+        main.view_model()
+            .try_borrow()
+            .is_ok_and(|view_model| view_model.second_screen_wanted())
+    }
+
     fn settings(main: &MainWindowInner) -> Option<SecondScreenSettings> {
         main.view_model()
             .try_borrow()
@@ -667,7 +673,7 @@ impl SecondScreenFeature {
             self.lifecycle.borrow_mut().abandon();
             return;
         };
-        if !self.lifecycle.borrow_mut().begin_create(settings.open) {
+        if !self.lifecycle.borrow_mut().begin_create(Self::wanted(&main)) {
             return;
         }
         let built = self.build(&main, &settings);
@@ -750,7 +756,7 @@ impl SecondScreenFeature {
         let Some(main) = self.main() else {
             return;
         };
-        let wanted = Self::settings(&main).is_some_and(|settings| settings.open);
+        let wanted = Self::wanted(&main);
         if self.lifecycle.borrow_mut().destroy_due(wanted) {
             self.tear_down();
         } else {

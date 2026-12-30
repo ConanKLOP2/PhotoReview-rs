@@ -86,6 +86,34 @@ fn zoom_commands_go_to_the_compare_view_and_leave_the_single_view_alone() {
 }
 
 #[test]
+fn basic_mode_has_no_compare_zoom_wheel_or_drag() {
+    let rig = compare_rig();
+    rig.host.basic.set(true);
+    rig.host.compare_pannable.set(true);
+    let (x, y) = middle(&rig, CompareSide::Right);
+
+    rig.wheel(WM_MOUSEWHEEL, 120, x, y, true);
+    for command in [
+        ReviewCommand::ZOOM_IN,
+        ReviewCommand::TOGGLE_FIT,
+        ReviewCommand::FIT_HEIGHT,
+    ] {
+        rig.input.execute(command);
+    }
+    // The zoom entries of the menu.
+    rig.input.apply_fit();
+    rig.input.set_click_zoom_level(200);
+    rig.mouse(WM_LBUTTONDOWN, x, y, MKL);
+    rig.mouse(WM_MOUSEMOVE, x + 80, y + 40, MKL);
+    rig.mouse(WM_LBUTTONUP, x + 80, y + 40, 0);
+    rig.drain();
+
+    assert_eq!(gestures(&rig), []);
+    // The press still chooses the cell, as before.
+    assert_eq!(rig.host.compare_selections.borrow().len(), 1);
+}
+
+#[test]
 fn the_wheel_zooms_through_the_cell_under_the_cursor() {
     let rig = compare_rig();
     let zoom = rig.viewer.borrow().zoom();

@@ -248,6 +248,14 @@ impl MainViewModel {
         }
     }
 
+    pub(super) fn follow_stop_for_basic_mode(&mut self) -> ChangeSet {
+        if !self.is_following() {
+            return ChangeSet::default();
+        }
+        self.follow_stop();
+        self.update_folder_title(None)
+    }
+
     /// Ends the watch and forgets what waited. The title is the caller's to update.
     fn follow_stop(&mut self) {
         let state = &mut self.features.follow;
