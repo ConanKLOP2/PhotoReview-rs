@@ -28,6 +28,22 @@ Set `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, `CARGO_INCREMENTAL=0`, and a pri
 
 CI sets `RUSTFLAGS=-D warnings` and `CARGO_INCREMENTAL=0`; jobs and test steps have timeouts as hang guards. CI enumerates workspace package names and runs `cargo fmt -p <pkg> --check` once per package. A single `cargo fmt --all --check` can exceed the Windows command-line limit (OS error 206).
 
+### Faster local linking (optional, per machine)
+
+Worth trying when `cargo test --no-run` is slow after a small edit: much of that time is linking hundreds of test binaries. CI's test jobs already use these two flags.
+
+Create `.cargo/config.toml` in the repository root (worktrees under `.claude/worktrees` inherit it) and keep it out of git by adding `.cargo/config.toml` to `.git/info/exclude`:
+
+```toml
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "linker=rust-lld.exe", "-C", "link-arg=/DEBUG:NONE"]
+```
+
+- Measured 2026-12-31 on a machine building on a spinning disk: after an edit in `pr-platform-win`, `cargo test --no-run -p pr-platform-win` went from 443-541 s to 176-201 s (both flags together, two runs each). Expect less on an SSD; CI's comment reports about 20% on a cold build. Measure on your own machine.
+- No PDB is written: a failing test still prints its message and location, but backtrace frames lose symbol names and a debugger has no source. This also applies to release builds made with the file in place.
+- A `RUSTFLAGS` environment variable replaces these flags, it does not add to them.
+- To undo, delete the file. The next build recompiles from scratch, as it does after adding it.
+
 ## Native and ignored tests
 
 Real-OS tests are marked `#[ignore]` with a `native` or `slow` reason. Use `pr_test_support::TempRoot` and fakes for filesystem tests; never run code that sweeps, empties or deletes from the user's real Recycle Bin. To include ignored tests for a package, use:
