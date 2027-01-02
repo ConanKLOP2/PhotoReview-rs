@@ -1342,10 +1342,14 @@ impl UndoService {
         });
         if pending.is_empty() {
             // Everything is already back: drop the entry instead of failing the same way on every later Ctrl+Z.
-            let resumed = self.resolve_partial_undo(action, &not_returned);
+            let (resumed, journal_error) = self.resolve_partial_undo(action, &not_returned);
             self.drop_group_undo(members);
             if resumed {
-                return Ok(self.group_move_success(action, members, &not_returned));
+                // Nothing is committed here: a Failed line that stays is all the user would find out.
+                return Ok(UndoResult {
+                    journal_error,
+                    ..self.group_move_success(action, members, &not_returned)
+                });
             }
             return Err(Self::plain_error(self.texts.core_recovery_already_handled()));
         }
@@ -1402,6 +1406,7 @@ impl UndoService {
         tx.mark_mutation_completed();
         let (_, journal_error) = tx.commit();
         // A retry that really restored the remaining members completes the earlier partial undo: close its Failed lines.
+        // A journal that cannot be written already showed in `journal_error`.
         let _ = self.resolve_partial_undo(action, &not_returned);
         self.drop_group_undo(members);
         Ok(UndoResult {
@@ -1502,7 +1507,7 @@ impl UndoService {
                 self.remember_partial_undo(&action, restored_by_this_undo, failed);
                 // Members that did come back must not stay on the Failed Delete line a fresh Recovery would retry.
                 if !restored.is_empty() {
-                    self.settle_failed_delete_line(&action, &restored);
+                    let _ = self.settle_failed_delete_line(&action, &restored);
                 }
                 UndoResult {
                     restored_paths: (!restored.is_empty()).then_some(restored),
@@ -1578,9 +1583,13 @@ impl UndoService {
         }
         if pending.is_empty() {
             self.last_undo_action = None;
-            if self.resolve_partial_undo(action, &not_returned) {
-                self.settle_failed_delete_line(action, restored);
-                return Ok(self.group_recycle_success(action, members, restored, &unrecoverable, &not_returned));
+            let (resumed, resolve_error) = self.resolve_partial_undo(action, &not_returned);
+            if resumed {
+                let settle_error = self.settle_failed_delete_line(action, restored);
+                return Ok(UndoResult {
+                    journal_error: resolve_error.or(settle_error),
+                    ..self.group_recycle_success(action, members, restored, &unrecoverable, &not_returned)
+                });
             }
             // The failure path settles the Failed Delete line for members the user put back by hand.
             return Err(Self::plain_error(self.texts.core_recovery_already_handled()));
@@ -1647,8 +1656,9 @@ impl UndoService {
         // No Shell worker stays alive while the journal is written.
         drop(session);
         let (_, journal_error) = tx.commit();
+        // A journal that cannot be written already showed in `journal_error`.
         let _ = self.resolve_partial_undo(action, &not_returned);
-        self.settle_failed_delete_line(action, restored);
+        let _ = self.settle_failed_delete_line(action, restored);
         self.last_undo_action = None;
         // Partly restorable capture: success for what came back, plus a note naming what cannot.
         Ok(UndoResult {
@@ -1744,13 +1754,19 @@ impl UndoService {
     /// C# `ResolvePartialUndo(action)`: ALWAYS clears the remembered partial undo; `true` (after closing its Failed
     /// lines, best effort) only when it belonged to `action`. `not_returned` (R4a): original paths of sidecars that stayed
     /// where they are; the closing lines must not claim they came back.
-    fn resolve_partial_undo(&mut self, action: &Arc<UndoActionRecord>, not_returned: &[String]) -> bool {
+    /// The second value is the first error of writing those lines.
+    fn resolve_partial_undo(
+        &mut self,
+        action: &Arc<UndoActionRecord>,
+        not_returned: &[String],
+    ) -> (bool, Option<String>) {
         let Some(partial) = self.partial_group_undo.take() else {
-            return false;
+            return (false, None);
         };
         if !Arc::ptr_eq(&partial.action, action) {
-            return false;
+            return (false, None);
         }
+        let mut journal_error = None;
         for failed in &partial.failed_entries {
             let mut committed = JournalEntry {
                 state: JournalState::Committed,
@@ -1769,15 +1785,19 @@ impl UndoService {
                 });
             }
             // Best effort: a journal that cannot be written only leaves the old Recovery item to be dismissed.
-            let _ = self.journal.append_if_unchanged_since(failed, &[], &committed);
+            if let Err(error) = self.journal.append_if_unchanged_since(failed, &[], &committed) {
+                journal_error.get_or_insert_with(|| error.to_string());
+            }
         }
-        true
+        (true, journal_error)
     }
 
     /// C# `SettleFailedDeleteLine(action, restored)` (best effort, never fails the undo).
-    fn settle_failed_delete_line(&self, action: &UndoActionRecord, restored: &[String]) {
-        // Every error is swallowed: the undo itself is complete (C# `IsNonCritical`).
-        let _ = self.try_settle_failed_delete_line(action, restored);
+    fn settle_failed_delete_line(&self, action: &UndoActionRecord, restored: &[String]) -> Option<String> {
+        // No error fails the undo, which is complete (C# `IsNonCritical`); it is only reported.
+        self.try_settle_failed_delete_line(action, restored)
+            .err()
+            .map(|error| error.to_string())
     }
 
     /// The C# `try` block of `SettleFailedDeleteLine`.

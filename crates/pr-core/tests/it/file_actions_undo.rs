@@ -1236,6 +1236,38 @@ fn undo_last_async_group_move_retry_after_partial_undo_when_partner_came_back_me
     assert!(read_failed_operations(&f.journal).is_empty());
 }
 
+// New test (Rust-only): with every file already back, a Failed line that cannot be closed is reported.
+#[test]
+fn undo_group_move_with_everything_already_back_reports_a_failed_line_it_cannot_close() {
+    let f = Fixture::at(group_stamp());
+    let mut undo = undo_for(&f);
+    let s = group_stamp();
+    f.add_bytes(MOVED_JPEG, b"jpeg", s);
+    f.add_bytes(MOVED_RAW, b"raw data", s);
+    f.fs.fail_move_of(MOVED_RAW, "simulated undo failure");
+    let members = [
+        member(JPEG, Some(MOVED_JPEG), 4, s, false),
+        member(RAW, Some(MOVED_RAW), 8, s, false),
+    ];
+    undo.register_group(&group_result_of(FileOperationType::Move, &members));
+    assert!(!undo.undo_last().succeeded);
+    f.fs.reset_step();
+    by_hand_move(&f, MOVED_RAW, RAW);
+    f.fs.fail_appends_from(1, "journal unavailable");
+
+    let retry = undo.undo_last();
+
+    assert_succeeded(&retry);
+    assert!(
+        retry
+            .journal_error
+            .as_deref()
+            .is_some_and(|error| error.contains("journal unavailable")),
+        "{:?}",
+        retry.journal_error
+    );
+}
+
 // C#: UndoServiceGroupTests.UndoLastAsync_GroupRecycleRetryAfterPartialUndoWhenPartnerCameBackMeanwhile_SucceedsIdempotentlyWithAllPaths
 #[test]
 fn undo_last_async_group_recycle_retry_after_partial_undo_when_partner_came_back_meanwhile_succeeds_idempotently() {

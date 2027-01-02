@@ -409,6 +409,23 @@ impl FileActionController {
             );
             cx.sink.note_journal_not_saved();
         }
+        // A failed rename keeps its Prepared line, which Recovery reconciles: logged only.
+        let unsaved_failure = single
+            .as_ref()
+            .filter(|r| !r.succeeded)
+            .and_then(|r| r.journal_error.as_deref())
+            .or_else(|| {
+                grouped
+                    .as_ref()
+                    .filter(|r| !r.succeeded)
+                    .and_then(|r| r.journal_error.as_deref())
+            });
+        if let Some(journal_error) = unsaved_failure {
+            self.deps.log.error(
+                &format!("Rename of {source_name} failed and its journal entry could not be saved: {journal_error}"),
+                None,
+            );
+        }
         // Rust-only (R4c): sidecars that did not take the new name, and a failed rename that left files half way.
         let sidecars = self.sidecar_notice(
             single
@@ -1014,6 +1031,20 @@ impl FileActionController {
             );
             // latched before the folder check and the success statuses, so nothing can drop or replace it.
             cx.sink.note_journal_not_saved();
+        }
+        // A failed action keeps its Prepared line, which Recovery reconciles: logged only.
+        let unsaved_failure = match &result {
+            IoResult::Group(g) => g.journal_error.as_deref(),
+            IoResult::Single(s) => s.journal_error.as_deref(),
+        };
+        if let Some(journal_error) = unsaved_failure.filter(|_| !succeeded) {
+            self.deps.log.error(
+                &format!(
+                    "File action {operation:?} on {} failed and its journal entry could not be saved: {journal_error}",
+                    get_file_name(&flight.source)
+                ),
+                None,
+            );
         }
         let (incomplete, left_error) = match &result {
             IoResult::Single(single) => (single.rollback_incomplete, single.error.as_deref()),
