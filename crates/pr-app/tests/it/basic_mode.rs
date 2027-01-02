@@ -337,6 +337,8 @@ impl SecondScreenStore for OpenWindow {
 fn videos_and_the_second_screen_leave_and_return_with_the_switch() {
     let (mut env, _store) = open(false);
     env.vm.set_second_screen_store(Arc::new(OpenWindow));
+    env.vm.start_second_screen();
+    env.settle();
     show_videos(&mut env);
     let (folder, _) = env.images("mixed", &["a.jpg", "b.mp4"]);
     env.open(&folder);
