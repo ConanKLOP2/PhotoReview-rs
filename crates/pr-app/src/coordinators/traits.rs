@@ -228,6 +228,11 @@ pub trait IFileActionSink {
     /// without such a line keeps the default.
     fn note_done(&mut self, _note: &str) {}
 
+    /// Rust-only: Ctrl and the Undo key would undo a file operation now (they do not in an edit).
+    fn undo_key_reverts_files(&self) -> bool {
+        true
+    }
+
     /// Rust-only: a file operation succeeded but its journal line could not be written. The view model keeps
     /// `status.actionJournalNotSaved` on the status line, whatever is written to it, until the user navigates. No default.
     fn note_journal_not_saved(&mut self);

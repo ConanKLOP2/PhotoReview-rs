@@ -1358,7 +1358,7 @@ impl FileActionController {
         // Rust-only: say what a plain Move or Delete did. Every other end has its own status.
         if matches!(flight.after, AfterCore::Nothing)
             && cx.catalog.count() > 0
-            && let Some(note) = self.done_note(flight, result)
+            && let Some(note) = self.done_note(flight, result, cx.sink.undo_key_reverts_files())
         {
             cx.sink.note_done(&note);
         }
@@ -1367,11 +1367,13 @@ impl FileActionController {
     }
 
     /// Rust-only: "Moved x.jpg to Group-2 (Ctrl+Z to undo)" or its Recycle form; `None` for a Copy.
-    fn done_note(&self, flight: &InFlightAction, result: &IoResult) -> Option<String> {
-        let code = self.deps.texts.localizer().code();
+    /// `undo_hint`: whether the Undo key would put the file back now; in an edit it takes back an edit step.
+    fn done_note(&self, flight: &InFlightAction, result: &IoResult, undo_hint: bool) -> Option<String> {
+        let localizer = self.deps.texts.localizer();
+        let code = localizer.code();
         let name = get_file_name(&flight.source).to_string();
         let undo = (self.deps.get_settings)().shortcuts.undo.trim().to_owned();
-        let undo = (!undo.is_empty()).then(|| format!("Ctrl+{}", display_key_name(&undo)));
+        let undo = (undo_hint && !undo.is_empty()).then(|| format!("Ctrl+{}", display_key_name(&undo)));
         let undo = undo.as_deref();
         match flight.operation {
             FileOperationType::Move => {

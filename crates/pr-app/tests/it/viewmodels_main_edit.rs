@@ -1392,3 +1392,17 @@ fn reset_in_the_classic_layout_keeps_the_masks() {
     };
     assert_eq!(lock(&store.recipes).get("a.jpg").cloned(), Some(kept));
 }
+
+#[test]
+fn a_move_in_the_classic_quick_edit_does_not_offer_the_file_undo_key() {
+    let (mut env, _) = editing();
+
+    env.vm.run_action(0);
+    // The status of the next photo's recipe, once read, replaces the note.
+    env.settle_holding("the move", &[OPEN], |_| false);
+
+    assert!(env.vm.is_edit_mode());
+    let line = env.vm.status_text();
+    assert!(line.contains("Moved a.jpg to "), "{line}");
+    assert!(!line.contains("Ctrl+Z"), "{line}");
+}

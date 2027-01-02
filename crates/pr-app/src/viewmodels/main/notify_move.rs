@@ -105,6 +105,8 @@ pub(super) enum SinkAction {
 pub struct SinkLog {
     actions: Vec<SinkAction>,
     rename_keep: bool,
+    /// The Undo key edits instead of undoing files.
+    undo_key_edits: bool,
 }
 
 impl SinkLog {
@@ -116,6 +118,11 @@ impl SinkLog {
     /// Snapshot the synchronous C# keep decision before borrowing the catalog for a controller step.
     pub(super) fn prepare_rename_keep(&mut self, kept: bool) {
         self.rename_keep = kept;
+    }
+
+    /// Snapshot of what the Undo key does, before a controller step.
+    pub(super) fn prepare_undo_hint(&mut self, reverts_files: bool) {
+        self.undo_key_edits = !reverts_files;
     }
 
     /// Takes the recorded calls in call order.
@@ -206,6 +213,10 @@ impl IFolderLoadSink for SinkLog {
 impl IFileActionSink for SinkLog {
     fn note_done(&mut self, note: &str) {
         self.record(SinkAction::ActionNote(note.to_owned()));
+    }
+
+    fn undo_key_reverts_files(&self) -> bool {
+        !self.undo_key_edits
     }
 
     fn on_files_renamed(&mut self, renames: &pr_core::file_actions::rename::PathKeyMap) -> bool {

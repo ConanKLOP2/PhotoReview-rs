@@ -129,7 +129,11 @@ impl MainViewModel {
         let code = self.language();
         let settings = self.settings();
         let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
-        let state = self.route_state();
+        // The feature keys (second screen, stacks, video) are routed apart from the rest.
+        let state = RouteState {
+            features: self.feature_keys(),
+            ..self.route_state()
+        };
         let mut rows: Vec<(HelpGroup, String, Vec<String>)> = Vec::new();
         for (group, label, key) in help_keys(&router, &settings, state, &code) {
             match rows.iter_mut().find(|row| row.0 == group && row.1 == label) {
@@ -156,6 +160,15 @@ impl MainViewModel {
         text.push_str("\n\n");
         text.push_str(&cull_texts::shift_note(&code));
         text
+    }
+
+    /// Whether Ctrl and the configured Undo key undo a file operation now; in an edit they undo an edit step.
+    pub(super) fn undo_key_reverts_files(&self) -> bool {
+        let settings = self.settings();
+        let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
+        try_parse(Some(&settings.shortcuts.undo)).is_some_and(|key| {
+            router.try_resolve(key, KeyId::NONE, KeyModifiers::CONTROL, self.route_state()) == Some(ReviewCommand::UNDO)
+        })
     }
 
     /// What the "File actions" and "View" menus are built from; `None` in Basic mode.
