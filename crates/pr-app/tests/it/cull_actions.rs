@@ -679,6 +679,35 @@ fn keep_this_one_picks_the_selected_photo_and_rejects_the_other_cells() {
 }
 
 #[test]
+fn keep_this_one_of_two_photos_rejects_the_other() {
+    let setup = Setup {
+        no_index: true,
+        ..Setup::default()
+    };
+    let (mut env, writes, _) = opened(&setup, EnvOptions::default(), &SURVEY);
+    let epoch = env.vm.folder_load_epoch();
+    let first = env.vm.catalog().paths()[..2].to_vec();
+    for path in &first {
+        env.vm.show_photo(path, epoch);
+        env.settle();
+        env.vm.toggle_survey_mark();
+    }
+    env.vm.open_survey();
+    env.settle();
+    assert_eq!(env.vm.survey().cells().len(), 2);
+    env.vm.survey_select(0);
+    env.settle();
+
+    env.vm.apply_feature(KEEP);
+    env.settle();
+
+    assert_eq!(
+        written(&writes),
+        flags(&[("a.jpg", Flag::Picked), ("b.jpg", Flag::Rejected)])
+    );
+}
+
+#[test]
 fn a_no_to_keep_this_one_flags_nothing_and_keeps_the_survey() {
     let (mut env, writes) = survey(false);
     env.dialog.confirm_answer.store(false, Ordering::SeqCst);
