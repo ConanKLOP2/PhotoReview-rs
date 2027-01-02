@@ -211,6 +211,7 @@ impl MainViewModel {
     pub(super) fn note_stack_follow_failures(&mut self) -> Option<String> {
         let mut last = None;
         for detail in self.file_action_controller.take_stack_failures() {
+            let detail = self.store_detail(&detail, "stacks.json");
             let text = self.with_ctx(|ctx| texts::not_followed(ctx.texts.code(), &detail));
             self.log.error(&text, None);
             if self.close_deferred.get() {
@@ -638,8 +639,8 @@ impl MainViewModel {
             }
             Err(detail) => {
                 self.features.stacks.pending_select = None;
-                let text = texts::not_saved(&code, &detail);
-                self.log.error(&text, None);
+                let text = texts::not_saved(&code, &self.store_detail(&detail, "stacks.json"));
+                self.log.error(&format!("{text} [{detail}]"), None);
                 if self.close_deferred.get() {
                     self.close_failures.push(text.clone());
                 }

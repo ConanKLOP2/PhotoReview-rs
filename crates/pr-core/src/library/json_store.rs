@@ -162,6 +162,24 @@ impl JsonStore {
         self.write_typed(&document)
     }
 
+    /// As [`Self::update_typed`], but a damaged file counts as none and is written over; a newer one stays. For
+    /// documents the user loses little with.
+    pub fn update_or_replace_typed<T: Serialize + DeserializeOwned + Default>(
+        &self,
+        change: impl FnOnce(&mut T) -> bool,
+    ) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        let mut document = match self.load_typed::<T>() {
+            Ok(document) => document.unwrap_or_default(),
+            Err(StoreError::Damaged) => T::default(),
+            Err(error) => return Err(error),
+        };
+        if !change(&mut document) {
+            return Ok(());
+        }
+        self.write_typed(&document)
+    }
+
     /// Write `value` over whatever is there, a damaged file included; a file of a newer version stays as it is.
     /// For documents that can be built again. `T` as in [`Self::update_typed`].
     pub fn replace_typed<T: Serialize>(&self, value: &T) -> Result<(), StoreError> {

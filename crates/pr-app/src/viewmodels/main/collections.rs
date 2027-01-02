@@ -529,8 +529,9 @@ impl MainViewModel {
 
     /// Logs the failure and keeps it for a deferred close; the status line is left to the caller.
     fn note_collection_failure(&mut self, detail: &str) -> String {
-        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::CollectionsNotSaved { detail }));
-        self.log.error(&text, None);
+        let shown = self.store_detail(detail, "collections.json");
+        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::CollectionsNotSaved { detail: &shown }));
+        self.log.error(&format!("{text} [{detail}]"), None);
         if self.close_deferred.get() {
             self.close_failures.push(text.clone());
         }
@@ -589,7 +590,12 @@ impl MainViewModel {
             return None;
         }
         self.collections.store.as_ref()?;
-        let photo = self.action_source()?;
+        // A shown list with nothing left to show still needs its way back.
+        let photo = match self.action_source() {
+            Some(photo) => photo,
+            None if self.is_list_view() => String::new(),
+            None => return None,
+        };
         let mine: Vec<String> = self
             .photo_paths(&photo)
             .iter()
@@ -601,6 +607,9 @@ impl MainViewModel {
             folder_epoch: self.folder_load_epoch,
             can_show: self.library.has_index(),
             items: self.collection_items(&mine),
+            open_all: self.workspace.store.is_some() || self.workspace_layout_on(),
+            classic: !self.workspace_layout_on(),
+            list_shown: self.is_list_view() && self.found_search_name().is_none(),
         })
     }
 
@@ -679,7 +688,15 @@ impl MainViewModel {
                 self.toggle_in_collection(name)
             }
             CollectionAction::Show(name) => self.show_collection(name.clone()),
-            CollectionAction::OpenAll(name) => self.open_collection_everywhere(name),
+            CollectionAction::OpenAll(name) => {
+                // Classic has no list: the layout that has one is switched on first, as the menu entry says.
+                let mut result = ChangeSet::default();
+                if !self.workspace_layout_on() && self.workspace.store.is_some() {
+                    result.merge(self.switch_layout());
+                }
+                result.merge(self.open_collection_everywhere(name));
+                result
+            }
             CollectionAction::RunAgain => self.run_list_again(),
             CollectionAction::LeaveList => self.leave_list_view(),
             CollectionAction::New => {

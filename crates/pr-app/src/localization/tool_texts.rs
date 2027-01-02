@@ -46,14 +46,14 @@ fn english(text: ToolText) -> &'static str {
 fn vietnamese(text: ToolText) -> &'static str {
     match text {
         ToolText::Crop => "Cắt",
-        ToolText::Spot => "Xoá mụn",
-        ToolText::Remove => "Xoá vật",
+        ToolText::Spot => "Xóa mụn",
+        ToolText::Remove => "Xóa vật",
         ToolText::Masks => "Vùng chỉnh",
         ToolText::Neutral => "Điểm xám",
         ToolText::Noise => "Khử nhiễu",
         ToolText::CropTip => "Cắt ảnh (R)",
-        ToolText::SpotTip => "Xoá mụn và vết nhỏ bằng điểm sửa (Q)",
-        ToolText::RemoveTip => "Tô lên vật thể để xoá",
+        ToolText::SpotTip => "Xóa mụn và vết nhỏ bằng điểm sửa (Q)",
+        ToolText::RemoveTip => "Tô lên vật thể để xóa",
         ToolText::MasksTip => "Chỉnh riêng từng vùng của ảnh",
         ToolText::NeutralTip => "Bấm vào điểm xám để cân bằng trắng",
         ToolText::NoiseTip => "Khử nhiễu ảnh RAW bằng AI",

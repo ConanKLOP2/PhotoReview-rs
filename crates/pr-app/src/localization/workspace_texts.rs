@@ -553,7 +553,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::PanelCollections => "Bộ sưu tập".to_owned(),
         WorkspaceText::NewCollection => "Bộ sưu tập mới".to_owned(),
         WorkspaceText::RenameCollection => "Đổi tên".to_owned(),
-        WorkspaceText::DeleteCollection => "Xoá".to_owned(),
+        WorkspaceText::DeleteCollection => "Xóa".to_owned(),
         WorkspaceText::QuickCollection => "Bộ sưu tập nhanh".to_owned(),
         WorkspaceText::PanelPresets => "Thiết lập sẵn".to_owned(),
         WorkspaceText::SavePreset => "Lưu thiết lập sẵn".to_owned(),
@@ -598,7 +598,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::SaveVersion => "Lưu thành phiên bản".to_owned(),
         WorkspaceText::ReplaceVersion => "Thay bằng chỉnh sửa hiện tại".to_owned(),
         WorkspaceText::RenameVersion => "Đổi tên phiên bản".to_owned(),
-        WorkspaceText::DeleteVersion => "Xoá phiên bản".to_owned(),
+        WorkspaceText::DeleteVersion => "Xóa phiên bản".to_owned(),
         WorkspaceText::VersionName => "Tên:".to_owned(),
         WorkspaceText::VersionUnreadable => "Do ứng dụng đời mới hơn tạo; không áp dụng được".to_owned(),
         WorkspaceText::VersionsNotRead => "Không đọc được các phiên bản".to_owned(),
@@ -625,15 +625,15 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::BrushFlow => "Độ đậm".to_owned(),
         WorkspaceText::BrushFull => "Cọ đã đầy: mỗi ảnh chỉ có tối đa 8000 điểm và 1000 nét".to_owned(),
         WorkspaceText::MaskOn => "Bật".to_owned(),
-        WorkspaceText::MaskDelete => "Xoá".to_owned(),
+        WorkspaceText::MaskDelete => "Xóa".to_owned(),
         WorkspaceText::MaskInvert => "Đảo vùng".to_owned(),
         WorkspaceText::MaskFeather => "Làm mềm viền".to_owned(),
         WorkspaceText::MaskShowOverlay => "Hiện vùng chỉnh (O)".to_owned(),
         WorkspaceText::MaskDone => "Xong".to_owned(),
         WorkspaceText::MasksFull => "Mỗi ảnh chỉ có tối đa 8 vùng chỉnh".to_owned(),
-        WorkspaceText::MaskNoRecycle => "Đóng công cụ vùng chỉnh (Esc) rồi mới xoá ảnh".to_owned(),
-        WorkspaceText::SpotNoRecycle => "Đóng công cụ Xoá mụn (Esc) rồi mới xoá ảnh".to_owned(),
-        WorkspaceText::RemoveNoRecycle => "Đóng công cụ Xoá vật (Esc) rồi mới xoá ảnh".to_owned(),
+        WorkspaceText::MaskNoRecycle => "Đóng công cụ vùng chỉnh (Esc) rồi mới xóa ảnh".to_owned(),
+        WorkspaceText::SpotNoRecycle => "Đóng công cụ Xóa mụn (Esc) rồi mới xóa ảnh".to_owned(),
+        WorkspaceText::RemoveNoRecycle => "Đóng công cụ Xóa vật (Esc) rồi mới xóa ảnh".to_owned(),
         WorkspaceText::MaskNoRating => "Đóng công cụ (Esc) rồi mới đánh giá ảnh".to_owned(),
         WorkspaceText::PickNeutral => "Chọn điểm xám".to_owned(),
         WorkspaceText::PickNeutralHint => "Bấm vào chỗ đáng lẽ phải xám (Esc để huỷ)".to_owned(),
@@ -642,12 +642,12 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::NeutralUnreadable => "Không đọc được chỗ này".to_owned(),
         WorkspaceText::LocalEdit => "Chỉnh cục bộ".to_owned(),
         WorkspaceText::PanelRetouch => "Chỉnh da và vết".to_owned(),
-        WorkspaceText::SpotTool => "Xoá mụn".to_owned(),
+        WorkspaceText::SpotTool => "Xóa mụn".to_owned(),
         WorkspaceText::SpotToolTip => format!(
-            "Xoá bụi và vết nhỏ bằng tối đa {MAX_SPOTS} vòng tròn trên nền khá đều màu; không dùng để xoá vật thể. \
-             [ và ] đổi cỡ, Backspace xoá."
+            "Xóa bụi và vết nhỏ bằng tối đa {MAX_SPOTS} vòng tròn trên nền khá đều màu; không dùng để xóa vật thể. \
+             [ và ] đổi cỡ, Backspace xóa."
         ),
-        WorkspaceText::SpotHint => "Bấm vào vết; Backspace để xoá".to_owned(),
+        WorkspaceText::SpotHint => "Bấm vào vết; Backspace để xóa".to_owned(),
         WorkspaceText::SpotHeal => "Hoà màu".to_owned(),
         WorkspaceText::SpotClone => "Sao chép".to_owned(),
         WorkspaceText::SpotOpacity => "Độ đậm".to_owned(),
@@ -655,7 +655,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::SpotShowRings => "Hiện vòng tròn (O)".to_owned(),
         WorkspaceText::SpotsFull => format!("Mỗi ảnh chỉ có tối đa {MAX_SPOTS} vết"),
         WorkspaceText::SpotNoSource => "Không tìm được vùng nguồn cho vết này".to_owned(),
-        WorkspaceText::SpotRemoval => "Xoá mụn".to_owned(),
+        WorkspaceText::SpotRemoval => "Xóa mụn".to_owned(),
         WorkspaceText::BlemishFind => "Tìm mụn".to_owned(),
         WorkspaceText::BlemishFindHint => "Chỉ tìm trong phần ảnh đang thấy: hãy phóng to khuôn mặt trước".to_owned(),
         WorkspaceText::BlemishCancel => "Huỷ".to_owned(),
@@ -732,7 +732,7 @@ pub fn spot_count(language_code: &str, count: usize) -> String {
 /// The button that heals the `count` chosen blemishes.
 pub fn blemish_heal(language_code: &str, count: usize) -> String {
     if is_vietnamese(language_code) {
-        format!("Xoá {count} nốt")
+        format!("Xóa {count} nốt")
     } else {
         format!("Heal {count}")
     }
@@ -867,7 +867,7 @@ pub fn versions_not_followed(language_code: &str, detail: &str) -> String {
 /// Asked before the duplicate cleanup removes photos that have stored versions.
 pub fn removes_versions(language_code: &str, count: usize) -> String {
     if is_vietnamese(language_code) {
-        format!("Có {count} ảnh sắp xoá đang có phiên bản chỉnh sửa. Tiếp tục?")
+        format!("Có {count} ảnh sắp xóa đang có phiên bản chỉnh sửa. Tiếp tục?")
     } else if count == 1 {
         "1 photo to be removed has stored versions of its edits. Continue?".to_owned()
     } else {

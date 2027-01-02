@@ -34,7 +34,7 @@ fn left_out_name(code: &str, what: LeftOut) -> String {
             "some masks (brush, range, whole photo, picture or tilted ellipse)",
             "một số vùng chỉnh (cọ, dải sáng/màu, cả ảnh, vùng theo ảnh hoặc elip nghiêng)",
         ),
-        LeftOut::Spots => ("spot removal", "xoá mụn"),
+        LeftOut::Spots => ("spot removal", "xóa mụn"),
         LeftOut::SharpenThreshold => ("sharpening threshold", "ngưỡng làm nét"),
         LeftOut::AiNoise => ("AI noise reduction", "khử nhiễu AI"),
         LeftOut::Lens => ("lens corrections", "chỉnh ống kính"),

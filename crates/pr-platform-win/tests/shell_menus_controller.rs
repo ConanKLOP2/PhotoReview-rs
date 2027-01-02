@@ -220,6 +220,8 @@ impl ContextMenuActions for FakeActions {
             presets: self.presets.borrow().clone(),
             watermark_set_up: true,
             running: false,
+            explorer: false,
+            export_folder: false,
         })
     }
     fn apply_export_action(&self, action: ExportMenuAction) -> ActionResult {
@@ -1987,6 +1989,9 @@ fn the_collections_submenu_is_appended_and_runs_for_the_photo_it_was_opened_on()
             in_folder: 0,
             shown: false,
         }],
+        open_all: false,
+        classic: false,
+        list_shown: false,
     });
 
     env.host.choose("Collections.Add.0");

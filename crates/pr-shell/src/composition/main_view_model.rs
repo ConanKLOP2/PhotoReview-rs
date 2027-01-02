@@ -12,6 +12,7 @@ use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::sink_callbacks::PresentationSinkFactory;
 use pr_app::coordinators::traits::{IFolderPicker, IPreloadController};
 use pr_app::coordinators::zoom_detail::{BackgroundRunner, WakeFn};
+use pr_app::misc::explorer::explorer_command;
 use pr_app::services::contracts::{ClipboardService, PresentationObserver};
 use pr_app::viewmodels::main::{LibraryDeps, MainViewModel};
 use pr_core::abstractions::{Clock, DialogService, FileSystem, UiScheduler};
@@ -23,6 +24,8 @@ use pr_core::edit::preset::PresetStore;
 use pr_core::edit::store::EditStore;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::LibraryStore;
+use pr_core::library::kept_view::KeptViewStore;
+use pr_core::library::recent_folders::RecentFoldersStore;
 use pr_core::library::searches::SearchStore;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
@@ -420,6 +423,16 @@ pub fn create_main_view_model(
         services.file_system(),
         services.paths().collections_file(),
     )));
+    // Rust-only: "Keep sort and filter for every folder".
+    view_model.set_kept_view_store(Arc::new(KeptViewStore::new(
+        services.file_system(),
+        services.paths().kept_view_file(),
+    )));
+    // Rust-only: "Recent folders". One small read, and only when the file is there.
+    view_model.set_recent_store(Arc::new(RecentFoldersStore::new(
+        services.file_system(),
+        services.paths().recent_folders_file(),
+    )));
     // Rust-only: read when the saved filters panel is first shown, not here.
     let searches = Arc::new(SearchStore::new(
         services.file_system(),
@@ -448,6 +461,10 @@ pub fn create_main_view_model(
     )));
     // Rust-only (E6): Ctrl+E and the "Export" menu.
     view_model.set_exporter(services.jpeg_exporter()?);
+    // Rust-only: "Show in Explorer" and "Open export folder".
+    view_model.set_explorer_opener(Box::new(|arguments: &str| {
+        explorer_command(arguments).spawn().map(drop)
+    }));
     // Rust-only (E4): the last export options and presets, read once a photo is on screen.
     view_model.set_export_store(Arc::new(ExportStore::new(
         services.file_system(),

@@ -377,3 +377,30 @@ pub fn connect(view_model: &mut MainViewModel, services: &SharedServices) {
         }),
     );
 }
+
+#[cfg(test)]
+mod print_reason_tests {
+    use pr_app::localization::print_texts;
+    use pr_platform_win::output::print_spool::PrintError;
+
+    /// `print_texts::reason` matches the sentences of [`PrintError`]: a changed sentence is found here.
+    #[test]
+    fn every_print_error_is_translated() {
+        let errors = [
+            PrintError::Dialog("x".to_owned()),
+            PrintError::PrinterUnavailable("x".to_owned()),
+            PrintError::BadDevice("x".to_owned()),
+            PrintError::BadPage("x"),
+            PrintError::Gdi {
+                call: "StartDoc",
+                detail: "x".to_owned(),
+            },
+            PrintError::NotOpen,
+            PrintError::OutputExists("x".into()),
+        ];
+        for error in errors {
+            let english = error.to_string();
+            assert_ne!(print_texts::reason("vi", &english), english);
+        }
+    }
+}

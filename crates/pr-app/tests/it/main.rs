@@ -216,6 +216,7 @@ mod proof_vm;
 mod rating_keys;
 mod rating_surface;
 mod rc_dialogs_startup_forwarded;
+mod recent_folders_vm;
 mod recovery_tone_theme;
 mod recovery_window_presenter;
 mod rename_controller_matrix;

@@ -366,6 +366,8 @@ pub struct TestDialog {
     pub diagnostics_shown: AtomicUsize,
     /// What the one-line name box answers; `None` is Cancel.
     pub text_answer: Mutex<Option<String>>,
+    /// `prompt_text` answers a blank box as a cancel, as the real one does. Off by default.
+    pub blank_is_cancel: AtomicBool,
     /// `(title, initial)` of each time it was shown.
     pub text_prompts: Mutex<Vec<(String, String)>>,
     /// How the export options dialog is left; `None` is Cancel with nothing changed.
@@ -409,6 +411,7 @@ impl TestDialog {
             recovery_shown: AtomicUsize::new(0),
             diagnostics_shown: AtomicUsize::new(0),
             text_answer: Mutex::new(None),
+            blank_is_cancel: AtomicBool::new(false),
             text_prompts: Mutex::new(Vec::new()),
             export_answer: Mutex::new(None),
             export_requests: Mutex::new(Vec::new()),
@@ -426,11 +429,15 @@ impl TestDialog {
 impl DialogService for TestDialog {
     fn prompt_text(&self, title: &str, _label: &str, initial: &str) -> Option<String> {
         lock(&self.text_prompts).push((title.to_owned(), initial.to_owned()));
-        lock(&self.text_answer).clone()
+        let answer = lock(&self.text_answer).clone();
+        answer.filter(|text| !self.blank_is_cancel.load(Ordering::SeqCst) || !text.trim().is_empty())
     }
 
     fn prompt_text_allow_empty(&self, title: &str, label: &str, initial: &str) -> Option<String> {
-        self.prompt_text(title, label, initial)
+        let blank = self.blank_is_cancel.swap(false, Ordering::SeqCst);
+        let answer = self.prompt_text(title, label, initial);
+        self.blank_is_cancel.store(blank, Ordering::SeqCst);
+        answer
     }
 
     fn prompt_add_external_editor(

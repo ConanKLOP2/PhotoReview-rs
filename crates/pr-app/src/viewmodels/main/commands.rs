@@ -1141,7 +1141,9 @@ impl MainViewModel {
             None => self
                 .catalog
                 .current()
-                .and_then(|entry| get_directory_name(entry.path())),
+                .and_then(|entry| get_directory_name(entry.path()))
+                // Rust-only: nothing is open yet.
+                .or_else(|| self.recent_start_folder()),
         }
     }
 

@@ -557,6 +557,16 @@ impl ShortcutRouter {
             KeyId::OEM_COMMA if bare && self.is_free(key) => Some(FeatureKey::VideoBack),
             KeyId::OEM_PERIOD if bare && self.is_free(key) => Some(FeatureKey::VideoForward),
             KeyId::OEM2 if bare && self.is_free(key) => Some(FeatureKey::VideoMute),
+            // Classic only: the workspace has its filter bar.
+            KeyId::L
+                if ctrl
+                    && state.workspace == WorkspaceKeys::Off
+                    && state.survey != SurveyKeys::Open
+                    && !state.is_edit_mode
+                    && self.is_free(key) =>
+            {
+                Some(FeatureKey::PickFilter)
+            }
             _ => None,
         };
         found.filter(|feature| set.contains(*feature))

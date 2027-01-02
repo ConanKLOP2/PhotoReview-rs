@@ -161,16 +161,16 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
         AiText::Developing => ("Wait until the photo is developed", "Hãy đợi ảnh được dựng xong"),
         AiText::NotStored => ("The mask could not be stored", "Không lưu được vùng chỉnh"),
         AiText::ModelsPanel => ("AI models", "Mô hình AI"),
-        AiText::RemoveRun => ("Remove it", "Xoá khỏi ảnh"),
+        AiText::RemoveRun => ("Remove it", "Xóa khỏi ảnh"),
         AiText::NoiseTakeOff => ("Take noise reduction off", "Bỏ khử nhiễu"),
-        AiText::ModelDelete => ("Delete model", "Xoá mô hình"),
-        AiText::RemoveTitle => ("Remove the model?", "Xoá mô hình?"),
+        AiText::ModelDelete => ("Delete model", "Xóa mô hình"),
+        AiText::RemoveTitle => ("Remove the model?", "Xóa mô hình?"),
         AiText::PickTitle => ("Choose the model file", "Chọn tệp mô hình"),
         AiText::ExportWaits => (
             "Wait until the AI job has finished, or cancel it",
             "Hãy đợi việc AI xong, hoặc huỷ nó",
         ),
-        AiText::RemoveTool => ("Remove object", "Xoá vật thể"),
+        AiText::RemoveTool => ("Remove object", "Xóa vật thể"),
         AiText::RemoveHint => (
             "Paint over the object and its shadow",
             "Tô lên vật thể và cả bóng của nó",
@@ -179,7 +179,7 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
             "About 3 to 6 s for each area, up to 26 s more the first time the model is loaded",
             "Khoảng 3 đến 6 giây mỗi vùng, lần đầu nạp mô hình thêm tối đa 26 giây",
         ),
-        AiText::ClearPaint => ("Clear painting", "Xoá nét tô"),
+        AiText::ClearPaint => ("Clear painting", "Xóa nét tô"),
         AiText::ShowPaint => ("Show painting (O)", "Hiện nét tô (O)"),
         AiText::RemoveSoft => (
             "The area is large and will look soft",
@@ -187,7 +187,7 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
         ),
         AiText::RemoveUseSpot => (
             "For dust and tiny specks use the spot tool",
-            "Với bụi và đốm nhỏ, hãy dùng công cụ Xoá mụn",
+            "Với bụi và đốm nhỏ, hãy dùng công cụ Xóa mụn",
         ),
         AiText::RemoveTooLarge => (
             "The painted area covers more than 40 % of the photo: paint less",
@@ -195,7 +195,7 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
         ),
         AiText::RemoveTooMany => (
             "No more objects can be removed from this photo",
-            "Không xoá thêm được vật thể trên ảnh này",
+            "Không xóa thêm được vật thể trên ảnh này",
         ),
         AiText::RemoveTooManyAreas => (
             "The painting has too many separate areas",
@@ -206,10 +206,10 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
             "No full-size picture yet. Try again shortly; for a RAW, turn off Save CPU and RAM",
             "Chưa có ảnh cỡ đầy đủ. Thử lại sau giây lát; với RAW, hãy tắt Tiết kiệm CPU và RAM",
         ),
-        AiText::RemoveNotStored => ("The removal could not be stored", "Không lưu được kết quả xoá"),
+        AiText::RemoveNotStored => ("The removal could not be stored", "Không lưu được kết quả xóa"),
         AiText::RemoveStale => (
             "What lies under this removal has changed: use Make again",
-            "Phần nằm dưới chỗ xoá này đã đổi: hãy bấm Tạo lại",
+            "Phần nằm dưới chỗ xóa này đã đổi: hãy bấm Tạo lại",
         ),
         AiText::NoiseReduce => ("Reduce noise with AI", "Khử nhiễu bằng AI"),
         AiText::NoiseStrongOnly => (
@@ -348,7 +348,7 @@ pub fn model_row(name: &str, bytes: u64) -> String {
 /// What the question before a removal says.
 pub fn remove_question(language_code: &str, name: &str) -> String {
     if is_vietnamese(language_code) {
-        format!("Xoá mô hình {name}? Các bản chỉnh đã có vẫn dùng được.")
+        format!("Xóa mô hình {name}? Các bản chỉnh đã có vẫn dùng được.")
     } else {
         format!("Remove the model {name}? Existing edits keep working.")
     }
@@ -365,7 +365,7 @@ pub fn mask_name(language_code: &str, origin: PictureOrigin, number: usize) -> S
 
 /// The name of a removed object in the list; `number` counts from 1.
 pub fn removal_name(language_code: &str, number: usize) -> String {
-    let name = pick(language_code, "Removed object", "Vật đã xoá");
+    let name = pick(language_code, "Removed object", "Vật đã xóa");
     format!("{name} {number}")
 }
 
@@ -431,18 +431,48 @@ pub fn failure_text(language_code: &str, failure: &AiFailure) -> Option<String> 
         AiFailure::Model(AiError::OutOfMemory) => ("The model ran out of memory", "Mô hình hết bộ nhớ"),
         AiFailure::Model(AiError::ModelDamaged) => (
             "The model file was damaged and has been removed",
-            "Tệp mô hình bị hỏng nên đã xoá",
+            "Tệp mô hình bị hỏng nên đã xóa",
         ),
-        AiFailure::Model(AiError::Failed(detail)) => {
-            let failed = pick(language_code, "The model failed", "Mô hình báo lỗi");
-            return Some(format!("{failed}: {detail}"));
-        }
-        AiFailure::Model(AiError::Storage(detail)) => {
-            let failed = pick(language_code, "The result could not be saved", "Không lưu được kết quả");
-            return Some(format!("{failed}: {detail}"));
-        }
+        // The technical detail is for the log only, see `log_detail`.
+        AiFailure::Model(AiError::Failed(_)) => (
+            "The model failed. Try again; if it fails again, remove and install the model (details are in the log)",
+            "Mô hình báo lỗi. Hãy thử lại; nếu vẫn lỗi, xóa rồi cài lại mô hình (chi tiết trong nhật ký)",
+        ),
+        AiFailure::Model(AiError::Storage(_)) => (
+            "The result could not be saved. Check the free disk space and that the app folder can be written",
+            "Không lưu được kết quả. Hãy kiểm tra dung lượng đĩa và quyền ghi vào thư mục của ứng dụng",
+        ),
     };
     Some(pick(language_code, english, vietnamese))
+}
+
+/// What the log keeps of a failure whose screen text has no detail; paths in it are left out. A path may hold spaces,
+/// so from the word with the first separator it runs to the closing double quote, else to the end of the line.
+/// `None`: nothing to keep.
+pub fn log_detail(failure: &AiFailure) -> Option<String> {
+    let AiFailure::Model(AiError::Failed(detail) | AiError::Storage(detail)) = failure else {
+        return None;
+    };
+    let lines: Vec<String> = detail.lines().map(without_paths).collect();
+    Some(lines.join(" "))
+}
+
+fn without_paths(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(separator) = rest.find(['\\', '/']) {
+        let start = rest[..separator]
+            .char_indices()
+            .rfind(|(_, c)| c.is_whitespace() || *c == '"')
+            .map_or(0, |(at, c)| at + c.len_utf8());
+        let (before, path) = rest.split_at(start);
+        out.push_str(before);
+        out.push_str("<path>");
+        let end = if before.ends_with('"') { path.find('"') } else { None };
+        rest = end.map_or("", |end| &path[end..]);
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `None` for a canceled download or copy.
@@ -455,21 +485,46 @@ pub fn model_error_text(language_code: &str, error: &ModelError) -> Option<Strin
             "Chưa có bản tải về: hãy tự chọn tệp",
         ),
         ModelError::NoConsent => ("The download was not agreed to", "Chưa đồng ý tải xuống"),
-        ModelError::RefusedAddress | ModelError::TooManyRedirects => {
-            ("The download address was refused", "Địa chỉ tải bị từ chối")
-        }
+        ModelError::RefusedAddress | ModelError::TooManyRedirects => (
+            "The download address was refused: download the file yourself, then choose it",
+            "Địa chỉ tải bị từ chối: hãy tự tải tệp rồi chọn tệp đó",
+        ),
         ModelError::Status(_) | ModelError::Http(_) | ModelError::Incomplete { .. } => {
             ("The download failed: try again", "Tải xuống thất bại: hãy thử lại")
         }
-        ModelError::DiskFull { .. } => ("Not enough disk space", "Không đủ dung lượng đĩa"),
+        ModelError::DiskFull { needed, available } => {
+            let full = noise_disk_full(language_code, *needed, *available);
+            let next = pick(
+                language_code,
+                "free some space and try again",
+                "hãy giải phóng dung lượng rồi thử lại",
+            );
+            return Some(format!("{full}; {next}"));
+        }
         ModelError::TooLarge | ModelError::Damaged => {
             ("This is not the file of the model", "Đây không phải tệp của mô hình")
         }
         ModelError::NotInstalled => ("The model is not installed", "Chưa cài mô hình"),
         ModelError::NotPlain(_) | ModelError::Io(_) => (
-            "The model file cannot be written or read",
-            "Không ghi hoặc đọc được tệp mô hình",
+            "The model file cannot be written or read: check the model folder and antivirus, then try again",
+            "Không ghi hoặc đọc được tệp mô hình: kiểm tra thư mục mô hình và phần mềm diệt virus rồi thử lại",
         ),
     };
     Some(pick(language_code, english, vietnamese))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_model_keeps_its_detail_for_the_log_only() {
+        let failure = AiFailure::Model(AiError::Failed(r"no input C:\x\m.onnx 1x3".to_owned()));
+        assert!(!failure_text("vi", &failure).expect("said").contains("onnx"));
+        assert_eq!(log_detail(&failure).as_deref(), Some("no input <path>"));
+        let failure = AiFailure::Model(AiError::Storage(
+            "at \"C:\\Users\\Nguyen Van An\\x.onnx\" 1x3\nopen C:\\Van An\\y".to_owned(),
+        ));
+        assert_eq!(log_detail(&failure).as_deref(), Some("at \"<path>\" 1x3 open <path>"));
+    }
 }

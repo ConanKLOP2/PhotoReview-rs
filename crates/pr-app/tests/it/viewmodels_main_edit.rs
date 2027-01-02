@@ -959,7 +959,7 @@ fn a_presets_file_that_cannot_be_read_is_told_when_edit_mode_opens() {
         assert!(menu(&env).ready);
         assert_eq!(
             env.vm.status_text(),
-            "The presets could not be read (the file is damaged and is left as it is)."
+            "The presets could not be read (presets.json is damaged and is left as it is; rename or delete it)."
         );
     }
 }

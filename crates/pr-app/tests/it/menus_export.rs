@@ -27,6 +27,8 @@ fn state(running: bool) -> ExportMenuState {
         presets: Vec::new(),
         watermark_set_up: false,
         running,
+        explorer: false,
+        export_folder: false,
     }
 }
 

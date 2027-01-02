@@ -1093,6 +1093,8 @@ impl MainViewModel {
         if let Some(folder) = video_folder {
             self.video_show_in(&folder);
         }
+        // Rust-only: a photo asked for by name is not filtered away by a kept filter.
+        self.features.kept_view.opened_by_name = input.initial_image_path.is_some();
         match self.open_folder(&folder_path, input.initial_image_path.as_deref()) {
             Ok(changes) => result.merge(changes),
             Err(error) => self.log.error("Could not open the dropped path", Some(&error)),

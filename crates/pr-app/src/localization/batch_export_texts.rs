@@ -1,6 +1,7 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of the export of the selected photos, in
 //! English and Vietnamese. Also the reasons only an export of stored versions has.
 
+use super::batch_rating_texts::photos_en;
 use super::pick_with as pick;
 use pr_core::edit::export_format::ExportFormat;
 
@@ -46,14 +47,19 @@ pub fn confirm(code: &str, photos: usize, missing: usize, format: ExportFormat, 
     };
     let mut text = pick(
         code,
-        || format!("Export {photos} photos as {kind} {into}? No existing file is overwritten."),
+        || {
+            format!(
+                "Export {} as {kind} {into}? No existing file is overwritten.",
+                photos_en(photos)
+            )
+        },
         || format!("Xuất {photos} ảnh thành {kind} {into}? Không ghi đè tệp đã có."),
     );
     text.push_str(&left_out(code, missing));
     text.push_str(&pick(
         code,
         || "\n\nCtrl+Z does not remove exported files.".to_owned(),
-        || "\n\nCtrl+Z không xoá các tệp đã xuất.".to_owned(),
+        || "\n\nCtrl+Z không xóa các tệp đã xuất.".to_owned(),
     ));
     text
 }
@@ -133,7 +139,7 @@ pub fn removal_stale(code: &str) -> String {
     pick(
         code,
         || "a removed object was made from another picture. Use Make again, or turn that removal off.".to_owned(),
-        || "một vật thể đã xoá được tạo từ ảnh khác. Hãy chọn Tạo lại, hoặc tắt lần xoá đó.".to_owned(),
+        || "một vật thể đã xóa được tạo từ ảnh khác. Hãy chọn Tạo lại, hoặc tắt lần xóa đó.".to_owned(),
     )
 }
 

@@ -528,9 +528,9 @@ fn recovery_explains_why_lone_sidecars_are_not_offered_for_retry() {
         ),
         (
             Arc::new(vietnamese_localizer()),
-            "Chỉ còn các tệp đi kèm chưa xoá. Ảnh của chúng không còn trong thư mục và không xác nhận được là đang \
+            "Chỉ còn các tệp đi kèm chưa xóa. Ảnh của chúng không còn trong thư mục và không xác nhận được là đang \
              ở Thùng rác nên chúng được giữ nguyên: a.xmp, a.acr.",
-            "Tìm lại ảnh (kể cả trong Thùng rác) rồi xoá mục này khỏi danh sách; nếu không cần thì tự xoá a.xmp, a.acr",
+            "Tìm lại ảnh (kể cả trong Thùng rác) rồi xóa mục này khỏi danh sách; nếu không cần thì tự xóa a.xmp, a.acr",
         ),
     ] {
         let texts = RecoveryTexts {

@@ -283,10 +283,10 @@ fn show_confirmation_only_yes_is_true() {
         let folder = Rc::new(FolderRecord::default());
         let lazy = Rc::new(LazySecondaryPort::from_value(None));
         let (service, calls) = service(0x1234, pressed, folder, lazy);
-        assert_eq!(service.show_confirmation("Tiêu đề", "Xoá?"), expected);
+        assert_eq!(service.show_confirmation("Tiêu đề", "Xóa?"), expected);
         assert_eq!(
             &*calls.0.borrow(),
-            &[(0x1234, "Tiêu đề".into(), "Xoá?".into(), TaskDialogKind::Confirmation)]
+            &[(0x1234, "Tiêu đề".into(), "Xóa?".into(), TaskDialogKind::Confirmation)]
         );
     }
 }

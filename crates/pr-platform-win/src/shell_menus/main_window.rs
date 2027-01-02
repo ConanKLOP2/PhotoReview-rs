@@ -12,9 +12,11 @@ use pr_app::menus::collections::{CollectionAction, CollectionMenuState};
 use pr_app::menus::command_menu::CommandMenuState;
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
+use pr_app::menus::keywords::KeywordMenuState;
 use pr_app::menus::library::{LibraryAction, LibraryMenuState};
 use pr_app::menus::model::MenuItemModel;
-use pr_app::viewmodels::main::{ChangeSet, MainViewModel, SettingsSource};
+use pr_app::menus::recent::{RecentAction, RecentMenuState};
+use pr_app::viewmodels::main::{ChangeSet, KeywordTarget, MainViewModel, SettingsSource};
 use pr_core::abstractions::Log;
 use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
@@ -280,6 +282,21 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn apply_library_action(&self, folder_epoch: i64, action: &LibraryAction) -> ActionResult {
         self.services
             .with_view_model(&mut |vm| vm.apply_library_action(folder_epoch, action));
+        Ok(())
+    }
+    fn keyword_menu(&self) -> Option<KeywordMenuState> {
+        self.read(MainViewModel::keyword_menu_state)
+    }
+    fn set_keyword(&self, target: &KeywordTarget, word: &str, on: bool) -> ActionResult {
+        self.services
+            .with_view_model(&mut |vm| vm.set_keyword(target, word, on));
+        Ok(())
+    }
+    fn recent_menu(&self) -> Option<RecentMenuState> {
+        self.read(MainViewModel::recent_menu_state)
+    }
+    fn apply_recent_action(&self, action: &RecentAction) -> ActionResult {
+        self.services.with_view_model(&mut |vm| vm.apply_recent_action(action));
         Ok(())
     }
     fn collection_menu(&self) -> Option<CollectionMenuState> {

@@ -305,7 +305,59 @@ pub fn cancelled(code: &str) -> String {
     fixed(code, "Printing cancelled.", "Đã hủy in.")
 }
 
+/// The reason of a failed print in the UI language. The print code and the printer driver report English sentences;
+/// the known ones are translated, any other text is kept.
+pub fn reason(code: &str, detail: &str) -> String {
+    if !super::is_vietnamese(code) {
+        return detail.to_owned();
+    }
+    let fixed_sentences = [
+        (
+            "the printer was not chosen here",
+            "chưa chọn được máy in; hãy mở lại hộp thoại in",
+        ),
+        (
+            "the page cannot be laid out",
+            "không dàn được trang; hãy chọn giấy hoặc kiểu trang khác",
+        ),
+        (
+            "the page is too large",
+            "trang quá lớn; hãy chọn giấy nhỏ hơn hoặc độ phân giải thấp hơn",
+        ),
+        ("No print job is open.", "không có lệnh in nào đang mở; hãy in lại"),
+    ];
+    if let Some((_, vietnamese)) = fixed_sentences.iter().find(|(english, _)| *english == detail) {
+        return (*vietnamese).to_owned();
+    }
+    if let Some(name) = detail
+        .strip_prefix("The printer \"")
+        .and_then(|rest| rest.strip_suffix("\" is not available."))
+    {
+        return format!("máy in \"{name}\" không sẵn sàng; kiểm tra máy in hoặc chọn máy in khác");
+    }
+    let prefixed = [
+        ("The print dialog failed: ", "hộp thoại in của Windows bị lỗi"),
+        (
+            "The printer driver reported unusable settings: ",
+            "trình điều khiển máy in trả về thiết lập không dùng được; hãy chọn máy in khác",
+        ),
+        ("The page cannot be printed: ", "không in được trang này"),
+        (
+            "Printing failed in ",
+            "Windows báo lỗi khi in; kiểm tra máy in rồi thử lại",
+        ),
+        ("The file exists already: ", "tệp đã tồn tại"),
+    ];
+    for (english, vietnamese) in prefixed {
+        if let Some(rest) = detail.strip_prefix(english) {
+            return format!("{vietnamese} ({rest})");
+        }
+    }
+    detail.to_owned()
+}
+
 pub fn failed(code: &str, detail: &str) -> String {
+    let detail = reason(code, detail);
     pick(
         code,
         || format!("Printing failed: {detail}"),

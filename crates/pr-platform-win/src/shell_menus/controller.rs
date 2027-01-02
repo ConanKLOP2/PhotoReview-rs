@@ -16,9 +16,12 @@ use pr_app::menus::collections::{self, CollectionAction, CollectionMenu, Collect
 use pr_app::menus::command_menu::{self, CommandMenuState};
 use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState};
 use pr_app::menus::export::{self, ExportMenuAction, ExportMenuState};
+use pr_app::menus::keywords::{self, KeywordMenu, KeywordMenuState};
 use pr_app::menus::library::{self, LibraryAction, LibraryMenu, LibraryMenuState};
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
+use pr_app::menus::recent::{self, RecentAction, RecentMenu, RecentMenuState};
 use pr_app::menus::{rating, workspace, zoom_rules};
+use pr_app::viewmodels::main::KeywordTarget;
 use pr_core::abstractions::Log;
 use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
@@ -122,6 +125,22 @@ pub trait ContextMenuActions {
     }
     /// Rust-only (L6): `MainViewModel::apply_library_action` for the folder the menu was opened on.
     fn apply_library_action(&self, _folder_epoch: i64, _action: &LibraryAction) -> ActionResult {
+        Ok(())
+    }
+    /// Rust-only: `MainViewModel::keyword_menu_state`; `None` adds nothing to the rating submenu.
+    fn keyword_menu(&self) -> Option<KeywordMenuState> {
+        None
+    }
+    /// Rust-only: `MainViewModel::set_keyword` for the photo the menu was opened on.
+    fn set_keyword(&self, _target: &KeywordTarget, _word: &str, _on: bool) -> ActionResult {
+        Ok(())
+    }
+    /// Rust-only: `MainViewModel::recent_menu_state`; `None` adds nothing to the menu.
+    fn recent_menu(&self) -> Option<RecentMenuState> {
+        None
+    }
+    /// Rust-only: `MainViewModel::apply_recent_action`.
+    fn apply_recent_action(&self, _action: &RecentAction) -> ActionResult {
         Ok(())
     }
     /// Rust-only (L8): `MainViewModel::collection_menu_state`; `None` adds nothing to the menu.
@@ -228,6 +247,10 @@ pub struct ContextMenuController {
     edit_target: RefCell<Option<(String, i64, EditMenu)>>,
     /// The preset names of the "Export" submenu of the last built model, in the order of its entries.
     export_presets: RefCell<Vec<String>>,
+    /// The "Keywords" submenu of the last built model.
+    keyword_target: RefCell<Option<KeywordMenu>>,
+    /// The "Recent folders" submenu of the last built model.
+    recent_target: RefCell<Option<RecentMenu>>,
 }
 
 impl ContextMenuController {
@@ -248,6 +271,8 @@ impl ContextMenuController {
             collection_target: RefCell::new(None),
             edit_target: RefCell::new(None),
             export_presets: RefCell::new(Vec::new()),
+            keyword_target: RefCell::new(None),
+            recent_target: RefCell::new(None),
         }
     }
 
@@ -294,9 +319,12 @@ impl ContextMenuController {
             *self.collection_target.borrow_mut() = None;
             *self.edit_target.borrow_mut() = None;
             self.export_presets.borrow_mut().clear();
+            *self.keyword_target.borrow_mut() = None;
+            *self.recent_target.borrow_mut() = None;
             return Ok(items);
         }
         let rating_menu = self.actions.rating_menu();
+        *self.keyword_target.borrow_mut() = None;
         if let Some((values, language, _)) = &rating_menu {
             let mut entries = rating::entries(values, language, &settings, route);
             if self.actions.has_metadata_template() {
@@ -305,6 +333,10 @@ impl ContextMenuController {
             if let Some(on) = self.actions.auto_advance() {
                 rating::add_auto_advance_entry(&mut entries, language, on);
             }
+            *self.keyword_target.borrow_mut() = self
+                .actions
+                .keyword_menu()
+                .map(|state| keywords::add_to(&mut entries, &state));
             items.extend(entries);
         }
         *self.rating_target.borrow_mut() = rating_menu.map(|(_, _, photo)| photo);
@@ -337,6 +369,12 @@ impl ContextMenuController {
         if let Some(state) = export_menu {
             items.extend(export::entries(&state, &settings, route));
         }
+        let recent_menu = self.actions.recent_menu().map(|state| {
+            let menu = recent::entries(&state);
+            items.extend(menu.items.iter().cloned());
+            menu
+        });
+        *self.recent_target.borrow_mut() = recent_menu;
         if let Some(language) = self.actions.workspace_menu() {
             items.extend(workspace::entries(&language));
         }
@@ -429,6 +467,21 @@ impl ContextMenuController {
             .and_then(|(photo, epoch, menu)| menu.action(id).map(|action| (photo.clone(), *epoch, action.clone())));
         if let Some((photo, epoch, action)) = edit {
             return self.run(|| actions.apply_edit_action(&photo, epoch, &action));
+        }
+        let keyword = self.keyword_target.borrow().as_ref().and_then(|menu| {
+            menu.action(id)
+                .map(|(word, on)| (menu.target.clone(), word.to_owned(), on))
+        });
+        if let Some((target, word, on)) = keyword {
+            return self.run(|| actions.set_keyword(&target, &word, on));
+        }
+        let recent = self
+            .recent_target
+            .borrow()
+            .as_ref()
+            .and_then(|menu| menu.action(id).cloned());
+        if let Some(action) = recent {
+            return self.run(|| actions.apply_recent_action(&action));
         }
         // Cloned out first: the action re-enters the window.
         let preset = export::preset_index(id).and_then(|index| self.export_presets.borrow().get(index).cloned());
@@ -533,6 +586,7 @@ fn acts_on_a_file(id: &str) -> bool {
             | "ExternalEditor"
             | export::RUN_ID
             | export::OPTIONS_ID
+            | export::SHOW_ID
             | rating::ADD_KEYWORDS_ID
             | rating::APPLY_TEMPLATE_ID
     ) || id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX)

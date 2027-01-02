@@ -77,6 +77,7 @@ use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::look_texts::{self, LookText};
 use crate::localization::proof_texts;
 use crate::localization::range_texts;
+use crate::localization::store_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::edit_panel::ROW_IDS;
@@ -3197,7 +3198,12 @@ impl MainViewModel {
         if is_noise_picture_gone(error) {
             return self.with_ctx(|ctx| workspace_texts::noise_picture_gone(ctx.texts.code()));
         }
-        error.to_string()
+        self.store_detail(&error.to_string(), "edits.json")
+    }
+
+    /// The text of a store error in the UI language, with what to do about it.
+    pub(super) fn store_detail(&self, detail: &str, file: &str) -> String {
+        self.with_ctx(|ctx| store_texts::detail(ctx.texts.code(), detail, file))
     }
 
     /// Asks for a name and queues the save of `values` under it.
@@ -3374,7 +3380,8 @@ impl MainViewModel {
             Err(error) => {
                 self.log.error(&format!("Presets could not be read: {error}"), None);
                 if saved.is_none() {
-                    changes = self.presets_not_read(&error.to_string());
+                    let detail = self.store_detail(&error.to_string(), "presets.json");
+                    changes = self.presets_not_read(&detail);
                 }
             }
         }
@@ -3418,7 +3425,10 @@ impl MainViewModel {
             Ok(PresetDone::Saved(SaveOutcome::NameTaken(old))) => self.ask_to_replace(name, values, old),
             // A save answers with the outcome of a save only.
             Ok(PresetDone::Changed(_)) => ChangeSet::default(),
-            Err(error) => self.preset_not_saved(&name, &error.to_string()),
+            Err(error) => {
+                let detail = self.store_detail(&error.to_string(), "presets.json");
+                self.preset_not_saved(&name, &detail)
+            }
         }
     }
 
@@ -3451,7 +3461,7 @@ impl MainViewModel {
             }
             // A delete or a rename answers with the outcome of one only.
             Ok(PresetDone::Saved(_)) => return ChangeSet::default(),
-            Err(error) => error.to_string(),
+            Err(error) => self.store_detail(&error.to_string(), "presets.json"),
         };
         let text = self.with_ctx(|ctx| develop_texts::preset_not_changed(ctx.texts.code(), name, &detail));
         self.log.error(&text, None);

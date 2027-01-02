@@ -9,6 +9,7 @@ use pr_core::library::view::{FacetCounts, Filter, SortKey, SortSpec};
 use pr_core::text::eq_ignore_case;
 
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::find_texts;
 use crate::menus::builder::separator;
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 
@@ -41,6 +42,10 @@ pub struct LibraryMenuState {
     pub folder_epoch: i64,
     /// Only the photos of a collection are asked for (L8): "Clear" takes that back too.
     pub collection_active: bool,
+    /// The switch "keep for every folder"; `None`: no entry.
+    pub keep: Option<bool>,
+    /// Ctrl+L shows only the picks: it is named beside that value.
+    pub pick_key: bool,
 }
 
 /// One value of one facet.
@@ -101,6 +106,10 @@ pub enum LibraryAction {
     Clear,
     /// Read the values of every photo.
     Read,
+    /// Ask for parts of file names.
+    FindName,
+    /// Keep the sort and filter for every folder, or not.
+    KeepView,
 }
 
 /// The entries to append to the right-click menu, and what each command id of them does.
@@ -289,7 +298,17 @@ fn facets(build: &mut Builder<'_>, state: &LibraryMenuState) -> Vec<MenuItemMode
                 flags.push((build.text(text), count, ticked, FacetValue::Flag(value)));
             }
         }
-        items.extend(build.facet("Flag", FeatureText::Flag, flags));
+        let picked = build.text(FeatureText::Picked);
+        let mut facet = build.facet("Flag", FeatureText::Flag, flags);
+        if state.pick_key
+            && let Some(entry) = facet
+                .iter_mut()
+                .flat_map(|menu| menu.children.iter_mut())
+                .find(|child| child.text.starts_with(&picked))
+        {
+            entry.shortcut_text = Some("Ctrl+L".to_owned());
+        }
+        items.extend(facet);
     }
     if state.rating || !filter.labels.is_empty() {
         let labels = merged(&counts.labels, &filter.labels, same_label)
@@ -378,6 +397,10 @@ pub fn entries(state: &LibraryMenuState) -> LibraryMenu {
     let mut clear = build.command("Clear", MenuItemKind::Command, text, LibraryAction::Clear);
     clear.is_enabled = !state.filter.is_empty() || state.sort.is_some() || state.collection_active;
     children.push(clear);
+    let text = find_texts::menu(&state.language);
+    let mut find = build.command("FindName", MenuItemKind::Toggle, text, LibraryAction::FindName);
+    find.is_checked = !state.filter.names.is_empty();
+    children.push(find);
 
     let values = facets(&mut build, state);
     if !values.is_empty() {
@@ -387,6 +410,12 @@ pub fn entries(state: &LibraryMenuState) -> LibraryMenu {
     children.push(build.separator());
     let sort = sort_menu(&mut build, state);
     children.push(sort);
+    if let Some(on) = state.keep {
+        let text = find_texts::keep_view(&state.language);
+        let mut keep = build.command("KeepView", MenuItemKind::Toggle, text, LibraryAction::KeepView);
+        keep.is_checked = on;
+        children.push(keep);
+    }
 
     let mut menu = build.submenu("", FeatureText::LibraryMenu, children);
     menu.id = SUBMENU_ID.to_owned();
