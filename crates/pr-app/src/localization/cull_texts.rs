@@ -330,6 +330,10 @@ pub fn help_label(command: ReviewCommand, code: &str) -> Option<(HelpGroup, Stri
                 FeatureKey::VideoBack => ("Video back", "Tua lùi video"),
                 FeatureKey::VideoForward => ("Video forward", "Tua tới video"),
                 FeatureKey::VideoMute => ("Mute the video", "Tắt tiếng video"),
+                FeatureKey::PickFilter => (
+                    "Show only the picks, or all again",
+                    "Chỉ hiện ảnh Pick, hoặc hiện lại tất cả",
+                ),
             };
             (G::Other, english, vietnamese)
         }

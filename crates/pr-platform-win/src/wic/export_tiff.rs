@@ -16,7 +16,7 @@ use pr_imaging::pixels::PixelBuffer;
 use crate::wic::cache_image::EncodeError;
 use crate::wic::export::{ExportContent, ExportError};
 use crate::wic::export_exif::{
-    BYTE, ExportExif, Field, Fields, LONG, RATIONAL, SHORT, TAG_EXIF_IFD, UNDEFINED, ifd_size, write_ifd,
+    BYTE, ExportExif, Field, Fields, LONG, RATIONAL, SHORT, TAG_EXIF_IFD, TAG_GPS_IFD, UNDEFINED, ifd_size, write_ifd,
 };
 
 /// A strip holds whole rows, about this many bytes of them (one row when a row is longer).
