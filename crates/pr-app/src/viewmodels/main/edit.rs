@@ -80,7 +80,7 @@ use crate::overlay::edit_panel::ROW_IDS;
 use crate::overlay::model::EditPanelModel;
 use crate::viewmodels::edit::{
     AutoKind, CurveChannel, CurvePoint, EDIT_SAVE_DELAY, EditParam, GradeRange, KeyValue, LookField, MixAxis,
-    PendingSave, RawField, SaveQueue,
+    PendingSave, RawField, SaveQueue, TypedValue,
 };
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
@@ -1084,6 +1084,44 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         self.change_edit(Gesture::Step, |param, recipe| param.set_to(recipe, value))
+    }
+
+    /// Asks for the value of a slider and sets it as one step (double click on its value text). Refused like
+    /// [`Self::edit_drag`], also when the photo changed while the box was open.
+    pub fn edit_type(&mut self, photo: &str, folder_epoch: i64, value: TypedValue) -> ChangeSet {
+        if !self.takes_commands_for(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let (Some(scale), Some(recipe)) = (value.scale(), self.edit_recipe()) else {
+            return ChangeSet::default();
+        };
+        let current = value.value(&recipe);
+        let (min, max) = value.range();
+        let (title, label) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            let title = match value {
+                TypedValue::Param(param) => text_for(code, FeatureText::EditPanelRow { param, value: current }),
+                TypedValue::Look(field) => look_texts::text_for(code, LookText::Named { field, value: current }),
+                TypedValue::Raw(field) => text_for(code, FeatureText::RawRow { field, value: current }),
+            };
+            let label = develop_texts::value_range(code, &scale.show(min), &scale.show(max));
+            (title, label)
+        });
+        let Some(typed) = self.dialog_service.prompt_text(&title, &label, &scale.show(current)) else {
+            return ChangeSet::default();
+        };
+        let Some(stored) = scale.parse(&typed, (min, max)) else {
+            let text = self.with_ctx(|ctx| develop_texts::value_not_a_number(ctx.texts.code()));
+            return self.set_failure_status(&text);
+        };
+        if stored == current {
+            return ChangeSet::default();
+        }
+        match value {
+            TypedValue::Param(param) => self.edit_set(photo, folder_epoch, param, stored),
+            TypedValue::Look(field) => self.look_set(photo, folder_epoch, field, stored),
+            TypedValue::Raw(field) => self.raw_set(photo, folder_epoch, field, stored),
+        }
     }
 
     /// Puts `param` back where it changes nothing (double click on a slider).

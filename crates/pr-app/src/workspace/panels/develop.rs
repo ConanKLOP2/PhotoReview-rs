@@ -9,7 +9,7 @@ use pr_core::edit::recipe::EditRecipe;
 
 use crate::input::primitives::RectD;
 use crate::localization::workspace_texts::WorkspaceText;
-use crate::viewmodels::edit::{AutoKind, EditParam};
+use crate::viewmodels::edit::{AutoKind, EditParam, TypedValue};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{GAP, GROUP_RIGHT, PanelBuilder, PanelUi, ROW};
 use crate::workspace::interact::Outcome;
@@ -106,6 +106,8 @@ pub enum Command {
     Set(EditParam, i32),
     /// A double click on the slider.
     Clear(EditParam),
+    /// A double click on the value text: asks for the value.
+    Type(EditParam),
     /// Chooses the value without changing it (a tab of the colour mix).
     Choose(EditParam),
     ResetAll,
@@ -216,9 +218,8 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let (target, code) = hit(outcome, snapshot.target.as_ref())?;
-    let param = edit_rows::param_of(code);
-    let command = match (param, *outcome) {
-        (Some(param), outcome) => slider_command(param, outcome, item)?,
+    let command = match (row_command(code, *outcome, item), *outcome) {
+        (Some(command), _) => command,
         (None, Outcome::Click { .. }) if code == RESET_CODE => Command::ResetAll,
         (None, Outcome::Click { .. }) if code == BEFORE_CODE => Command::BeforeAfter,
         (None, Outcome::Click { .. }) if code == PICK_CODE => Command::PickNeutral,
@@ -230,6 +231,15 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         target: target.clone(),
         command,
     })
+}
+
+/// What `outcome` on the slider or the value text of a parameter row with `code` means; `None` for anything else.
+pub(super) fn row_command(code: u32, outcome: Outcome, item: Option<RectD>) -> Option<Command> {
+    if let Some(param) = edit_rows::param_of(code) {
+        return slider_command(param, outcome, item);
+    }
+    let param = edit_rows::label_param_of(code)?;
+    matches!(outcome, Outcome::DoubleClick(_)).then_some(Command::Type(param))
 }
 
 /// What `outcome` on the slider of `param` (`item`: its rectangle) means.
@@ -263,6 +273,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         }
         Command::Set(param, value) => vm.edit_set(photo, epoch, param, value),
         Command::Clear(param) => vm.edit_clear(photo, epoch, param),
+        Command::Type(param) => vm.edit_type(photo, epoch, TypedValue::Param(param)),
         Command::Choose(param) => vm.edit_choose(photo, epoch, param),
         Command::ResetAll => vm.edit_reset_all(photo, epoch),
         Command::BeforeAfter => vm.toggle_before_after(),

@@ -86,10 +86,9 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             command,
         });
     }
-    let param = edit_rows::param_of(code)?;
     Some(Action::Vignette(develop::Action {
         target: target.clone(),
-        command: develop::slider_command(param, *outcome, item)?,
+        command: develop::row_command(code, *outcome, item)?,
     }))
 }
 

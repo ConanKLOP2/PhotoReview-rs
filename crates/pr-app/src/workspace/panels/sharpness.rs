@@ -61,10 +61,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
-    let param = edit_rows::param_of(code)?;
     Some(Action {
         target: target.clone(),
-        command: develop::slider_command(param, *outcome, item)?,
+        command: develop::row_command(code, *outcome, item)?,
     })
 }
 

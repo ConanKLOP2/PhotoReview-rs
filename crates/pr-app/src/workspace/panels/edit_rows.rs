@@ -116,6 +116,11 @@ pub(super) fn param_of(code: u32) -> Option<EditParam> {
         .and_then(|at| EditParam::ALL.get(at).copied())
 }
 
+/// The parameter whose value text has `code`.
+pub(super) fn label_param_of(code: u32) -> Option<EditParam> {
+    param_of(code.checked_sub(LABEL_CODE)?)
+}
+
 fn code_of(param: EditParam) -> u32 {
     (0..)
         .zip(EditParam::ALL)
@@ -143,6 +148,10 @@ pub(super) fn push(
         ItemKind::Label { text: text.to_owned() },
         true,
     );
+    // A crop ratio is a list, not a number.
+    if slider.enabled && param != EditParam::CropRatio {
+        out.entry(target.index(LABEL_CODE + code));
+    }
     let (min, max) = param.range();
     out.push(
         target.index(code),

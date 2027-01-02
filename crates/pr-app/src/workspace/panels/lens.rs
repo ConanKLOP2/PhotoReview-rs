@@ -239,7 +239,7 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
     } else if code == DATABASE_CODE && matches!(outcome, Outcome::Click { .. }) {
         develop::Command::LensDatabase
     } else {
-        develop::slider_command(edit_rows::param_of(code)?, *outcome, item)?
+        develop::row_command(code, *outcome, item)?
     };
     Some(Action {
         target: target.clone(),

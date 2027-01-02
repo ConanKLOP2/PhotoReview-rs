@@ -110,8 +110,8 @@ fn tab_choice(snapshot: &Snapshot, code: u32) -> Option<EditParam> {
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
-    let command = match (edit_rows::param_of(code), *outcome) {
-        (Some(param), outcome) => develop::slider_command(param, outcome, item)?,
+    let command = match (develop::row_command(code, *outcome, item), *outcome) {
+        (Some(command), _) => command,
         (None, Outcome::Click { .. }) => Command::Choose(tab_choice(snapshot, code)?),
         _ => return None,
     };

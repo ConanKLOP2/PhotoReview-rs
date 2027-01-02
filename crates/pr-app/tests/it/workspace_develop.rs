@@ -12,6 +12,7 @@ use std::time::Duration;
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::develop_texts;
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::edit::{EditParam, MixAxis, MixBand};
 use pr_app::viewmodels::main::WorkspaceStore;
@@ -961,6 +962,45 @@ mod panel {
         assert_eq!(exposure(&env), Some(200));
         env.vm.edit_undo();
         assert_eq!(exposure(&env), Some(0));
+    }
+
+    /// The value text above the slider with `code`.
+    fn value_text(snapshot: &PanelSnapshot, code: u32) -> SceneItem {
+        // The codes of the value texts start at 64.
+        item(snapshot, 64 + code)
+    }
+
+    #[test]
+    fn a_double_click_on_a_value_text_asks_and_sets_the_typed_value_as_one_step() {
+        let (mut env, _) = editing_with(&[("a.jpg", toned(40))]);
+        let shown = snapshot(&env);
+        let text = value_text(&shown, EXPOSURE);
+        *lock(&env.dialog.text_answer) = Some("-0,35".to_owned());
+
+        assert!(send(&mut env, &shown, Outcome::DoubleClick(text.id), Some(text.rect)));
+
+        assert_eq!(exposure(&env), Some(-35));
+        assert_eq!(
+            lock(&env.dialog.text_prompts)
+                .last()
+                .map(|(_, initial)| initial.clone()),
+            Some("0.40".to_owned())
+        );
+        env.vm.edit_undo();
+        assert_eq!(exposure(&env), Some(40));
+    }
+
+    #[test]
+    fn a_cancelled_or_unreadable_typed_value_changes_nothing() {
+        let (mut env, _) = editing_with(&[("a.jpg", toned(40))]);
+        let shown = snapshot(&env);
+        let text = value_text(&shown, EXPOSURE);
+        for answer in [None, Some("soon".to_owned())] {
+            *lock(&env.dialog.text_answer) = answer;
+            send(&mut env, &shown, Outcome::DoubleClick(text.id), Some(text.rect));
+            assert_eq!(exposure(&env), Some(40));
+        }
+        assert_eq!(env.vm.status_text(), develop_texts::value_not_a_number("en"));
     }
 
     #[test]
