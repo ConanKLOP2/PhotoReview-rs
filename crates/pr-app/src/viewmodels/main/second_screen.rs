@@ -249,7 +249,8 @@ fn changes_a_photo(kind: ReviewCommandType) -> bool {
         | C::ToggleFilterBar
         | C::ToggleBeforeAfter
         | C::SelectAll
-        | C::Feature => false,
+        | C::Feature
+        | C::AppKey => false,
     }
 }
 

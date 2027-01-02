@@ -1145,6 +1145,8 @@ fn state_at(inputs: &Value, index: i64) -> RouteState {
         curve_point: false,
         basic: false,
         features: FeatureKeySet::default(),
+        rating_hint: false,
+        app_keys: false,
     }
 }
 

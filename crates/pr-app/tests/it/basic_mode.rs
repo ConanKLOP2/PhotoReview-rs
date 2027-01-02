@@ -23,7 +23,7 @@ use support::main_env::MainEnv;
 use support::preview_fakes::lock;
 
 /// Every command kind, in the order of its value.
-const ALL: [C; 72] = [
+const ALL: [C; 73] = [
     C::Fullscreen,
     C::ExitFullscreen,
     C::Close,
@@ -97,6 +97,7 @@ const ALL: [C; 72] = [
     C::AutoTone,
     C::ToggleSpot,
     C::Feature,
+    C::AppKey,
 ];
 
 #[test]
