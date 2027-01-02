@@ -224,6 +224,10 @@ pub trait IFileActionSink {
     /// Rust-only: `show_late_action_status` for a failure.
     fn show_late_failure_status(&mut self, status: &str);
 
+    /// Rust-only: what a finished Move or Delete did. Said behind the status line, never instead of a status; a sink
+    /// without such a line keeps the default.
+    fn note_done(&mut self, _note: &str) {}
+
     /// Rust-only: a file operation succeeded but its journal line could not be written. The view model keeps
     /// `status.actionJournalNotSaved` on the status line, whatever is written to it, until the user navigates. No default.
     fn note_journal_not_saved(&mut self);

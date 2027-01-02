@@ -13,6 +13,7 @@ use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter, WorkspaceKeys};
+use crate::localization::cull_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::merge_texts;
 use crate::localization::settings_xmp_texts;
@@ -94,6 +95,8 @@ pub enum MergeAction {
 pub enum EditAction {
     /// Opens or closes edit mode.
     Toggle,
+    /// Classic: shows the unedited photo, or the edited one again.
+    BeforeAfter,
     /// Light and colour from the photo itself; with photos selected, from each of them.
     Auto,
     /// Turns the photo by this many quarter turns clockwise.
@@ -123,6 +126,26 @@ impl EditMenu {
         self.actions
             .iter()
             .find_map(|(other, action)| (other == id).then_some(action))
+    }
+}
+
+/// Puts the Before/After switch behind the edit mode entry of `menu`; `before` = the unedited photo shows.
+pub fn add_before_after(menu: &mut EditMenu, language: &str, before: bool) {
+    let mut entry = command(
+        menu,
+        "BeforeAfter",
+        MenuItemKind::Toggle,
+        cull_texts::before_after(language),
+        true,
+        EditAction::BeforeAfter,
+    );
+    entry.is_checked = before;
+    let id = format!("{SUBMENU_ID}.Mode");
+    for submenu in &mut menu.items {
+        if let Some(at) = submenu.children.iter().position(|child| child.id == id) {
+            submenu.children.insert(at + 1, entry);
+            return;
+        }
     }
 }
 

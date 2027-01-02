@@ -672,6 +672,15 @@ pub trait RatingStore: Send + Sync {
         let _ = enabled;
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
+    /// Rust-only: whether a rating key shows the next photo.
+    fn load_auto_advance(&self) -> bool {
+        false
+    }
+    /// [`save_enabled`](Self::save_enabled) for that switch.
+    fn save_auto_advance(&self, enabled: bool) -> io::Result<()> {
+        let _ = enabled;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
     /// Rust-only: the metadata template.
     fn load_template(&self) -> MetadataTemplate {
         MetadataTemplate::default()
@@ -941,6 +950,14 @@ impl RatingStore for SettingsMetadataWriter {
             *choice = OwnChoice::None;
         }
         saved
+    }
+
+    fn load_auto_advance(&self) -> bool {
+        self.load().settings.auto_advance
+    }
+
+    fn save_auto_advance(&self, enabled: bool) -> io::Result<()> {
+        self.save_switch(|settings| settings.auto_advance = enabled)
     }
 
     fn load_template(&self) -> MetadataTemplate {

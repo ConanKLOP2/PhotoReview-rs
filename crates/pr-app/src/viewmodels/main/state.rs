@@ -929,6 +929,9 @@ pub struct MainViewModel {
     pub(super) explorer_order_applied: bool,
     /// C# `_statusText` (event text; empty = "show the presenter's line").
     pub(super) event_status: EventStatus,
+    /// Rust-only: what the last command did, shown behind the presenter's line, with the folder load it is about.
+    /// Cleared by the next presentation.
+    pub(super) action_note: (i64, String),
     /// Sticky "could not open the folder" message (divergence from C#): unlike `status_text` it survives
     /// navigation and is cleared only when the next folder open starts.
     pub(super) folder_open_error: String,
@@ -994,6 +997,9 @@ pub struct MainViewModel {
     /// `None` until `set_metadata_writer`.
     pub(super) metadata: Option<MetadataCoordinator>,
     pub(super) rating_enabled: bool,
+    /// Rust-only: a rating key shows the next photo; its switch shares the save lock of `rating_switch`.
+    pub(super) auto_advance: bool,
+    pub(super) auto_advance_switch: RatingSwitch,
     /// Rust-only (R5b): where the switch is kept (`set_rating_store`), and what is on its way.
     pub(super) rating_switch: RatingSwitch,
     /// Rust-only (R7b): ratings are also written into JPEG files; its switch shares the save lock of `rating_switch`.
@@ -1127,6 +1133,7 @@ impl MainViewModel {
             folder_text_count: 0,
             explorer_order_applied: false,
             event_status: EventStatus::default(),
+            action_note: (0, String::new()),
             folder_open_error: String::new(),
             journal_warning: false,
             current_session: None,
@@ -1159,6 +1166,8 @@ impl MainViewModel {
             file_undo_ticket: None,
             metadata: None,
             rating_enabled: false,
+            auto_advance: false,
+            auto_advance_switch: RatingSwitch::default(),
             rating_switch: RatingSwitch::default(),
             jpeg_xmp: false,
             jpeg_switch: RatingSwitch::default(),
@@ -1259,6 +1268,8 @@ impl MainViewModel {
             workspace: self.workspace_keys(),
             curve_point: self.curve_point_armed(),
             basic: self.basic_mode(),
+            rating_hint: self.rating_off_hint_wanted(),
+            app_keys: !self.basic_mode(),
             ..RouteState::new(false, self.has_images())
         }
     }
@@ -1426,7 +1437,15 @@ impl MainViewModel {
         if self.presenter.zoom_detail().is_raw_decode_indicator_visible() && !self.presenter.status_needs_attention() {
             return self.with_ctx(crate::viewmodels::format::status::decoding_raw);
         }
-        self.presenter.status_text().to_owned()
+        let line = self.presenter.status_text().to_owned();
+        let (epoch, note) = &self.action_note;
+        if note.is_empty() || *epoch != self.folder_load_epoch || self.presenter.status_needs_attention() {
+            line
+        } else if line.is_empty() {
+            note.clone()
+        } else {
+            format!("{line} · {note}")
+        }
     }
 
     /// C# `StatusText` setter (`SetProperty`): stores the event text as information; `main.StatusText` is in the result only when the stored
@@ -1441,6 +1460,10 @@ impl MainViewModel {
     }
 
     fn set_event_status(&mut self, status: EventStatus) -> ChangeSet {
+        // An event text is newer than what the last command did.
+        if !status.text.is_empty() {
+            self.action_note.1.clear();
+        }
         if self.event_status == status {
             return ChangeSet::default();
         }
@@ -1915,7 +1938,8 @@ impl MainViewModel {
             edit_panel: self.edit_panel_model(),
             center_message_text: self.center_message_text(),
             status_is_error,
-            status_wraps: status_is_error || !self.event_status.text.is_empty(),
+            // Rust-only: every line wraps, so that the end of a long file name is never cut off.
+            status_wraps: true,
         }
     }
 
@@ -1987,6 +2011,7 @@ impl MainViewModel {
         &mut self,
         request: crate::coordinators::presenter::state::PresentRequest,
     ) -> ChangeSet {
+        self.action_note.1.clear();
         let changes = self.with_presenter(|presenter, env| presenter.present(env, request));
         match changes {
             Ok(changes) => {

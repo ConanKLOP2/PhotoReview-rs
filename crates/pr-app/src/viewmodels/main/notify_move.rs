@@ -76,6 +76,8 @@ pub(super) enum SinkAction {
     LateFailure(String),
     /// Rust-only: latches the "journal not saved" warning.
     JournalNotSaved,
+    /// Rust-only: what a finished Move or Delete did.
+    ActionNote(String),
     CatalogChanged {
         removed_path: Option<String>,
     },
@@ -202,6 +204,10 @@ impl IFolderLoadSink for SinkLog {
 }
 
 impl IFileActionSink for SinkLog {
+    fn note_done(&mut self, note: &str) {
+        self.record(SinkAction::ActionNote(note.to_owned()));
+    }
+
     fn on_files_renamed(&mut self, renames: &pr_core::file_actions::rename::PathKeyMap) -> bool {
         self.record(SinkAction::FilesRenamed(
             renames.iter().map(|(old, new)| (old.clone(), new.clone())).collect(),
@@ -513,6 +519,12 @@ impl MainViewModel {
             SinkAction::LateFailure(text) => {
                 if self.event_status.text.is_empty() {
                     result.merge(self.set_failure_status(&text));
+                }
+            }
+            SinkAction::ActionNote(note) => {
+                // An event text of the folder is more important than this.
+                if self.event_status.text.is_empty() {
+                    result.merge(self.add_action_note(&note));
                 }
             }
             SinkAction::JournalNotSaved => {

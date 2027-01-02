@@ -24,10 +24,13 @@ use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, U
 use crate::coordinators::metadata::{
     MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, Place, RatingStore, Rewritten, field,
 };
+use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::zoom_detail::{BackgroundRunner, CompletionInbox, catch_job};
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
-use crate::localization::{analysis_texts, batch_rating_texts, batch_texts, photo_info_texts, settings_xmp_texts};
+use crate::localization::{
+    analysis_texts, batch_rating_texts, batch_texts, cull_texts, photo_info_texts, settings_xmp_texts,
+};
 use crate::overlay::metadata_badge::badge_text;
 use crate::workspace::panels::PanelKind;
 
@@ -83,6 +86,9 @@ pub enum RatingSwitchEvent {
     /// The metadata template, when the file holds one.
     TemplateLoaded(MetadataTemplate),
     TemplateSaved(Result<(), String>),
+    /// The auto-advance switch, when it loaded as on.
+    AutoAdvanceLoaded,
+    AutoAdvanceSaved(Result<(), String>),
 }
 
 /// The rating switch on disk, always read and written on a worker.
@@ -163,6 +169,8 @@ impl MainViewModel {
         self.jpeg_switch.save_lock = Arc::clone(&self.rating_switch.save_lock);
         self.settings_xmp_switch.store = Some(Arc::clone(&store));
         self.settings_xmp_switch.save_lock = Arc::clone(&self.rating_switch.save_lock);
+        self.auto_advance_switch.store = Some(Arc::clone(&store));
+        self.auto_advance_switch.save_lock = Arc::clone(&self.rating_switch.save_lock);
         let inbox = self.inbox.clone();
         self.runner.run(
             "rating-switch",
@@ -171,6 +179,9 @@ impl MainViewModel {
                 let jpeg = catch_job(|| store.load_jpeg_xmp(), |_| false);
                 if catch_job(|| store.load_settings_xmp(), |_| false) {
                     inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::SettingsXmpLoaded));
+                }
+                if catch_job(|| store.load_auto_advance(), |_| false) {
+                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::AutoAdvanceLoaded));
                 }
                 let template = catch_job(|| store.load_template(), |_| MetadataTemplate::default());
                 if !template.is_empty() {
@@ -254,6 +265,37 @@ impl MainViewModel {
             );
         }
         self.set_jpeg_xmp(enabled)
+    }
+
+    /// Rust-only: the user's on/off switch for "auto-advance after rating"; shows at once, saved on a worker.
+    pub fn toggle_auto_advance(&mut self) -> ChangeSet {
+        if !self.rating_enabled() {
+            return ChangeSet::default();
+        }
+        let enabled = !self.auto_advance;
+        self.auto_advance = enabled;
+        self.auto_advance_switch.chosen = true;
+        self.auto_advance_switch.wanted.store(enabled, Ordering::SeqCst);
+        if let Some(store) = self.auto_advance_switch.store.clone() {
+            self.auto_advance_switch.save(
+                store,
+                self.runner.as_ref(),
+                self.inbox.clone(),
+                |store, on| store.save_auto_advance(on),
+                RatingSwitchEvent::AutoAdvanceSaved,
+            );
+        }
+        // The panel shows the check.
+        self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
+        ChangeSet {
+            metadata: true,
+            ..ChangeSet::default()
+        }
+    }
+
+    /// For the check of the panel and the menu: a rating, flag or label key shows the next photo.
+    pub fn auto_advance(&self) -> bool {
+        self.auto_advance && self.rating_enabled()
     }
 
     /// Rust-only: the user's on/off switch for "Save settings to XMP"; shows at once, saved on a worker.
@@ -401,6 +443,29 @@ impl MainViewModel {
                 self.release_idle_waiters();
                 changes
             }
+            RatingSwitchEvent::AutoAdvanceLoaded => {
+                if self.auto_advance_switch.chosen {
+                    return ChangeSet::default();
+                }
+                self.auto_advance = true;
+                self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
+                ChangeSet {
+                    metadata: true,
+                    ..ChangeSet::default()
+                }
+            }
+            RatingSwitchEvent::AutoAdvanceSaved(result) => {
+                self.auto_advance_switch.saves = self.auto_advance_switch.saves.saturating_sub(1);
+                let mut changes = ChangeSet::default();
+                if let Err(detail) = result {
+                    let text = self.with_ctx(|ctx| cull_texts::auto_advance_not_saved(ctx.texts.code(), &detail));
+                    self.log.error(&text, None);
+                    changes.merge(self.set_failure_status(&text));
+                }
+                self.show_close_failures();
+                self.release_idle_waiters();
+                changes
+            }
             RatingSwitchEvent::TemplateLoaded(template) => {
                 self.rating_switch.template.value = template;
                 if self.workspace_layout_on() {
@@ -454,6 +519,12 @@ impl MainViewModel {
             Some((values, code, _)) => badge_text(&values, &code),
             None => String::new(),
         };
+        if self.auto_advance() {
+            if !text.is_empty() {
+                text.push_str("  ");
+            }
+            text.push_str(&self.with_ctx(|ctx| cull_texts::auto_advance_badge(ctx.texts.code())));
+        }
         if self.in_quick_collection() {
             if !text.is_empty() {
                 text.push_str("  ");
@@ -563,6 +634,8 @@ impl MainViewModel {
             ));
             return ChangeSet::default();
         }
+        // Said after the next photo is asked for, which clears the note of the command before.
+        let note = advance.then(|| self.rating_note(&change)).flatten();
         if !self.submit_metadata(change, self.next_ticket) {
             return ChangeSet::default();
         }
@@ -571,15 +644,21 @@ impl MainViewModel {
             ..ChangeSet::default()
         };
         if advance {
-            changes.merge(if self.file_command_follows_selection() {
+            if self.file_command_follows_selection() {
                 // Rust-only: moving on would hand the waiting command the next photo.
-                self.show_advance_held()
-            } else if self.presenter.survey().is_open() {
-                // Rust-only (C8): the next cell; the survey stays open.
-                self.survey_step(1)
+                changes.merge(self.show_advance_held());
             } else {
-                self.next()
-            });
+                self.action_note.1.clear();
+                changes.merge(if self.presenter.survey().is_open() {
+                    // Rust-only (C8): the next cell; the survey stays open.
+                    self.survey_step(1)
+                } else {
+                    self.next()
+                });
+                if let Some(note) = note {
+                    changes.merge(self.add_action_note(&note));
+                }
+            }
         }
         changes
     }
@@ -838,18 +917,60 @@ impl MainViewModel {
         self.metadata.as_mut()?.submit_undo(&record, previous);
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
-        Some(ChangeSet {
+        let mut result = ChangeSet {
             metadata: true,
             ..ChangeSet::default()
-        })
+        };
+        result.merge(self.show_undone_photo(&record.photo));
+        Some(result)
+    }
+
+    /// Goes back to the photo whose rating, flag or label an Undo put back, when it is listed and not on screen.
+    /// Compare, the survey and a selection are left alone. Not `show_core`: an Undo does not dismiss a warning.
+    fn show_undone_photo(&mut self, photo: &str) -> ChangeSet {
+        if self.presenter.survey().is_open()
+            || self.presenter.multi_view_visible()
+            || self.selected_count() > 0
+            || self.folder_coordinator.pending_order()
+            || !self.deferred.is_empty()
+        {
+            return ChangeSet::default();
+        }
+        let index = self.catalog.index_of(photo);
+        if index < 0 || index == self.catalog.current_index() {
+            return ChangeSet::default();
+        }
+        self.clock.next_interaction();
+        self.present_request(PresentRequest::new(index))
     }
 
     /// [`apply_metadata`](Self::apply_metadata) for a routed `SetRating` / `SetFlag` / `SetLabel` command.
     pub fn apply_metadata_command(&mut self, command: ReviewCommand) -> ChangeSet {
+        if command == ReviewCommand::RATING_OFF_HINT {
+            return self.show_rating_off_hint();
+        }
         match command.metadata_change() {
-            Some((change, advance)) => self.apply_metadata(change, advance),
+            // With auto-advance on, Shift is the way to stay. Keys only: menu and panel clicks never move on.
+            Some((change, shift)) => {
+                let advance = shift != self.auto_advance;
+                self.apply_metadata(change, advance)
+            }
             None => ChangeSet::default(),
         }
+    }
+
+    /// A rating key while rating is off: one line that says where to turn it on.
+    fn show_rating_off_hint(&mut self) -> ChangeSet {
+        if !self.rating_off_hint_wanted() {
+            return ChangeSet::default();
+        }
+        let text = self.with_ctx(|ctx| cull_texts::rating_off(ctx.texts.code()));
+        self.set_status_text(&text)
+    }
+
+    /// Rating is connected and switched off (and the stored switch is read).
+    pub fn rating_off_hint_wanted(&self) -> bool {
+        self.metadata.is_some() && !self.rating_enabled && !self.rating_switch.loading && !self.basic_mode()
     }
 
     /// The photo a file command or a rating key acts on now.
@@ -871,6 +992,7 @@ impl MainViewModel {
             || self.rating_switch.saves > 0
             || self.jpeg_switch.saves > 0
             || self.settings_xmp_switch.saves > 0
+            || self.auto_advance_switch.saves > 0
             || self.rating_switch.template.saves > 0
             // An Undo of the assistant's change, from its question to its mark in the record.
             || self.assistant.undo_running()

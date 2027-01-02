@@ -175,6 +175,8 @@ pub enum ReviewCommandType {
     ToggleSpot = 70,
     /// Rust-only: a key of a feature; `action_index` is the [`FeatureKey`] code.
     Feature = 71,
+    /// Rust-only: a fixed key of the application; `action_index` 0 lists the keys, 1 opens Settings.
+    AppKey = 72,
 }
 
 impl ReviewCommandType {
@@ -253,7 +255,8 @@ impl ReviewCommandType {
             | Self::CurveDelete
             | Self::AutoTone
             | Self::ToggleSpot
-            | Self::Feature => false,
+            | Self::Feature
+            | Self::AppKey => false,
         }
     }
 
@@ -261,7 +264,7 @@ impl ReviewCommandType {
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
     /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious,
-    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, ApplyMetadataTemplate, GuideKey, CurveDelete, AutoTone, ToggleSpot, and every workspace
+    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, ApplyMetadataTemplate, GuideKey, CurveDelete, AutoTone, ToggleSpot, AppKey, and every workspace
     /// command except GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
@@ -319,6 +322,7 @@ impl ReviewCommandType {
                 | Self::AutoTone
                 | Self::ToggleSpot
                 | Self::Feature
+                | Self::AppKey
         )
     }
 
@@ -632,6 +636,21 @@ impl ReviewCommand {
     pub const GUIDE_DELETE: Self = Self::guide_key(0);
     pub const GUIDE_DONE: Self = Self::guide_key(1);
     pub const GUIDE_NO_RATING: Self = Self::guide_key(2);
+
+    /// Rust-only: F1, the list of the keys.
+    pub const SHORTCUT_HELP: Self = Self::app_key(0);
+    /// Rust-only: Ctrl+comma.
+    pub const SHOW_SETTINGS: Self = Self::app_key(1);
+    /// Rust-only: a rating, flag or label key while rating is off. It changes nothing and says where to turn it on.
+    pub const RATING_OFF_HINT: Self = Self::new(ReviewCommandType::SetRating);
+
+    const fn app_key(action_index: i32) -> Self {
+        Self {
+            kind: ReviewCommandType::AppKey,
+            action_index,
+            force_picker: false,
+        }
+    }
 
     // Rust-only: the recycle key while a point of the tone curve is selected.
     pub const CURVE_DELETE: Self = Self::new(ReviewCommandType::CurveDelete);

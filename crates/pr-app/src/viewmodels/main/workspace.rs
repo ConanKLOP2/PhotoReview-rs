@@ -601,10 +601,19 @@ impl MainViewModel {
         workspace_change()
     }
 
-    /// One routed workspace command. Nothing happens in Classic. Commands of later steps (crop) do nothing yet;
+    /// One routed workspace command. In Classic only the edit keys of its quick edit do something. Commands of later steps (crop) do nothing yet;
     /// `ZoomToggleActual` is a viewport command of the shell.
     pub fn apply_workspace_command(&mut self, command: ReviewCommand) -> ChangeSet {
-        if self.is_closed || !self.workspace_layout_on() {
+        let classic_edit = self.is_edit_mode()
+            && matches!(
+                command.kind,
+                ReviewCommandType::EditUndo
+                    | ReviewCommandType::EditRedo
+                    | ReviewCommandType::ToggleBeforeAfter
+                    | ReviewCommandType::CopyEdits
+                    | ReviewCommandType::PasteEdits
+            );
+        if self.is_closed || !(self.workspace_layout_on() || classic_edit) {
             return ChangeSet::default();
         }
         match command.kind {

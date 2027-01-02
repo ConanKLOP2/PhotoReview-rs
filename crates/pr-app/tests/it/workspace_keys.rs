@@ -63,8 +63,18 @@ fn classic_never_answers_with_a_workspace_command() {
                         let turn = is_edit_mode && command.kind == ReviewCommandType::EditTurn;
                         // Ctrl+K is a key of both layouts.
                         let keywords = command.kind == ReviewCommandType::AddKeywords;
+                        // The quick edit of Classic has the edit history, copy, paste and Before/After of Develop.
+                        let quick_edit = is_edit_mode
+                            && matches!(
+                                command.kind,
+                                ReviewCommandType::EditUndo
+                                    | ReviewCommandType::EditRedo
+                                    | ReviewCommandType::CopyEdits
+                                    | ReviewCommandType::PasteEdits
+                                    | ReviewCommandType::ToggleBeforeAfter
+                            );
                         assert!(
-                            turn || keywords || (command.kind as u8) < ReviewCommandType::ShowGrid as u8,
+                            turn || keywords || quick_edit || (command.kind as u8) < ReviewCommandType::ShowGrid as u8,
                             "{key:?} {bits} {command:?}"
                         );
                     }
