@@ -185,6 +185,23 @@ pub fn refusal(code: &str, refusal: FolderRefusal) -> String {
     pick(code, english, vietnamese).to_owned()
 }
 
+/// The entry of the Tools menu.
+pub fn off_entry(code: &str) -> String {
+    pick(
+        code,
+        "Turn off assistant access (MCP)".to_owned(),
+        "Tắt quyền truy cập của trợ lý (MCP)".to_owned(),
+    )
+}
+
+pub fn now_off(code: &str) -> String {
+    pick(
+        code,
+        "Assistant access is off.".to_owned(),
+        "Đã tắt quyền truy cập của trợ lý.".to_owned(),
+    )
+}
+
 pub fn not_saved(code: &str, detail: &str) -> String {
     pick(
         code,

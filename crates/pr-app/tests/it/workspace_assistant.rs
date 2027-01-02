@@ -1552,3 +1552,31 @@ fn a_photo_a_dead_call_was_writing_does_not_hold_back_the_others() {
     assert!(problem.contains("without recording it"), "{problem}");
     assert_eq!(changes.stars(&held), 5);
 }
+
+#[test]
+fn the_tools_menu_switches_access_off_without_a_question_and_without_the_panel() {
+    let mut rig = Rig::closed(Some(ON), Some(EXE));
+    assert!(
+        rig.env.vm.assistant_off_switch().is_some(),
+        "not read yet: it may be on"
+    );
+
+    rig.env.vm.turn_assistant_off();
+    rig.env.settle();
+
+    assert!(rig.questions().is_empty());
+    assert_eq!(rig.changes(), [AssistantChange::Enabled(false)]);
+    assert_eq!(rig.env.vm.status_text(), "Assistant access is off.");
+    assert_eq!(rig.env.vm.assistant_off_switch(), None);
+}
+
+#[test]
+fn the_startup_read_takes_the_off_switch_away_while_access_is_off() {
+    let mut rig = Rig::closed(None, Some(EXE));
+
+    rig.env.vm.read_assistant_settings();
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.assistant_off_switch(), None);
+    assert!(!rig.path.exists());
+}

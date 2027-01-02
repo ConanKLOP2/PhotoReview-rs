@@ -42,6 +42,14 @@ pub fn reset_section(code: &str) -> String {
     pick(code, || "Reset section".to_owned(), || "Đặt lại mục này".to_owned())
 }
 
+pub fn apply_previous(code: &str) -> String {
+    pick(
+        code,
+        || "Apply previous edit".to_owned(),
+        || "Áp dụng như ảnh vừa sửa".to_owned(),
+    )
+}
+
 pub fn paste_geometry(code: &str) -> String {
     pick(
         code,

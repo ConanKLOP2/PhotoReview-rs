@@ -3,7 +3,7 @@
 use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::input::shortcut_router::{RouteState, ShortcutRouter};
+use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
 use pr_app::menus::command_menu::{self, CommandMenuState};
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::settings::app_settings::AppSettings;
@@ -126,8 +126,8 @@ fn every_command_menu_entry_has_a_command_and_names_only_a_key_that_sends_it() {
         .into_iter()
         .filter(|item| matches!(item.kind, MenuItemKind::Command | MenuItemKind::Toggle))
         .collect();
-    // The actions, Move, Copy, four of the view and the list of keys.
-    assert_eq!(leaves.len(), settings.actions.len() + 7);
+    // The actions, Move, Copy, six of the view and the list of keys.
+    assert_eq!(leaves.len(), settings.actions.len() + 9);
     for item in leaves {
         assert!(command_menu::command_of(&item.id).is_some(), "{}", item.id);
     }
@@ -175,4 +175,34 @@ fn toolbar_tips_name_the_keys() {
     let tips = MainEnv::new().vm.toolbar_tips();
     assert!(tips.open_folder.ends_with("(Ctrl+O)"), "{}", tips.open_folder);
     assert!(tips.fit.contains("press F,"), "{}", tips.fit);
+}
+
+#[test]
+fn the_survey_entries_name_their_keys_and_follow_the_open_survey() {
+    let settings = settings();
+    let state = CommandMenuState {
+        language: "en".to_owned(),
+        has_photo: true,
+        compare: false,
+        fullscreen: false,
+    };
+    let read = |survey| {
+        let route_state = RouteState {
+            survey,
+            ..RouteState::new(false, true)
+        };
+        let items = command_menu::entries(&state, &settings, route_state);
+        let mut all = Vec::new();
+        walk(&items, &mut all);
+        ["FileMenu.SurveyMark", "ViewMenu.Survey"].map(|id| {
+            let item = all.iter().find(|item| item.id == id).expect(id);
+            (item.shortcut_text.clone(), item.is_enabled, item.is_checked)
+        })
+    };
+    let key = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        read(SurveyKeys::Closed),
+        [(key("S"), true, false), (key("N"), true, false)]
+    );
+    assert_eq!(read(SurveyKeys::Open), [(None, false, false), (key("N"), true, true)]);
 }

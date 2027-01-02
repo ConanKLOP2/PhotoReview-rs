@@ -335,6 +335,8 @@ pub(super) struct Session {
     auto: Option<AutoJob>,
     /// The guided upright tool and its lines.
     pub(super) guides: Guides,
+    /// What "Apply previous" held when the photo was changed first in this session.
+    recent_base: Option<RecentBase>,
     /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
     frame: Cell<Option<(CropRect, (i32, i32))>>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
@@ -381,6 +383,8 @@ pub(super) struct EditMode {
     preset_running: Option<PresetJob>,
     /// Rust-only (W4): the steps Ctrl+Z takes back in Develop.
     history: EditHistory,
+    /// For "Apply previous".
+    recent: RecentEdits,
     /// A drag of the crop frame changes its shape too (W15); kept while the window lives.
     crop_free: bool,
     /// The red picture of the selected mask, as last made.
@@ -396,6 +400,74 @@ pub(super) struct EditMode {
     shown_raw: Option<RawState>,
     /// [`MainViewModel::noise_waits`] as the panels last saw it.
     shown_noise_waits: bool,
+}
+
+/// The values of the last two photos whose tone or colour was changed in the folder load on screen, newest first: two
+/// are enough to name one that is not the photo shown.
+#[derive(Debug, Default)]
+struct RecentEdits {
+    epoch: i64,
+    photos: Vec<(String, PresetValues)>,
+}
+
+/// The values a photo had before its session changed them, and the list as it was then.
+#[derive(Debug)]
+struct RecentBase {
+    epoch: i64,
+    values: PresetValues,
+    photos: Vec<(String, PresetValues)>,
+}
+
+impl RecentEdits {
+    /// The recipe of `photo` went from `before` to `after`. A change of nothing a preset carries (a crop) is not kept.
+    /// A change taken back (undo, Esc) puts the list back as `base` holds it; values that change nothing are not
+    /// offered, or "Apply previous" would clear the photo they are given to.
+    fn note(
+        &mut self,
+        epoch: i64,
+        photo: &str,
+        base: &mut Option<RecentBase>,
+        before: &EditRecipe,
+        after: &EditRecipe,
+    ) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.photos.clear();
+        }
+        let values = PresetValues::of(after);
+        let old = PresetValues::of(before);
+        if values == old {
+            return;
+        }
+        if base.as_ref().is_none_or(|base| base.epoch != epoch) {
+            *base = Some(RecentBase {
+                epoch,
+                values: old,
+                photos: self.photos.clone(),
+            });
+        }
+        if let Some(base) = base.as_ref().filter(|base| base.values == values) {
+            self.photos.clone_from(&base.photos);
+            return;
+        }
+        self.photos.retain(|(other, _)| !eq_ignore_case(other, photo));
+        if values == PresetValues::of(&EditRecipe::default()) {
+            return;
+        }
+        self.photos.insert(0, (photo.to_owned(), values));
+        self.photos.truncate(2);
+    }
+
+    /// The values of the newest changed photo that is not `photo`.
+    fn other_than(&self, epoch: i64, photo: &str) -> Option<PresetValues> {
+        if self.epoch != epoch {
+            return None;
+        }
+        self.photos
+            .iter()
+            .find(|(other, _)| !eq_ignore_case(other, photo))
+            .map(|(_, values)| values.clone())
+    }
 }
 
 impl Default for EditMode {
@@ -417,6 +489,7 @@ impl Default for EditMode {
             preset_queue: VecDeque::new(),
             preset_running: None,
             history: EditHistory::default(),
+            recent: RecentEdits::default(),
             crop_free: false,
             mask_picture: PictureCache::default(),
             brush: BrushSettings::default(),
@@ -669,6 +742,13 @@ impl MainViewModel {
             merge: self.merge_menu_state(),
             settings_xmp: self.settings_xmp_menu(),
         })
+    }
+
+    /// What "Apply previous" gives the photo on screen: the values of the photo changed last, other than this one, in
+    /// this folder load.
+    pub fn previous_edit_values(&self) -> Option<PresetValues> {
+        let photo = self.presenter.current_presented_path()?;
+        self.edit.recent.other_than(self.folder_load_epoch, photo)
     }
 
     /// An entry of that submenu was chosen, for the `photo` and the folder load it was built from.
@@ -2698,6 +2778,13 @@ impl MainViewModel {
         {
             session.blemishes = Blemishes::default();
         }
+        self.edit.recent.note(
+            self.folder_load_epoch,
+            &session.photo,
+            &mut session.recent_base,
+            &handle.recipe,
+            &recipe,
+        );
         handle.recipe = recipe.clone();
         session.dirty = true;
         let dragging = session.drag.is_some();
@@ -2798,6 +2885,7 @@ impl MainViewModel {
             picking: None,
             auto: None,
             guides: Guides::default(),
+            recent_base: None,
             frame: Cell::new(None),
             gesture: open_id,
             area_gesture: open_id,
@@ -3538,6 +3626,8 @@ impl MainViewModel {
         session.stop_timer();
         session.dirty = false;
         session.handle = None;
+        // The recipe read anew is the one to compare with.
+        session.recent_base = None;
         // It started from the values that are gone.
         session.drag = None;
         session.keep_status = true;

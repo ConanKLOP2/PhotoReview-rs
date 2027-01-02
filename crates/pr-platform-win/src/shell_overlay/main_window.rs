@@ -127,6 +127,12 @@ pub trait OverlayViewModel {
     }
     /// Rust-only: `MainViewModel::toggle_basic_mode`.
     fn toggle_basic(&self) {}
+    /// Rust-only: `MainViewModel::assistant_off_switch`.
+    fn assistant_off_switch(&self) -> Option<String> {
+        None
+    }
+    /// Rust-only: `MainViewModel::turn_assistant_off`.
+    fn turn_assistant_off(&self) {}
     /// Rust-only: `MainViewModel::toolbar_tips`; `None` leaves the catalog texts.
     fn toolbar_tips(&self) -> Option<ToolbarTips> {
         None
@@ -248,6 +254,14 @@ impl OverlayCommands for ViewModelOverlayCommands {
 
     fn toggle_basic(&mut self) {
         self.view_model.toggle_basic();
+    }
+
+    fn assistant_off_switch(&mut self) -> Option<String> {
+        self.view_model.assistant_off_switch()
+    }
+
+    fn turn_assistant_off(&mut self) {
+        self.view_model.turn_assistant_off();
     }
 }
 

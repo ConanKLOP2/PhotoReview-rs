@@ -1444,3 +1444,47 @@ fn a_move_in_the_classic_quick_edit_does_not_offer_the_file_undo_key() {
     assert!(line.contains("Moved a.jpg to "), "{line}");
     assert!(!line.contains("Ctrl+Z"), "{line}");
 }
+
+#[test]
+fn apply_previous_gives_the_values_of_the_other_photo_changed_last() {
+    let (mut env, store, _) = editing_with_presets(|_, _| {});
+    assert_eq!(env.vm.previous_edit_values(), None);
+    env.vm.edit_adjust(1, false);
+    // Only this photo has been changed.
+    assert_eq!(env.vm.previous_edit_values(), None);
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(env.vm.previous_edit_values(), Some(values(10, 0)));
+
+    choose(&mut env, &EditAction::ApplyPreset(values(10, 0)));
+    settle(&mut env);
+
+    // "b.jpg" is the newest now, and it is the photo on screen: the one before it is offered.
+    assert_eq!(env.vm.previous_edit_values(), Some(values(10, 0)));
+    assert_eq!(
+        lock(&store.recipes).get("b.jpg").cloned(),
+        Some(EditRecipe {
+            exposure: 10,
+            ..EditRecipe::default()
+        })
+    );
+}
+
+#[test]
+fn apply_previous_forgets_a_change_taken_back() {
+    let (mut env, _, _) = editing_with_presets(|_, _| {});
+    env.vm.edit_adjust(1, false);
+    env.vm.edit_undo();
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(env.vm.previous_edit_values(), None);
+
+    // Esc of a drag on "b.jpg": nothing of it is offered on the next photo.
+    let photo = env.vm.edit_photo().expect("edit mode").to_owned();
+    let epoch = env.vm.folder_load_epoch();
+    env.vm.edit_drag(&photo, epoch, EditParam::Exposure, 40);
+    env.vm.edit_drag_cancel();
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(env.vm.previous_edit_values(), None);
+}

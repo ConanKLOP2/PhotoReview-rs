@@ -4,6 +4,7 @@
 use super::{fixed, pick_with as pick};
 use crate::input::feature_keys::FeatureKey;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
+use crate::presenters::settings::shortcuts::FixedFeature;
 
 pub fn auto_advance(code: &str) -> String {
     fixed(code, "Auto-advance after rating", "Tự chuyển ảnh sau khi đánh giá")
@@ -150,6 +151,18 @@ pub fn copy_to(code: &str) -> String {
 
 pub fn compare(code: &str) -> String {
     fixed(code, "Compare", "So sánh")
+}
+
+pub fn survey_mark(code: &str) -> String {
+    fixed(
+        code,
+        "Mark or unmark for survey",
+        "Đánh dấu hoặc bỏ dấu để xem nhiều ảnh",
+    )
+}
+
+pub fn survey(code: &str) -> String {
+    fixed(code, "Survey", "Xem nhiều ảnh")
 }
 
 pub fn fullscreen(code: &str) -> String {
@@ -328,4 +341,53 @@ pub fn help_label(command: ReviewCommand, code: &str) -> Option<(HelpGroup, Stri
         C::RunAction => return None,
     };
     Some((group, fixed(code, english, vietnamese)))
+}
+
+/// The name of a built-in feature that a bound key turns off.
+pub fn fixed_feature(code: &str, feature: FixedFeature) -> String {
+    use FixedFeature as F;
+    let (english, vietnamese) = match feature {
+        F::Rating => ("rating", "đánh giá"),
+        F::QuickCollection => ("Quick Collection", "bộ sưu tập nhanh"),
+        F::Grid => ("grid view", "xem lưới"),
+        F::Loupe => ("loupe view", "xem một ảnh"),
+        F::Develop => ("Develop", "chỉnh sửa ảnh"),
+        F::Survey => ("survey", "xem nhiều ảnh"),
+        F::SurveyMark => ("survey mark", "đánh dấu xem nhiều ảnh"),
+        F::SurveyDrop => ("take out of the survey", "bỏ khỏi xem nhiều ảnh"),
+        F::SelectAll => ("select all (Ctrl+A)", "chọn tất cả (Ctrl+A)"),
+        F::PasteSelection => (
+            "paste onto the selection (Ctrl+Shift+V)",
+            "dán lên các ảnh đã chọn (Ctrl+Shift+V)",
+        ),
+        F::TopBar => ("show or hide the top bar", "ẩn/hiện thanh trên"),
+        F::FilmStrip => ("show or hide the filmstrip", "ẩn/hiện dải ảnh"),
+        F::LeftPanel => ("show or hide the left panel", "ẩn/hiện bảng bên trái"),
+        F::RightPanel => ("show or hide the right panel", "ẩn/hiện bảng bên phải"),
+        F::KeyList => ("list of the keys", "danh sách phím tắt"),
+        F::SecondScreen => ("second screen", "màn hình thứ hai"),
+        F::VideoBack => ("video back", "tua lùi video"),
+        F::VideoForward => ("video forward", "tua tới video"),
+        F::VideoMute => ("video mute", "tắt tiếng video"),
+        F::BeforeAfter => ("before / after", "trước / sau"),
+        F::SpotTool => ("spot tool", "công cụ xóa vết"),
+        F::ValueStep => ("change the edit value", "chỉnh giá trị đang chọn"),
+        F::ValueChoice => ("choose the edit value", "chọn giá trị cần chỉnh"),
+        F::PickFilter => ("show picked only (Ctrl+L)", "chỉ hiện ảnh Pick (Ctrl+L)"),
+        F::Crop => ("crop", "cắt ảnh"),
+        F::ZoomToggle => ("zoom 1:1", "thu phóng 1:1"),
+        F::MaskOverlay => ("mask overlay", "lớp phủ mặt nạ"),
+        F::EditRedo => ("redo the edit (Ctrl+Y)", "làm lại chỉnh sửa (Ctrl+Y)"),
+        F::PlayPause => ("play or pause", "phát hoặc tạm dừng"),
+    };
+    fixed(code, english, vietnamese)
+}
+
+/// `list`: "key (feature), ...".
+pub fn shadowed_keys(code: &str, list: &str) -> String {
+    pick(
+        code,
+        || format!("Note: keys you bound turn built-in features off: {list}."),
+        || format!("Lưu ý: phím bạn gán làm tắt tính năng có sẵn: {list}."),
+    )
 }

@@ -7,6 +7,7 @@
 //! calls nothing; ids are ordinal (case-sensitive); the async C# commands are sync in Rust: the trait method submits
 //! work and returns, the host reports completion through `UiDispatcher`.
 
+use crate::localization::assistant_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::builder::{build_tools_menu, separator};
@@ -108,6 +109,14 @@ pub trait OverlayCommands {
 
     /// Rust-only: switch Basic mode on or off.
     fn toggle_basic(&mut self) {}
+
+    /// Rust-only: the UI language code while assistant access may be on; `None` shows no entry.
+    fn assistant_off_switch(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Rust-only: switch assistant access off.
+    fn turn_assistant_off(&mut self) {}
 }
 
 /// C# `ToolsMenu.Build(bool hasImages)`: the menu model (`ContextMenuModelBuilder.BuildToolsMenu`). The six
@@ -172,6 +181,27 @@ pub fn low_resource_entries(enabled: bool, language_code: &str) -> [MenuItemMode
             shortcut_text: None,
             is_enabled: true,
             is_checked: enabled,
+            children: Vec::new(),
+            automation_name: Some(text),
+        },
+    ]
+}
+
+/// Rust-only: switches assistant access (MCP) off, not one of the C# items.
+pub const TURN_OFF_ASSISTANT: &str = "Tools.AssistantOff";
+
+/// Rust-only: a separator and that entry. Also in Basic mode and in Classic, which have no Assistant panel.
+pub fn assistant_entries(language_code: &str) -> [MenuItemModel; 2] {
+    let text = assistant_texts::off_entry(language_code);
+    [
+        separator("Separator.Tools.Assistant".to_owned()),
+        MenuItemModel {
+            id: TURN_OFF_ASSISTANT.to_owned(),
+            kind: MenuItemKind::Command,
+            text: text.clone(),
+            shortcut_text: None,
+            is_enabled: true,
+            is_checked: false,
             children: Vec::new(),
             automation_name: Some(text),
         },
@@ -255,6 +285,7 @@ pub fn execute(id: Option<&str>, commands: &mut dyn OverlayCommands, has_images:
         Some(TOGGLE_LAYOUT) => commands.toggle_layout(),
         Some(TOGGLE_LOW_RESOURCE) => commands.toggle_low_resource(),
         Some(TOGGLE_BASIC) => commands.toggle_basic(),
+        Some(TURN_OFF_ASSISTANT) => commands.turn_assistant_off(),
         _ => return false,
     }
     true

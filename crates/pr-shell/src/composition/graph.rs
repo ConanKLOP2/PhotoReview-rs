@@ -174,7 +174,8 @@ pub fn build_shared_view_model(
     Ok(Rc::new(RefCell::new(view_model)))
 }
 
-/// Rust-only: assistant access to chosen folders. The settings file is read only when its panel is on screen.
+/// Rust-only: assistant access to chosen folders. The settings file is read on a worker, here and each time its panel
+/// comes on screen.
 fn connect_assistant(view_model: &mut MainViewModel, services: &SharedServices) {
     use pr_app::viewmodels::main::{AssistantDeps, FileAssistantStore};
     use pr_core::library::assistant_log::AssistantLog;
@@ -196,6 +197,7 @@ fn connect_assistant(view_model: &mut MainViewModel, services: &SharedServices) 
         )),
         server_exe,
     });
+    view_model.read_assistant_settings();
 }
 
 /// Rust-only: the local AI tools. Nothing is read, fetched or started until a click. Without them the app works as

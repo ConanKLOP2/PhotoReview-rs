@@ -1,9 +1,10 @@
 //! Rust-only (no C# counterpart): copy and paste of the edits and the presets, in Develop (step W9). The commands are
 //! those of the "Quick edit" submenu of the right-click menu.
 
-use pr_core::edit::preset::Preset;
+use pr_core::edit::preset::{Preset, PresetValues};
 
 use crate::input::primitives::RectD;
+use crate::localization::develop_texts;
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::workspace_texts::WorkspaceText;
 use crate::menus::edit::EditAction;
@@ -20,6 +21,7 @@ const PASTE: u32 = 1;
 const SAVE: u32 = 2;
 /// The note about presets that are not listed.
 const MORE: u32 = 3;
+const APPLY_PREVIOUS: u32 = 4;
 /// Plus the place of the preset.
 const PRESET: u32 = 100;
 
@@ -29,6 +31,8 @@ pub struct View {
     /// The recipe of the photo is read and can be changed.
     pub ready: bool,
     pub can_paste: bool,
+    /// The values of the photo changed last, other than this one.
+    pub previous: Option<PresetValues>,
     /// A preset store is connected.
     pub presets_enabled: bool,
     pub presets: Vec<Preset>,
@@ -66,6 +70,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             },
             ready: state.ready,
             can_paste: state.can_paste,
+            previous: vm.previous_edit_values(),
             presets_enabled: state.presets_enabled,
             presets: state.presets,
         }),
@@ -91,6 +96,11 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         out.push(index, RectD { x, width: half, ..row }, button(text.clone()), enabled);
         // Half a row cuts the longer texts off.
         out.tooltip(index, text);
+    }
+    if view.previous.is_some() {
+        let row = out.row(ROW);
+        let text = develop_texts::apply_previous(out.language());
+        out.push(APPLY_PREVIOUS, row, button(text), view.ready);
     }
     if !view.presets_enabled {
         return;
@@ -120,6 +130,8 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         COPY => EditAction::Copy,
         PASTE => EditAction::Paste,
         SAVE => EditAction::SavePreset,
+        // One history step, and the selection when there is one, as a preset.
+        APPLY_PREVIOUS => EditAction::ApplyPreset(view.previous.clone()?),
         index => {
             let place = usize::try_from(index.checked_sub(PRESET)?).ok()?;
             EditAction::ApplyPreset(view.presets.get(place)?.values.clone())
