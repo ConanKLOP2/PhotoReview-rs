@@ -446,16 +446,33 @@ pub fn failure_text(language_code: &str, failure: &AiFailure) -> Option<String> 
     Some(pick(language_code, english, vietnamese))
 }
 
-/// What the log keeps of a failure whose screen text has no detail; paths in it are left out. `None`: nothing to keep.
+/// What the log keeps of a failure whose screen text has no detail; paths in it are left out. A path may hold spaces,
+/// so from the word with the first separator it runs to the closing double quote, else to the end of the line.
+/// `None`: nothing to keep.
 pub fn log_detail(failure: &AiFailure) -> Option<String> {
     let AiFailure::Model(AiError::Failed(detail) | AiError::Storage(detail)) = failure else {
         return None;
     };
-    let words: Vec<&str> = detail
-        .split_whitespace()
-        .map(|word| if word.contains(['\\', '/']) { "<path>" } else { word })
-        .collect();
-    Some(words.join(" "))
+    let lines: Vec<String> = detail.lines().map(without_paths).collect();
+    Some(lines.join(" "))
+}
+
+fn without_paths(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(separator) = rest.find(['\\', '/']) {
+        let start = rest[..separator]
+            .char_indices()
+            .rfind(|(_, c)| c.is_whitespace() || *c == '"')
+            .map_or(0, |(at, c)| at + c.len_utf8());
+        let (before, path) = rest.split_at(start);
+        out.push_str(before);
+        out.push_str("<path>");
+        let end = if before.ends_with('"') { path.find('"') } else { None };
+        rest = end.map_or("", |end| &path[end..]);
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `None` for a canceled download or copy.
@@ -504,6 +521,10 @@ mod tests {
     fn a_failed_model_keeps_its_detail_for_the_log_only() {
         let failure = AiFailure::Model(AiError::Failed(r"no input C:\x\m.onnx 1x3".to_owned()));
         assert!(!failure_text("vi", &failure).expect("said").contains("onnx"));
-        assert_eq!(log_detail(&failure).as_deref(), Some("no input <path> 1x3"));
+        assert_eq!(log_detail(&failure).as_deref(), Some("no input <path>"));
+        let failure = AiFailure::Model(AiError::Storage(
+            "at \"C:\\Users\\Nguyen Van An\\x.onnx\" 1x3\nopen C:\\Van An\\y".to_owned(),
+        ));
+        assert_eq!(log_detail(&failure).as_deref(), Some("at \"<path>\" 1x3 open <path>"));
     }
 }
