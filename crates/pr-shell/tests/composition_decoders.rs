@@ -17,7 +17,7 @@ use pr_imaging::develop::ProfileState;
 use pr_imaging::factory::DecoderProvider;
 use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
-use pr_imaging::raw_linear::{HighlightMode, LinearOptions};
+use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearOptions};
 use pr_imaging_raw::{RawFormat, RawPreviewFallback};
 use pr_libraw::decoder::{LibRawApi, LibRawSession};
 use pr_shell::composition::decoders::{
@@ -632,4 +632,27 @@ fn the_linear_decoder_reads_the_lens_profile_of_a_dng_only() {
         assert!(matches!(found, ProfileState::Usable(_)), "{name}: {found:?}");
     }
     assert_eq!(state("other.nef"), ProfileState::None);
+}
+
+// New test (Rust-only): a file without an embedded JPEG is kept as "no camera match"; one that cannot be read is asked
+// again.
+#[test]
+fn the_linear_decoder_keeps_no_camera_match_only_for_a_file_that_has_none() {
+    let root = TempRoot::new("camera-match");
+    let decoder = linear_decoder(&deps());
+    let image = LinearImage {
+        width: 2,
+        height: 2,
+        rgb: vec![32_768; 2 * 2 * 3],
+        scale: 1.0,
+    };
+    let without = root.join("no-preview.dng");
+    std::fs::write(&without, dng_with_a_warp()).expect("write");
+
+    let of = |path: std::path::PathBuf| {
+        decoder.camera_exposure(&DecodeRequest::with_box(path, DecodeBox::UNBOUNDED), &image)
+    };
+
+    assert_eq!(of(without), Some(0));
+    assert_eq!(of(root.join("missing.dng")), None);
 }

@@ -2433,3 +2433,52 @@ fn sharpening_changes_the_exported_pixels_only_when_chosen() {
         assert_ne!(pixels_of(choice), plain, "{choice:?}");
     }
 }
+
+/// [`Linear`] of a file whose embedded JPEG gives a camera match of 1.66 EV.
+struct Matching;
+
+impl LinearRawDecoder for Matching {
+    fn decode_linear(
+        &self,
+        _request: &DecodeRequest,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        Ok(sensor_data())
+    }
+
+    fn camera_exposure(&self, _request: &DecodeRequest, _image: &LinearImage) -> Option<i32> {
+        Some(166)
+    }
+}
+
+#[test]
+fn an_unstored_camera_match_develops_the_base_and_reaches_the_render() {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let (exporter, encoded) = exporter(disk, Arc::default());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let rendered = Arc::clone(&seen);
+    let exporter = exporter.with_linear(Arc::new(Matching)).with_renderer(Box::new(
+        move |pixels: Arc<PixelBuffer>, look: &Look, _: RenderScale, _: &CancelToken| {
+            lock(&rendered).push(look.raw.base_exposure);
+            Ok(pixels)
+        },
+    ));
+    let mut request = from_sensor();
+    request.edit.raw.rendering = 1;
+    assert_eq!(request.edit.raw.base_exposure, None);
+
+    run(&exporter, &request).expect("export");
+    exporter
+        .render_reduced(RAW_SOURCE, &request.edit, 64, &CancelToken::new())
+        .expect("render");
+
+    assert_eq!(*lock(&seen), [Some(166), Some(166)]);
+    let matched = RawRecipe {
+        base_exposure: Some(166),
+        ..request.edit.raw
+    };
+    let base = make_base(&sensor_data(), &matched, i64::MAX).expect("base");
+    assert_eq!(*lock(&encoded), [base.bytes().expect("bytes").to_vec()]);
+}

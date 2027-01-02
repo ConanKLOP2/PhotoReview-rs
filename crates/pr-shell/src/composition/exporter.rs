@@ -184,6 +184,8 @@ struct Decoded {
     file: Option<SourceBytes>,
     preview_only: bool,
     profile: Option<Arc<LensProfile>>,
+    /// The camera match the base of sensor data was developed with; the render of the edit needs it too.
+    base_exposure: Option<i32>,
 }
 
 /// What [`WicJpegExporter::render_reduced`] gives.
@@ -221,6 +223,8 @@ struct Loaded {
     preview_only: bool,
     /// Of a picture developed from sensor data whose edit asks for it.
     profile: Option<Arc<LensProfile>>,
+    /// See [`Decoded::base_exposure`].
+    base_exposure: Option<i32>,
     /// What the lens database says about the photo, when a request asks and a database is connected.
     lens: Option<LensFound>,
 }
@@ -288,6 +292,17 @@ fn render_failure(error: LookError) -> ExportFailure {
     }
 }
 
+/// `edit` with the camera match its base was developed with, when the edit does not store one: a range mask reads the
+/// recipe to take the development out of the picture, and must see the values of the base.
+fn with_camera_match(edit: &Look, base_exposure: Option<i32>) -> Cow<'_, Look> {
+    if base_exposure.is_none() || !edit.raw.needs_camera_match() {
+        return Cow::Borrowed(edit);
+    }
+    let mut look = edit.clone();
+    look.raw.base_exposure = base_exposure;
+    Cow::Owned(look)
+}
+
 /// `picture` with its longer side at most `limit`; the picture itself when it fits.
 fn reduced(picture: Arc<PixelBuffer>, limit: Option<i32>) -> Result<Arc<PixelBuffer>, ExportFailure> {
     let Some((width, height)) = fit_longest_side(picture.width(), picture.height(), limit) else {
@@ -314,8 +329,8 @@ pub struct WicJpegExporter {
     dates: Option<Arc<dyn ExifReader>>,
 }
 
-/// The pixels of a photo, its bytes when they were asked for, and the lens profile of its sensor data.
-type ReadPixels = (PixelBuffer, Option<SourceBytes>, Option<Arc<LensProfile>>);
+/// The pixels of a photo, its bytes when they were asked for, and the lens profile and camera match of its sensor data.
+type ReadPixels = (PixelBuffer, Option<SourceBytes>, Option<Arc<LensProfile>>, Option<i32>);
 
 impl std::fmt::Debug for WicJpegExporter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -668,7 +683,7 @@ impl WicJpegExporter {
         } else {
             None
         };
-        Ok((base, bytes, profile))
+        Ok((base, bytes, profile, recipe.base_exposure))
     }
 
     /// The sidecar, asked before the decode: a file command does not wait for an export, and takes the sidecar along
@@ -755,6 +770,7 @@ impl WicJpegExporter {
             file,
             preview_only,
             profile,
+            base_exposure,
         } = self.decode_photo(path, sensor, requests, true, cancel)?;
         let Some(source) = file else {
             return Err(ExportFailure::Process("the file of the photo was not read".to_owned()));
@@ -775,6 +791,7 @@ impl WicJpegExporter {
             exif,
             preview_only,
             profile,
+            base_exposure,
             lens,
         })
     }
@@ -792,7 +809,7 @@ impl WicJpegExporter {
     ) -> Result<Decoded, ExportFailure> {
         let versioned = requests.iter().any(|request| request.version.is_some());
         if let Some(look) = sensor {
-            let (base, file, profile) = self.read_sensor(path, look, versioned, keep_file, cancel)?;
+            let (base, file, profile, base_exposure) = self.read_sensor(path, look, versioned, keep_file, cancel)?;
             if let Some(file) = &file {
                 Self::check_picture(file, requests)?;
             }
@@ -802,6 +819,7 @@ impl WicJpegExporter {
                 file,
                 preview_only: false,
                 profile,
+                base_exposure,
             });
         }
         let (image, file, preview_only) = self.read(path, versioned, keep_file, cancel)?;
@@ -829,6 +847,7 @@ impl WicJpegExporter {
             file,
             preview_only,
             profile: None,
+            base_exposure: None,
         })
     }
 
@@ -887,11 +906,13 @@ impl WicJpegExporter {
             file,
             preview_only,
             profile,
+            base_exposure,
         } = self.decode_photo(photo, sensor, &[], false, cancel)?;
         // The lens database reads the bytes of a JPEG only, and those are always there.
         let lens = self.lens_of(photo, file.as_deref().unwrap_or_default(), edit.asks_database());
         drop(file);
-        let look = look_of(edit, profile.as_ref(), lens.as_ref())?;
+        let edit = with_camera_match(edit, base_exposure);
+        let look = look_of(&edit, profile.as_ref(), lens.as_ref())?;
         let picture = self
             .render(&look, pixels, scale, cancel, &|_| {})
             .map_err(render_failure)?;
@@ -1164,7 +1185,8 @@ impl WicJpegExporter {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
-        let look = look_of(&request.edit, loaded.profile.as_ref(), loaded.lens.as_ref())?;
+        let edit = with_camera_match(&request.edit, loaded.base_exposure);
+        let look = look_of(&edit, loaded.profile.as_ref(), loaded.lens.as_ref())?;
         let Loaded {
             pixels,
             scale,
