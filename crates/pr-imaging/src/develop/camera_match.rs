@@ -27,24 +27,43 @@ pub fn camera_match_stops(image: &LinearImage, jpeg: &PixelBuffer) -> Option<f64
         source: 1,
         ..RawRecipe::default()
     };
-    stops_to(&make_base(image, &neutral, BASE_PIXELS).ok()?, jpeg)
+    let base = make_base(image, &neutral, BASE_PIXELS).ok()?;
+    stops_to(&base, &Measured::of(jpeg)?)
 }
 
-/// How much brighter `jpeg` is than `base`, in EV.
-fn stops_to(base: &PixelBuffer, jpeg: &PixelBuffer) -> Option<f64> {
-    let aspect = f64::from(jpeg.width()) / f64::from(jpeg.height());
-    let short = |ratio: f64| ((GRID as f64 * ratio).round() as usize).clamp(1, GRID);
-    let (across, down) = if aspect >= 1.0 {
-        (GRID, short(1.0 / aspect))
-    } else {
-        (short(aspect), GRID)
-    };
-    let from = cells(base, aspect, across, down)?;
-    let to = cells(jpeg, aspect, across, down)?;
+/// The cells of the camera's JPEG, averaged once: every base is compared with the same ones.
+struct Measured {
+    aspect: f64,
+    across: usize,
+    down: usize,
+    cells: Vec<Option<f64>>,
+}
+
+impl Measured {
+    fn of(jpeg: &PixelBuffer) -> Option<Self> {
+        let aspect = f64::from(jpeg.width()) / f64::from(jpeg.height());
+        let short = |ratio: f64| ((GRID as f64 * ratio).round() as usize).clamp(1, GRID);
+        let (across, down) = if aspect >= 1.0 {
+            (GRID, short(1.0 / aspect))
+        } else {
+            (short(aspect), GRID)
+        };
+        Some(Self {
+            aspect,
+            across,
+            down,
+            cells: cells(jpeg, aspect, across, down)?,
+        })
+    }
+}
+
+/// How much brighter the JPEG is than `base`, in EV.
+fn stops_to(base: &PixelBuffer, jpeg: &Measured) -> Option<f64> {
+    let from = cells(base, jpeg.aspect, jpeg.across, jpeg.down)?;
     let mut stops: Vec<f64> = from
         .into_iter()
-        .zip(to)
-        .filter_map(|(from, to)| {
+        .zip(&jpeg.cells)
+        .filter_map(|(from, &to)| {
             let (from, to) = (from?, to?);
             (RANGE.contains(&from) && RANGE.contains(&to)).then(|| (to / from).log2())
         })
@@ -64,7 +83,17 @@ pub fn camera_exposure(image: &LinearImage, jpeg: &PixelBuffer) -> i32 {
     // Reduced once, so that every measurement after it is of the small picture.
     let reduced = reduce_linear(image, BASE_PIXELS).ok().flatten();
     let image = reduced.as_ref().unwrap_or(image);
-    if camera_match_stops(image, jpeg).is_none_or(|stops| stops <= 0.0) {
+    let Some(measured) = Measured::of(jpeg) else {
+        return 0;
+    };
+    let neutral = RawRecipe {
+        source: 1,
+        ..RawRecipe::default()
+    };
+    let stops = make_base(image, &neutral, BASE_PIXELS)
+        .ok()
+        .and_then(|base| stops_to(&base, &measured));
+    if stops.is_none_or(|stops| stops <= 0.0) {
         return 0;
     }
     // The developed picture gets brighter with the exposure: `low` is too dark, `high` is not (or is the limit).
@@ -79,7 +108,7 @@ pub fn camera_exposure(image: &LinearImage, jpeg: &PixelBuffer) -> i32 {
         };
         let left = make_base(image, &recipe, BASE_PIXELS)
             .ok()
-            .and_then(|base| stops_to(&base, jpeg));
+            .and_then(|base| stops_to(&base, &measured));
         // Without a cell to compare, the picture is past the accepted range: too bright.
         if left.is_some_and(|left| left > 0.0) {
             low = middle;
