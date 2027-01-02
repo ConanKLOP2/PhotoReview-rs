@@ -1073,8 +1073,13 @@ impl MainViewModel {
 
     pub(super) fn handle_export_event(&mut self, event: ExportEvent) -> ChangeSet {
         match event {
-            ExportEvent::Planned { id, stats, options } => {
-                let changes = self.on_batch_export_planned(id, stats, options);
+            ExportEvent::Planned {
+                id,
+                stats,
+                options,
+                folder_missing,
+            } => {
+                let changes = self.on_batch_export_planned(id, stats, options, folder_missing);
                 self.release_export_waiters();
                 changes
             }

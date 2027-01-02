@@ -278,6 +278,8 @@ pub enum ExportEvent {
         stats: Result<Vec<Option<FileStat>>, String>,
         /// The options of the whole batch; `None`: `export.json` could not be read.
         options: Option<ExportOptions>,
+        /// The folder the options choose is not there.
+        folder_missing: bool,
     },
     Stage {
         id: u64,

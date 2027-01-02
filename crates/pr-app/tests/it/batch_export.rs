@@ -679,12 +679,38 @@ fn a_batch_before_the_options_were_read_asks_and_exports_with_the_stored_ones() 
 }
 
 #[test]
+fn a_batch_into_a_folder_that_is_not_there_is_refused_before_the_question() {
+    let mut rig = Rig::with_three();
+    let folder = format!("{}-gone", rig.folder);
+    let options = ExportOptions {
+        target: ExportTarget {
+            name_pattern: None,
+            folder: Some(folder),
+        },
+        ..ExportOptions::default()
+    };
+    *lock(&rig.env.dialog.export_answer) = Some(ExportDialogResult {
+        options,
+        run: true,
+        preset_changes: Vec::new(),
+    });
+
+    rig.env.vm.export_with_options();
+    rig.env.settle();
+
+    assert!(rig.confirmations().is_empty());
+    assert_eq!(rig.errors().len(), 1);
+    assert_eq!(rig.exported(), Vec::<String>::new());
+}
+
+#[test]
 fn a_batch_numbers_its_photos_and_the_question_names_the_chosen_folder() {
     let mut rig = Rig::with_three();
+    let folder = rig.folder.clone();
     let options = ExportOptions {
         target: ExportTarget {
             name_pattern: Some("p{n}".to_owned()),
-            folder: Some(r"D:\out".to_owned()),
+            folder: Some(folder.clone()),
         },
         ..ExportOptions::default()
     };
@@ -701,7 +727,7 @@ fn a_batch_numbers_its_photos_and_the_question_names_the_chosen_folder() {
         rig.confirmations(),
         [(
             batch_export_texts::title("en"),
-            batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg, Some(r"D:\out"))
+            batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg, Some(&folder))
         )]
     );
     assert_eq!(rig.numbered(), [("0.jpg", 1), ("1.jpg", 2), ("2.jpg", 3)].map(owned));

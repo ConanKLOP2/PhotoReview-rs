@@ -571,6 +571,7 @@ fn a_report_of_another_export_is_ignored() {
         id: u64::MAX,
         stats: Ok(Vec::new()),
         options: Some(ExportOptions::default()),
+        folder_missing: false,
     }));
     rig.env.pump();
 
