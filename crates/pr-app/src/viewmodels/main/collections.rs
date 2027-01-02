@@ -529,8 +529,9 @@ impl MainViewModel {
 
     /// Logs the failure and keeps it for a deferred close; the status line is left to the caller.
     fn note_collection_failure(&mut self, detail: &str) -> String {
-        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::CollectionsNotSaved { detail }));
-        self.log.error(&text, None);
+        let shown = self.store_detail(detail, "collections.json");
+        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::CollectionsNotSaved { detail: &shown }));
+        self.log.error(&format!("{text} [{detail}]"), None);
         if self.close_deferred.get() {
             self.close_failures.push(text.clone());
         }

@@ -35,6 +35,7 @@ pub mod settings_xmp_texts;
 pub mod slideshow_texts;
 pub mod source;
 pub mod stack_texts;
+pub mod store_texts;
 pub mod tool_texts;
 pub mod translation_problems;
 pub mod upright_texts;

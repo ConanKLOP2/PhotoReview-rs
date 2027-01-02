@@ -89,7 +89,7 @@ impl Rig {
 
 fn not_saved() -> String {
     feature_texts::english(FeatureText::CollectionsNotSaved {
-        detail: &StoreError::Damaged.to_string(),
+        detail: &pr_app::localization::store_texts::detail("en", &StoreError::Damaged.to_string(), "collections.json"),
     })
 }
 
