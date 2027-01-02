@@ -14,6 +14,7 @@ use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter, WorkspaceKeys};
 use crate::localization::cull_texts;
+use crate::localization::develop_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::merge_texts;
 use crate::localization::settings_xmp_texts;
@@ -105,9 +106,17 @@ pub enum EditAction {
     Paste,
     /// Only the lens corrections of the copied photo.
     PasteLens,
+    /// Only the crop and straighten angle of the copied photo.
+    PasteGeometry,
     SavePreset,
     /// The values as the menu showed them.
     ApplyPreset(PresetValues),
+    /// Gives the preset the values of the photo, after a question.
+    UpdatePreset(Preset),
+    /// Asks for a new name of the preset.
+    RenamePreset(Preset),
+    /// Removes the preset, after a question.
+    DeletePreset(Preset),
     Merge(MergeAction),
     ToggleSettingsXmp,
     SaveSettingsXmp,
@@ -190,6 +199,19 @@ fn paste_lens(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemMode
     })
 }
 
+/// "Paste crop and straighten", enabled as paste is.
+fn paste_geometry(menu: &mut EditMenu, state: &EditMenuState) -> MenuItemModel {
+    let text = develop_texts::paste_geometry(&state.language);
+    command(
+        menu,
+        "PasteGeometry",
+        MenuItemKind::Command,
+        text,
+        state.can_paste,
+        EditAction::PasteGeometry,
+    )
+}
+
 /// The presets, at most [`MAX_VALUES`] of them; `None` without one.
 fn apply_menu(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemModel> {
     if state.presets.is_empty() {
@@ -216,6 +238,46 @@ fn apply_menu(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemMode
     let mut submenu = item(format!("{SUBMENU_ID}.Apply"), MenuItemKind::Submenu, text, true);
     submenu.children = children;
     Some(submenu)
+}
+
+/// "Manage presets": per preset (at most [`MAX_VALUES`]) its update, rename and delete; `None` without one.
+fn manage_menu(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemModel> {
+    if state.presets.is_empty() {
+        return None;
+    }
+    let language = &state.language;
+    let mut children = Vec::new();
+    for (position, preset) in state.presets.iter().take(MAX_VALUES).enumerate() {
+        let entries = [
+            (
+                "Update",
+                develop_texts::update_preset(language),
+                state.ready,
+                EditAction::UpdatePreset(preset.clone()),
+            ),
+            (
+                "Rename",
+                develop_texts::rename_preset(language),
+                true,
+                EditAction::RenamePreset(preset.clone()),
+            ),
+            (
+                "Delete",
+                develop_texts::delete_preset(language),
+                true,
+                EditAction::DeletePreset(preset.clone()),
+            ),
+        ];
+        let entries = entries
+            .into_iter()
+            .map(|(name, text, enabled, action)| {
+                let name = format!("Presets.{position}.{name}");
+                command(menu, &name, MenuItemKind::Command, text, enabled, action)
+            })
+            .collect();
+        children.push(submenu(&format!("Presets.{position}"), shorten(&preset.name), entries));
+    }
+    Some(submenu("Presets", develop_texts::manage_presets(language), children))
 }
 
 /// The submenu "Blend exposures": the command, its cancel and its session options.
@@ -488,6 +550,7 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
             EditAction::Paste,
         ));
         children.extend(paste_lens(&mut menu, state));
+        children.push(paste_geometry(&mut menu, state));
         if state.presets_enabled {
             children.push(command(
                 &mut menu,
@@ -498,6 +561,7 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
                 EditAction::SavePreset,
             ));
             children.extend(apply_menu(&mut menu, state));
+            children.extend(manage_menu(&mut menu, state));
         }
     } else if state.ready {
         // A selection: what acts on all of it.
@@ -519,6 +583,7 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
             EditAction::Paste,
         ));
         children.extend(paste_lens(&mut menu, state));
+        children.push(paste_geometry(&mut menu, state));
         if state.presets_enabled {
             children.extend(apply_menu(&mut menu, state));
         }

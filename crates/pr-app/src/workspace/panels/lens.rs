@@ -87,6 +87,8 @@ pub struct Snapshot {
     pub profile: Option<ProfileSwitch>,
     /// `None`: no lens database.
     pub database: Option<DatabaseSwitch>,
+    /// A slider of the panel is away from where it changes nothing.
+    pub resettable: bool,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -109,6 +111,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         database: vm
             .lens_database_info()
             .map(|info| vm.with_ctx(|ctx| database_switch(ctx.texts.code(), &info))),
+        resettable: edit_rows::cleared_section(recipe.clone(), PanelKind::Lens) != recipe,
     }
 }
 
@@ -225,6 +228,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     for ((param, row), &slider) in values {
         edit_rows::push(out, target, param, row, slider, snapshot.chosen == Some(param));
     }
+    develop::reset_button(out, target, snapshot.resettable);
 }
 
 fn wrapped(out: &mut PanelBuilder<'_>, target: &Target, code: u32, more: [u32; 2], text: &str) {
@@ -239,7 +243,8 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
     } else if code == DATABASE_CODE && matches!(outcome, Outcome::Click { .. }) {
         develop::Command::LensDatabase
     } else {
-        develop::slider_command(edit_rows::param_of(code)?, *outcome, item)?
+        develop::reset_command(code, *outcome, PanelKind::Lens)
+            .or_else(|| develop::row_command(code, *outcome, item))?
     };
     Some(Action {
         target: target.clone(),

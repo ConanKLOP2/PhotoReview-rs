@@ -175,6 +175,8 @@ pub struct Scene {
     items: Vec<(SceneItem, Option<usize>)>,
     groups: Vec<ClipGroup>,
     open: Vec<usize>,
+    /// Items that take a double click to type their value, whatever their kind does otherwise.
+    entries: Vec<WidgetId>,
 }
 
 fn shifted(r: RectD, offset: PointD) -> RectD {
@@ -238,6 +240,16 @@ impl Scene {
 
     fn clip_of(&self, group: Option<usize>) -> Option<RectD> {
         group.and_then(|i| self.groups.get(i)).map(|g| g.clip)
+    }
+
+    /// A double click on the item of `id` opens a box for its value.
+    pub fn accept_entry(&mut self, id: WidgetId) {
+        self.entries.push(id);
+    }
+
+    /// [`Self::accept_entry`] was called for `id`.
+    pub fn takes_entry(&self, id: WidgetId) -> bool {
+        self.entries.contains(&id)
     }
 
     /// The topmost visible item at `p`, disabled ones included.

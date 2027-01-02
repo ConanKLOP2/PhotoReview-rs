@@ -90,6 +90,28 @@ fn the_edit_column_chooses_changes_and_resets() {
 }
 
 #[test]
+fn ctrl_shift_and_a_bracket_is_the_fine_step_in_edit_mode_only() {
+    let both = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+    for (key, delta) in [(KeyId::OEM_OPEN_BRACKETS, -1), (KeyId::OEM_CLOSE_BRACKETS, 1)] {
+        assert_eq!(
+            route(key, both, editing()),
+            Some(ReviewCommand::edit_adjust_fine(delta))
+        );
+        assert_eq!(route(key, both, viewing()), None);
+        assert_eq!(route(key, KeyModifiers::CONTROL | KeyModifiers::ALT, editing()), None);
+    }
+}
+
+#[test]
+fn the_fine_step_is_two_hundredths_of_an_ev_and_one_unit_elsewhere() {
+    let recipe = EditRecipe::default();
+    assert_eq!(EditParam::Exposure.fine_stepped(recipe.clone(), 1).exposure, 2);
+    assert_eq!(EditParam::Tint.fine_stepped(recipe.clone(), -1).tint, -1);
+    let straightened = EditParam::Straighten.fine_stepped(recipe, 1);
+    assert_eq!(straightened.geometry.straighten, 1);
+}
+
+#[test]
 fn ctrl_and_alt_chords_are_not_edit_keys() {
     for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::WINDOWS] {
         for key in [KeyId::E, KeyId::UP, KeyId::OEM_CLOSE_BRACKETS, KeyId::BACK] {

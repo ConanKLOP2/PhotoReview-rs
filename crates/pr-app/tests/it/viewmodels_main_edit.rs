@@ -870,6 +870,44 @@ fn a_preset_changed_while_the_question_was_open_is_asked_about_again() {
 }
 
 #[test]
+fn deleting_a_preset_asks_and_no_keeps_it() {
+    for agree in [false, true] {
+        let (mut env, _, presets) = editing_with_presets(|_, presets| {
+            presets.save("Warm", values(50, 0), None).expect("save");
+        });
+        env.dialog.confirm_answer.store(agree, Ordering::SeqCst);
+
+        choose(&mut env, &EditAction::DeletePreset(preset("Warm", values(50, 0))));
+        settle(&mut env);
+
+        assert_eq!(confirmations(&env).len(), 1);
+        assert_eq!(presets.load().expect("load").is_empty(), agree);
+        assert_eq!(menu(&env).presets.is_empty(), agree);
+    }
+}
+
+#[test]
+fn renaming_and_updating_a_preset_write_it() {
+    let (mut env, _, presets) = editing_with_presets(|_, presets| {
+        presets.save("Warm", values(50, 0), None).expect("save");
+    });
+    answer_name(&env, Some(" Hot "));
+
+    choose(&mut env, &EditAction::RenamePreset(preset("Warm", values(50, 0))));
+    settle(&mut env);
+
+    assert_eq!(presets.load().expect("load"), [preset("Hot", values(50, 0))]);
+    assert_eq!(env.vm.status_text(), "Preset renamed to \"Hot\".");
+
+    env.vm.edit_adjust(1, false);
+    env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+    choose(&mut env, &EditAction::UpdatePreset(preset("Hot", values(50, 0))));
+    settle(&mut env);
+
+    assert_eq!(presets.load().expect("load"), [preset("Hot", values(10, 0))]);
+}
+
+#[test]
 fn a_cancelled_or_invalid_name_writes_nothing() {
     let (mut env, _, _) = editing_with_presets(|_, _| {});
 

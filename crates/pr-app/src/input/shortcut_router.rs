@@ -771,6 +771,12 @@ impl ShortcutRouter {
             {
                 Some(None)
             }
+            // So would the fine step.
+            KeyId::OEM_OPEN_BRACKETS | KeyId::OEM_CLOSE_BRACKETS
+                if modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT && self.is_free(key) =>
+            {
+                Some(None)
+            }
             KeyId::O if bare && self.over_default(key) => Some(Some(ReviewCommand::MASK_OVERLAY)),
             KeyId::E if bare && self.is_free(key) => Some(Some(ReviewCommand::MASK_ERASE)),
             _ => None,
@@ -819,7 +825,8 @@ impl ShortcutRouter {
     }
 
     /// Rust-only (E4): `E` opens and closes edit mode; in it Up/Down choose a parameter (Shift: group), `[`/`]` change it (Shift: large
-    /// step), Backspace resets it (Shift: all) and Ctrl+`[`/`]` turns the photo. A key the user bound to a command or an action keeps that meaning.
+    /// step, Ctrl+Shift: fine step), Backspace resets it (Shift: all) and Ctrl+`[`/`]` turns the photo. A key the user bound
+    /// to a command or an action keeps that meaning.
     fn edit_command(&self, key: KeyId, modifiers: KeyModifiers, editing: bool) -> Option<ReviewCommand> {
         let bare = modifiers == KeyModifiers::NONE;
         let shift = modifiers == KeyModifiers::SHIFT;
@@ -827,6 +834,14 @@ impl ShortcutRouter {
             match key {
                 KeyId::OEM_OPEN_BRACKETS => return Some(ReviewCommand::edit_turn(-1)),
                 KeyId::OEM_CLOSE_BRACKETS => return Some(ReviewCommand::edit_turn(1)),
+                _ => {}
+            }
+        }
+        // Not Ctrl+Alt, which is AltGr on many layouts, and not Alt, which arrives as a system key.
+        if editing && modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT && self.is_free(key) {
+            match key {
+                KeyId::OEM_OPEN_BRACKETS => return Some(ReviewCommand::edit_adjust_fine(-1)),
+                KeyId::OEM_CLOSE_BRACKETS => return Some(ReviewCommand::edit_adjust_fine(1)),
                 _ => {}
             }
         }

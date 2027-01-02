@@ -7,9 +7,9 @@ use crate::viewmodels::edit::{GradeAxis, GradeRange, LookField};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
-use crate::workspace::panels::ShellSnapshot;
 use crate::workspace::panels::develop::{self, Target};
 use crate::workspace::panels::look_rows::{self, LookRow};
+use crate::workspace::panels::{PanelKind, ShellSnapshot, edit_rows};
 use crate::workspace::scene::ItemKind;
 
 /// The item id of the first tab; the other three follow it.
@@ -26,6 +26,8 @@ pub struct Snapshot {
     pub edited: [bool; 4],
     /// The sliders of the shown tab, then blending and balance; empty without an open recipe.
     pub rows: Vec<LookRow>,
+    /// A slider of the panel is away from where it changes nothing.
+    pub resettable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +40,8 @@ pub struct Action {
 pub enum Command {
     Tab(GradeRange),
     Row(look_rows::Command),
+    /// Resets every range, blending and balance.
+    Reset,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -67,6 +71,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             })
         }),
         rows: look_rows::rows(vm, &recipe, &fields),
+        resettable: edit_rows::cleared_section(recipe.clone(), PanelKind::Grading) != recipe,
     }
 }
 
@@ -102,12 +107,14 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     for row in &snapshot.rows {
         look_rows::push(out, target, row);
     }
+    develop::reset_button(out, target, snapshot.resettable);
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
     let command = match look_rows::command(code, *outcome, item) {
         Some(command) => Command::Row(command),
+        None if code == develop::RESET_SECTION_CODE && matches!(outcome, Outcome::Click { .. }) => Command::Reset,
         None if matches!(outcome, Outcome::Click { .. }) => {
             let at = usize::try_from(code.checked_sub(TAB_CODE)?).ok()?;
             Command::Tab(*GradeRange::ALL.get(at)?)
@@ -131,5 +138,9 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         // The scene on screen may be older than a photo change or a cancelled drag.
         Command::Tab(range) if vm.edit_gesture() == Some(*gesture) => vm.grade_choose(photo, *folder_epoch, range),
         Command::Tab(_) => ChangeSet::default(),
+        Command::Reset => match action.target.live(vm) {
+            Some((photo, epoch)) => vm.edit_reset_section(photo, epoch, PanelKind::Grading),
+            None => ChangeSet::default(),
+        },
     }
 }

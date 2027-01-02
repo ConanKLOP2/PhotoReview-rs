@@ -8,7 +8,7 @@ use crate::input::primitives::RectD;
 use crate::localization::ai_texts::{self, AiText};
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::proof_texts;
-use crate::viewmodels::edit::RawField;
+use crate::viewmodels::edit::{RawField, TypedValue};
 use crate::viewmodels::main::{AiNoiseView, ChangeSet, DEFAULT_NOISE_STRENGTH, MainViewModel, RawPanelInfo, Revisions};
 use crate::workspace::builder::{PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
@@ -124,6 +124,8 @@ pub enum Command {
     DragEnd(Option<(RawField, i32)>),
     /// A double click on a slider.
     Clear(RawField),
+    /// A double click on the value text: asks for the value.
+    Type(RawField),
     /// "Reduce noise with AI" and "Make again".
     Noise,
     NoiseRemove,
@@ -291,6 +293,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
                     ItemKind::Label { text: row.clone() },
                     true,
                 );
+                out.entry(target.index(LABEL_CODE + at));
                 let (min, max) = field.range();
                 out.push(
                     target.index(SLIDER_CODE + at),
@@ -442,12 +445,19 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         ),
         (Some(_), Outcome::DragCancel(_)) => Command::DragEnd(None),
         (Some(field), Outcome::DoubleClick(_)) => Command::Clear(field),
+        (None, Outcome::DoubleClick(_)) => Command::Type(label_field_of(code)?),
         _ => return None,
     };
     Some(Action {
         target: target.clone(),
         command,
     })
+}
+
+/// The value whose text has `code`.
+fn label_field_of(code: u32) -> Option<RawField> {
+    let at = usize::try_from(code.checked_sub(LABEL_CODE)?).ok()?;
+    RawField::ALL.get(at).copied()
 }
 
 /// What `outcome` on the part of the noise reduction with `code` asks for.
@@ -493,6 +503,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
             changes
         }
         Command::Clear(field) => vm.raw_set(photo, epoch, field, 0),
+        Command::Type(field) => vm.edit_type(photo, epoch, TypedValue::Raw(field)),
         Command::Noise => vm.reduce_noise_without_profile(photo, epoch),
         Command::ProfileChoose => vm.camera_profile_choose(photo, epoch),
         Command::ProfileNone => vm.camera_profile_clear(photo, epoch),

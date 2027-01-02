@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::SourceReadPriority;
 use pr_core::catalog::types::is_raw_path;
-use pr_core::edit::preset::PresetValues;
+use pr_core::edit::preset::{CopiedGeometry, PresetValues};
 use pr_core::edit::recipe::{EditRecipe, LensRecipe};
 use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate};
 use pr_core::file_actions::rename::PathKeyMap;
@@ -36,7 +36,7 @@ use crate::coordinators::develop::{EditLook, EditSource};
 use crate::coordinators::file_action_gate::GateTurn;
 use crate::coordinators::raw_sensor::RawSensorBackend;
 use crate::coordinators::zoom_detail::catch_job;
-use crate::localization::{batch_edit_texts, batch_texts, video_texts};
+use crate::localization::{batch_edit_texts, batch_texts, develop_texts, video_texts};
 use crate::menus::edit::EditAction;
 
 const WORKER: &str = "PhotoReviewRs.BatchEdit";
@@ -116,6 +116,7 @@ enum Change {
     Preset(PresetValues),
     Paste(PresetValues),
     Lens(LensRecipe),
+    Geometry(CopiedGeometry),
     /// The measured values of each file; empty until the job has measured them.
     Auto(HashMap<String, AutoTone>),
 }
@@ -125,6 +126,7 @@ impl Change {
         match self {
             Self::Preset(values) | Self::Paste(values) => values.apply_to(recipe),
             Self::Lens(lens) => with_lens(recipe, *lens),
+            Self::Geometry(geometry) => geometry.apply_to(recipe),
             Self::Auto(tones) => tones
                 .get(photo)
                 .map_or_else(|| recipe.clone(), |&tone| with_auto_tone(recipe.clone(), tone)),
@@ -136,6 +138,7 @@ impl Change {
             Self::Preset(_) => batch_edit_texts::preset_title(code),
             Self::Paste(_) => batch_edit_texts::paste_title(code),
             Self::Lens(_) => batch_edit_texts::paste_lens_title(code),
+            Self::Geometry(_) => develop_texts::paste_geometry(code),
             Self::Auto(_) => batch_edit_texts::auto_title(code),
         }
     }
@@ -145,6 +148,7 @@ impl Change {
             Self::Preset(values) => batch_edit_texts::confirm_preset(code, photos, values.perspective.is_some()),
             Self::Paste(values) => batch_edit_texts::confirm_paste(code, photos, values.perspective.is_some()),
             Self::Lens(_) => batch_edit_texts::confirm_paste_lens(code, photos),
+            Self::Geometry(_) => develop_texts::confirm_paste_geometry(code, photos),
             Self::Auto(_) => batch_edit_texts::confirm_auto(code, photos),
         }
     }
@@ -180,7 +184,7 @@ fn write_change(
             Some(match change {
                 // Each photo gets its own grain.
                 Change::Preset(_) | Change::Paste(_) => with_grain_seed(after, target.identity.fingerprint),
-                Change::Lens(_) | Change::Auto(_) => after,
+                Change::Lens(_) | Change::Geometry(_) | Change::Auto(_) => after,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -382,12 +386,16 @@ impl MainViewModel {
             EditAction::ApplyPreset(values) => Some(Change::Preset(values.clone())),
             EditAction::Paste => self.copied_values().map(Change::Paste),
             EditAction::PasteLens => self.copied_lens().map(Change::Lens),
+            EditAction::PasteGeometry => self.copied_geometry().map(Change::Geometry),
             EditAction::Auto => Some(Change::Auto(HashMap::new())),
             EditAction::Toggle
             | EditAction::BeforeAfter
             | EditAction::Turn(_)
             | EditAction::Copy
             | EditAction::SavePreset
+            | EditAction::UpdatePreset(_)
+            | EditAction::RenamePreset(_)
+            | EditAction::DeletePreset(_)
             | EditAction::Merge(_)
             | EditAction::ToggleSettingsXmp
             | EditAction::SaveSettingsXmp

@@ -107,8 +107,8 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
-    let command = match (edit_rows::param_of(code), *outcome) {
-        (Some(param), outcome) => develop::slider_command(param, outcome, item)?,
+    let command = match (develop::row_command(code, *outcome, item), *outcome) {
+        (Some(command), _) => command,
         (None, Outcome::Click { .. }) if code == CROP_CODE => Command::Crop,
         (None, Outcome::Click { .. }) if code == KEEP_RATIO_CODE => Command::KeepRatio,
         (None, Outcome::Click { .. }) if code == ROTATE_LEFT_CODE => Command::Turn(-1),

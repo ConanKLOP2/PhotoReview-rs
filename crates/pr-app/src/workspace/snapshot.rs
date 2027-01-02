@@ -193,6 +193,9 @@ impl Composer<'_> {
         for item in built.items {
             self.out.scene.push(item);
         }
+        for id in built.entries {
+            self.out.scene.accept_entry(id);
+        }
         self.out.tips.extend(built.tips);
     }
 

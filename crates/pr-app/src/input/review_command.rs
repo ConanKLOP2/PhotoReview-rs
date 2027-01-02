@@ -117,7 +117,8 @@ pub enum ReviewCommandType {
     /// Rust-only (E4): `action_index` is -1 (the parameter above) or 1 (below); `force_picker` = Shift, the group
     /// above or below.
     EditSelect = 43,
-    /// Rust-only (E4): `action_index` is -1 (less) or 1 (more); `force_picker` = Shift, the large step.
+    /// Rust-only (E4): `action_index` is -1 (less) or 1 (more); `force_picker` = Shift, the large step. -2 and 2 are the
+    /// fine step (Ctrl+Shift).
     EditAdjust = 44,
     /// Rust-only (E4): resets the parameter; `force_picker` = Shift, all of them.
     EditReset = 45,
@@ -498,6 +499,11 @@ impl ReviewCommand {
             force_picker: large,
             ..Self::new(ReviewCommandType::EditAdjust)
         }
+    }
+
+    /// Rust-only: the smallest step down (-1) or up (1) of the chosen parameter.
+    pub fn edit_adjust_fine(delta: i32) -> Self {
+        Self::edit_adjust(delta.signum() * 2, false)
     }
 
     /// Rust-only (E4): resets the chosen parameter, or all of them.

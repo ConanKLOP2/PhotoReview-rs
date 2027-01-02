@@ -8,8 +8,9 @@
 use pr_core::edit::recipe::EditRecipe;
 
 use crate::input::primitives::RectD;
+use crate::localization::develop_texts;
 use crate::localization::workspace_texts::WorkspaceText;
-use crate::viewmodels::edit::{AutoKind, EditParam};
+use crate::viewmodels::edit::{AutoKind, EditParam, TypedValue};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{GAP, GROUP_RIGHT, PanelBuilder, PanelUi, ROW};
 use crate::workspace::interact::Outcome;
@@ -24,6 +25,8 @@ const BEFORE_CODE: u32 = 129;
 const PICK_CODE: u32 = 130;
 const AUTO_TONE_CODE: u32 = 131;
 const AUTO_BALANCE_CODE: u32 = 132;
+/// "Reset section" of the panels that have one, above their own buttons.
+pub(super) const RESET_SECTION_CODE: u32 = 148;
 
 /// What the commands of one scene are for. A press begun under another target does nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,9 +109,13 @@ pub enum Command {
     Set(EditParam, i32),
     /// A double click on the slider.
     Clear(EditParam),
+    /// A double click on the value text: asks for the value.
+    Type(EditParam),
     /// Chooses the value without changing it (a tab of the colour mix).
     Choose(EditParam),
     ResetAll,
+    /// Resets the sliders of one panel.
+    ResetSection(PanelKind),
     BeforeAfter,
     /// Opens the neutral point picker, or closes it.
     PickNeutral,
@@ -216,9 +223,8 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let (target, code) = hit(outcome, snapshot.target.as_ref())?;
-    let param = edit_rows::param_of(code);
-    let command = match (param, *outcome) {
-        (Some(param), outcome) => slider_command(param, outcome, item)?,
+    let command = match (row_command(code, *outcome, item), *outcome) {
+        (Some(command), _) => command,
         (None, Outcome::Click { .. }) if code == RESET_CODE => Command::ResetAll,
         (None, Outcome::Click { .. }) if code == BEFORE_CODE => Command::BeforeAfter,
         (None, Outcome::Click { .. }) if code == PICK_CODE => Command::PickNeutral,
@@ -230,6 +236,32 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         target: target.clone(),
         command,
     })
+}
+
+/// Adds the "Reset section" button of a panel; `edited`: there is something to reset.
+pub(super) fn reset_button(out: &mut PanelBuilder<'_>, target: &Target, edited: bool) {
+    let text = develop_texts::reset_section(out.language());
+    let area = out.row(ROW);
+    out.push(
+        target.index(RESET_SECTION_CODE),
+        area,
+        ItemKind::Button { text, active: false },
+        edited,
+    );
+}
+
+/// The command of a click on the "Reset section" button of the panel `kind`.
+pub(super) fn reset_command(code: u32, outcome: Outcome, kind: PanelKind) -> Option<Command> {
+    (code == RESET_SECTION_CODE && matches!(outcome, Outcome::Click { .. })).then_some(Command::ResetSection(kind))
+}
+
+/// What `outcome` on the slider or the value text of a parameter row with `code` means; `None` for anything else.
+pub(super) fn row_command(code: u32, outcome: Outcome, item: Option<RectD>) -> Option<Command> {
+    if let Some(param) = edit_rows::param_of(code) {
+        return slider_command(param, outcome, item);
+    }
+    let param = edit_rows::label_param_of(code)?;
+    matches!(outcome, Outcome::DoubleClick(_)).then_some(Command::Type(param))
 }
 
 /// What `outcome` on the slider of `param` (`item`: its rectangle) means.
@@ -263,8 +295,10 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         }
         Command::Set(param, value) => vm.edit_set(photo, epoch, param, value),
         Command::Clear(param) => vm.edit_clear(photo, epoch, param),
+        Command::Type(param) => vm.edit_type(photo, epoch, TypedValue::Param(param)),
         Command::Choose(param) => vm.edit_choose(photo, epoch, param),
         Command::ResetAll => vm.edit_reset_all(photo, epoch),
+        Command::ResetSection(kind) => vm.edit_reset_section(photo, epoch, kind),
         Command::BeforeAfter => vm.toggle_before_after(),
         Command::PickNeutral => vm.toggle_neutral_pick(photo, epoch),
         Command::Auto(kind) => vm.auto_adjust(photo, epoch, kind),

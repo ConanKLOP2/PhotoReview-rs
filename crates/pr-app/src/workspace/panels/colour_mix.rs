@@ -7,9 +7,9 @@ use crate::viewmodels::edit::{EditParam, MixAxis, MixBand};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
-use crate::workspace::panels::ShellSnapshot;
 use crate::workspace::panels::develop::{self, Command, Target};
 use crate::workspace::panels::edit_rows::{self, SliderRow};
+use crate::workspace::panels::{PanelKind, ShellSnapshot};
 use crate::workspace::scene::ItemKind;
 
 pub use super::develop::Action;
@@ -36,6 +36,8 @@ pub struct Snapshot {
     /// The parameter the keys change.
     pub chosen: Option<EditParam>,
     pub target: Option<Target>,
+    /// A slider of the panel is away from where it changes nothing.
+    pub resettable: bool,
 }
 
 /// The parameters of the tab `axis`, in the order of its rows.
@@ -60,6 +62,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         sliders,
         chosen: vm.chosen_param(),
         target: Some(target),
+        resettable: edit_rows::cleared_section(recipe.clone(), PanelKind::ColourMix) != recipe,
     }
 }
 
@@ -93,6 +96,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     for ((param, row), &slider) in values {
         edit_rows::push(out, target, param, row, slider, snapshot.chosen == Some(param));
     }
+    develop::reset_button(out, target, snapshot.resettable);
 }
 
 /// What a click on the tab `code` chooses: the colour chosen now on that tab, red without one. `None` for the tab that
@@ -110,8 +114,11 @@ fn tab_choice(snapshot: &Snapshot, code: u32) -> Option<EditParam> {
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
-    let command = match (edit_rows::param_of(code), *outcome) {
-        (Some(param), outcome) => develop::slider_command(param, outcome, item)?,
+    let command = match (develop::row_command(code, *outcome, item), *outcome) {
+        (Some(command), _) => command,
+        (None, outcome) if code == develop::RESET_SECTION_CODE => {
+            develop::reset_command(code, outcome, PanelKind::ColourMix)?
+        }
         (None, Outcome::Click { .. }) => Command::Choose(tab_choice(snapshot, code)?),
         _ => return None,
     };
