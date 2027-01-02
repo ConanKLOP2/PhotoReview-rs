@@ -175,6 +175,7 @@ pub fn too_large(code: &str, dpi: u32) -> String {
 }
 
 pub fn failed(code: &str, detail: &str) -> String {
+    let detail = print_texts::reason(code, detail);
     pick(
         code,
         || format!("The photo book failed: {detail}"),
