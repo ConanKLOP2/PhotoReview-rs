@@ -425,6 +425,7 @@ impl MainViewModel {
                 self.end_list_view();
                 self.current_session = Some(session); // loaded once by FolderLoadCoordinator (APP-02)
                 self.on_folder_shown(&folder);
+                self.features.recent.empty_with_subfolders = false;
                 self.note_recent_folder(&folder);
                 self.apply_kept_view();
                 if !self.skipped_entries.is_empty() {
@@ -451,6 +452,7 @@ impl MainViewModel {
             }
             SinkAction::Empty { folder, session } => {
                 let text = self.with_ctx(status::no_supported_images);
+                self.features.recent.empty_with_subfolders = false;
                 result.merge(self.apply_empty(&folder, session, &text));
             }
             SinkAction::EmptyWithSubfolders {
@@ -459,6 +461,7 @@ impl MainViewModel {
                 subfolder_count,
             } => {
                 let text = self.with_ctx(|ctx| status::no_supported_images_but_subfolders(subfolder_count, ctx));
+                self.features.recent.empty_with_subfolders = true;
                 result.merge(self.apply_empty(&folder, session, &text));
             }
             SinkAction::OrderApplied {

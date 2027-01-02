@@ -62,3 +62,21 @@ fn the_picker_starts_at_the_last_folder_while_nothing_is_open() {
 
     assert_eq!(*lock(&env.dialog.pick_initials), [Some(PathBuf::from(folder))]);
 }
+
+#[test]
+fn a_folder_with_only_subfolders_says_how_to_open_one_and_the_picker_starts_there() {
+    let mut env = MainEnv::new();
+    let (inner, _) = env.images("card/day1", &["1.jpg"]);
+    let card = PathBuf::from(inner)
+        .parent()
+        .expect("parent")
+        .to_string_lossy()
+        .into_owned();
+
+    env.open(&card);
+
+    let shown = env.vm.overlay_model().center_message_text;
+    assert!(shown.contains("Ctrl+O"), "{shown}");
+    env.vm.pick_and_open_folder();
+    assert_eq!(*lock(&env.dialog.pick_initials), [Some(PathBuf::from(card))]);
+}

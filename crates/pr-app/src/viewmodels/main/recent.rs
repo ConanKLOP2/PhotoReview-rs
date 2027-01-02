@@ -16,6 +16,8 @@ use crate::menus::recent::{RecentAction, RecentMenuState, path_label};
 pub(super) struct RecentState {
     store: Option<Arc<RecentFoldersStore>>,
     folders: Vec<String>,
+    /// The folder on screen has no photo of its own but subfolders.
+    pub(super) empty_with_subfolders: bool,
 }
 
 impl MainViewModel {
@@ -72,6 +74,16 @@ impl MainViewModel {
                 );
             }),
         );
+    }
+
+    /// Rust-only: the line under "no photos here, but subfolders": the folder picker starts at this folder. A key of
+    /// its own would open one of them blindly, and Enter would move a photo there.
+    pub(super) fn subfolder_hint(&self) -> Option<String> {
+        if !self.features.recent.empty_with_subfolders || self.basic_mode() || self.has_images() {
+            return None;
+        }
+        let key = self.settings.current().shortcuts.open_folder.clone();
+        (!key.trim().is_empty()).then(|| recent_texts::subfolder_hint(&self.language_code(), &key))
     }
 
     /// What the "Recent folders" submenu shows; `None` adds nothing. Reads no file.

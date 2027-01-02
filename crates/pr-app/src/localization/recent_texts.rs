@@ -26,3 +26,11 @@ pub fn missing(code: &str, folder: &str) -> String {
         || format!("Thư mục không còn nữa nên đã bỏ khỏi danh sách: {folder}"),
     )
 }
+
+pub fn subfolder_hint(code: &str, key: &str) -> String {
+    pick(
+        code,
+        || format!("Press Ctrl+{key} to choose one of them (the dialog starts here)"),
+        || format!("Nhấn Ctrl+{key} để chọn một thư mục con (hộp chọn mở ngay tại đây)"),
+    )
+}

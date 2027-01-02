@@ -1933,7 +1933,12 @@ impl MainViewModel {
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention();
         if has_event_message {
-            return self.status_text();
+            let mut text = self.status_text();
+            if let Some(hint) = self.subfolder_hint() {
+                text.push('\n');
+                text.push_str(&hint);
+            }
+            return text;
         }
         if !self.has_images() && self.current_session.is_none() && self.folder_text_folder.is_none() {
             let mut text = self.with_ctx(|ctx| {
