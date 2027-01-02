@@ -10,10 +10,11 @@ use pr_app::input::key_id::{KEY_ID_NAMES, KeyId};
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType as C};
 use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys, WorkspaceKeys};
-use pr_app::viewmodels::main::WorkspaceStore;
+use pr_app::viewmodels::main::{SecondScreenStore, WorkspaceStore};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::library::json_store::StoreError;
 use pr_core::settings::app_settings::AppSettings;
+use pr_core::settings::second_screen::SecondScreenSettings;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
@@ -21,6 +22,8 @@ use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::render::LookError;
 use support::main_env::MainEnv;
 use support::preview_fakes::lock;
+
+use crate::video_refusals::show_videos;
 
 /// Every command kind, in the order of its value.
 const ALL: [C; 72] = [
@@ -313,4 +316,43 @@ fn it_does_not_turn_on_during_a_file_action_but_turns_off_at_any_time() {
     assert!(!env.vm.basic_mode());
     env.gate.exit();
     env.settle();
+}
+
+struct OpenWindow;
+
+impl SecondScreenStore for OpenWindow {
+    fn load(&self) -> SecondScreenSettings {
+        SecondScreenSettings {
+            open: true,
+            ..SecondScreenSettings::default()
+        }
+    }
+
+    fn save(&self, _value: &SecondScreenSettings) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn videos_and_the_second_screen_leave_and_return_with_the_switch() {
+    let (mut env, _store) = open(false);
+    env.vm.set_second_screen_store(Arc::new(OpenWindow));
+    show_videos(&mut env);
+    let (folder, _) = env.images("mixed", &["a.jpg", "b.mp4"]);
+    env.open(&folder);
+    env.settle();
+    assert_eq!(env.names(), ["a.jpg", "b.mp4"]);
+    assert!(env.vm.videos_shown());
+    assert!(env.vm.second_screen_wanted());
+
+    env.vm.toggle_basic_mode();
+    env.settle();
+    assert_eq!(env.names(), ["a.jpg"]);
+    assert!(!env.vm.videos_shown());
+    assert!(!env.vm.second_screen_wanted());
+
+    env.vm.toggle_basic_mode();
+    env.settle();
+    assert_eq!(env.names(), ["a.jpg", "b.mp4"]);
+    assert!(env.vm.second_screen_wanted());
 }

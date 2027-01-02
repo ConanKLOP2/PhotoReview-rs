@@ -447,7 +447,8 @@ impl MainViewModel {
     /// The status line with the badge of the proof.
     pub(super) fn proof_badged(&self, line: String) -> String {
         let state = &self.features.proof;
-        let Some(name) = state.profile_name().filter(|_| state.on) else {
+        // Basic mode draws unconverted, so it names no proof; the badge returns with the conversion.
+        let Some(name) = state.profile_name().filter(|_| state.on && !self.basic_mode()) else {
             return line;
         };
         let badge = texts::badge(&self.language(), &name);

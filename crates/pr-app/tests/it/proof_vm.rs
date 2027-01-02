@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::input::feature_keys::FeatureKey;
-use pr_app::viewmodels::main::{SlideTimer, SlideshowSettings, SlideshowStore};
+use pr_app::viewmodels::main::{SlideTimer, SlideshowSettings, SlideshowStore, WorkspaceStore};
 
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::coordinators::proof::{
@@ -26,6 +26,7 @@ use pr_app::workspace::layout::PANEL_WIDTH;
 use pr_app::workspace::panels::{PanelKind, proof};
 use pr_app::workspace::scene::ItemKind;
 use pr_core::settings::colour_settings::{ColourSettings, MonitorManagement, RenderingIntent};
+use pr_core::settings::workspace_settings::WorkspaceSettings;
 use pr_core::sync::CancelToken;
 use pr_imaging::display_lut::DisplayLut;
 use support::main_env::MainEnv;
@@ -512,4 +513,33 @@ fn a_running_slideshow_ends_before_the_profile_picker() {
     rig.run(ProofCommand::Choose);
 
     assert!(!rig.env.vm.feature_keys().contains(FeatureKey::SlideStop));
+}
+
+struct NoWorkspace;
+
+impl WorkspaceStore for NoWorkspace {
+    fn save(&self, _value: &WorkspaceSettings) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn basic_mode_drops_the_proof_and_its_badge_until_it_is_turned_off() {
+    let mut rig = Rig::new(with_profile(MonitorManagement::Auto));
+    rig.env
+        .vm
+        .set_workspace_store(Arc::new(NoWorkspace), WorkspaceSettings::default());
+    rig.run(ProofCommand::Toggle);
+    assert!(rig.env.vm.status_text().contains("Proof: Matte paper"));
+
+    rig.env.vm.toggle_basic_mode();
+    rig.env.settle();
+    assert!(rig.env.vm.basic_mode());
+    assert_eq!(rig.tables(), ColourTables::default());
+    assert!(!rig.env.vm.status_text().contains("Matte paper"));
+
+    rig.env.vm.toggle_basic_mode();
+    rig.env.settle();
+    assert_eq!(says(&rig.tables().proof), Some([1, 2, 1]));
+    assert!(rig.env.vm.status_text().contains("Proof: Matte paper"));
 }
