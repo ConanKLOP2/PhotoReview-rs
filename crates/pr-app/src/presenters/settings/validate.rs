@@ -10,6 +10,7 @@ use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use super::load::SettingsPresenter;
 use crate::localization::language_options::{LanguageOption, to_setting};
+use crate::localization::settings_texts;
 use crate::menus::builder::shortcut_box_label;
 use crate::misc::app_log::AppLog;
 use crate::presenters::action_list_json::deserialize;
@@ -81,10 +82,14 @@ impl SettingsPresenter {
             });
             self.settings.ui_language = to_setting(selected.as_ref(), Some(&self.settings.ui_language));
         }
+        let mut memory_only = false;
         if let Some(store) = &self.store {
             // A dialog built without a store (tests) has nothing to persist to; the working copy already reflects what was validated.
             match store.save(self.settings.clone()) {
-                Ok(saved) => self.settings = (*saved).clone(),
+                Ok(saved) => {
+                    self.settings = (*saved).clone();
+                    memory_only = store.is_read_only();
+                }
                 Err(error) => {
                     log.error("Settings save failed", Some(&error));
                     return SettingsSaveResult {
@@ -103,7 +108,10 @@ impl SettingsPresenter {
                 service.switch(Some(&self.settings.ui_language));
             }
         }
-        SettingsSaveResult::saved()
+        SettingsSaveResult {
+            message: memory_only.then(|| settings_texts::session_only(ctx.texts.code())),
+            ..SettingsSaveResult::saved()
+        }
     }
 
     /// The first refused shortcut of `state` in `ShortcutMappings::PROPERTY_NAMES` order (the order of the store validator, so the

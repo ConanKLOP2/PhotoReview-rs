@@ -31,6 +31,7 @@ pub mod range_texts;
 pub mod search_texts;
 pub mod second_screen_texts;
 pub mod service;
+pub mod settings_texts;
 pub mod settings_xmp_texts;
 pub mod slideshow_texts;
 pub mod source;
