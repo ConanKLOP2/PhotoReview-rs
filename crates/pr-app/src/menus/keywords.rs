@@ -65,7 +65,7 @@ pub fn add_to(entries: &mut [MenuItemModel; 2], state: &KeywordMenuState) -> Key
     let note = |name: &str, text: String| item(format!("{SUBMENU_ID}.{name}"), MenuItemKind::Command, text, false);
     match &state.current {
         None => children.push(note("NotRead", keyword_texts::not_read(code))),
-        Some(words) if words.is_empty() => children.push(note("None", keyword_texts::none(code))),
+        Some(words) if words.is_empty() => children.push(note("None", keyword_texts::none_on_photo(code))),
         Some(words) => {
             for (position, word) in words.iter().enumerate() {
                 let id = format!("{SUBMENU_ID}.Remove.{position}");

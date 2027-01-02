@@ -97,7 +97,7 @@ mod tests {
             assert_eq!(FeatureKey::from_code(code), Some(key));
         }
         assert_eq!(FeatureKey::from_code(-1), None);
-        assert_eq!(FeatureKey::from_code(13), None);
+        assert_eq!(FeatureKey::from_code(14), None);
     }
 
     #[test]

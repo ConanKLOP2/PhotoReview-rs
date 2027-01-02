@@ -121,6 +121,6 @@ pub fn not_read(code: &str) -> String {
     )
 }
 
-pub fn none(code: &str) -> String {
+pub fn none_on_photo(code: &str) -> String {
     pick(code, "This photo has no keyword", "Ảnh này chưa có từ khoá")
 }

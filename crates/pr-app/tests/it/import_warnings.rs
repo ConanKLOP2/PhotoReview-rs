@@ -432,6 +432,12 @@ fn held_back_question_lists_the_entries_in_the_ui_language() {
         assert!(question.message.contains(EDITOR), "{}", question.message);
         assert!(question.message.contains(r"\\server\share\keep"));
         assert!(question.message.contains(r"\\server\share\last"));
-        assert!(question.message.contains("\"No\""));
+        // Only the English text names the button: the box's buttons follow the language of Windows.
+        assert_eq!(
+            question.message.contains("\"No\""),
+            code == "en",
+            "{}",
+            question.message
+        );
     }
 }
