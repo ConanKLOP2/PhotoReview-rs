@@ -1569,3 +1569,14 @@ fn the_tools_menu_switches_access_off_without_a_question_and_without_the_panel()
     assert_eq!(rig.env.vm.status_text(), "Assistant access is off.");
     assert_eq!(rig.env.vm.assistant_off_switch(), None);
 }
+
+#[test]
+fn the_startup_read_takes_the_off_switch_away_while_access_is_off() {
+    let mut rig = Rig::closed(None, Some(EXE));
+
+    rig.env.vm.read_assistant_settings();
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.assistant_off_switch(), None);
+    assert!(!rig.path.exists());
+}

@@ -158,3 +158,30 @@ fn shadowed_keys_names_exactly_the_bound_keys_the_router_gives_up() {
         assert_eq!(shadowed.len(), 1, "{name}: {shadowed:?}");
     }
 }
+
+#[test]
+fn shadowed_keys_names_the_edit_and_view_keys_too() {
+    use pr_app::presenters::settings::shortcuts::{FixedFeature as F, shadowed_keys};
+    use pr_core::settings::shortcuts::ShortcutMappings;
+
+    for (name, feature) in [
+        ("Q", F::SpotTool),
+        ("OemOpenBrackets", F::ValueStep),
+        ("OemCloseBrackets", F::ValueStep),
+        ("Up", F::ValueChoice),
+        ("Down", F::ValueChoice),
+        ("L", F::PickFilter),
+        ("R", F::Crop),
+        ("Z", F::ZoomToggle),
+        ("O", F::MaskOverlay),
+        ("Y", F::EditRedo),
+        ("Space", F::PlayPause),
+    ] {
+        let bound = ShortcutMappings {
+            next: name.to_owned(),
+            ..ShortcutMappings::default()
+        };
+        let shadowed: Vec<F> = shadowed_keys(&bound, &[]).into_iter().map(|(_, found)| found).collect();
+        assert_eq!(shadowed, [feature], "{name}");
+    }
+}

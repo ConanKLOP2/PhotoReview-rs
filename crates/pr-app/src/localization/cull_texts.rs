@@ -370,6 +370,15 @@ pub fn fixed_feature(code: &str, feature: FixedFeature) -> String {
         F::VideoForward => ("video forward", "tua tới video"),
         F::VideoMute => ("video mute", "tắt tiếng video"),
         F::BeforeAfter => ("before / after", "trước / sau"),
+        F::SpotTool => ("spot tool", "công cụ xóa vết"),
+        F::ValueStep => ("change the edit value", "chỉnh giá trị đang chọn"),
+        F::ValueChoice => ("choose the edit value", "chọn giá trị cần chỉnh"),
+        F::PickFilter => ("show picked only (Ctrl+L)", "chỉ hiện ảnh Pick (Ctrl+L)"),
+        F::Crop => ("crop", "cắt ảnh"),
+        F::ZoomToggle => ("zoom 1:1", "thu phóng 1:1"),
+        F::MaskOverlay => ("mask overlay", "lớp phủ mặt nạ"),
+        F::EditRedo => ("redo the edit (Ctrl+Y)", "làm lại chỉnh sửa (Ctrl+Y)"),
+        F::PlayPause => ("play or pause", "phát hoặc tạm dừng"),
     };
     fixed(code, english, vietnamese)
 }

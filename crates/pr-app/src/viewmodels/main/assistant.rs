@@ -226,6 +226,12 @@ impl MainViewModel {
         self.assistant.deps.is_some()
     }
 
+    /// Reads the file once at startup: the Tools menu of a layout without the panel offers the off switch only while
+    /// access may be on.
+    pub fn read_assistant_settings(&mut self) {
+        self.load_assistant();
+    }
+
     /// What the panel shows; `None` while nothing was read.
     pub fn assistant_view(&self) -> Option<AssistantView> {
         let deps = self.assistant.deps.as_ref()?;

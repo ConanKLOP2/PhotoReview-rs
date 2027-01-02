@@ -1469,3 +1469,22 @@ fn apply_previous_gives_the_values_of_the_other_photo_changed_last() {
         })
     );
 }
+
+#[test]
+fn apply_previous_forgets_a_change_taken_back() {
+    let (mut env, _, _) = editing_with_presets(|_, _| {});
+    env.vm.edit_adjust(1, false);
+    env.vm.edit_undo();
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(env.vm.previous_edit_values(), None);
+
+    // Esc of a drag on "b.jpg": nothing of it is offered on the next photo.
+    let photo = env.vm.edit_photo().expect("edit mode").to_owned();
+    let epoch = env.vm.folder_load_epoch();
+    env.vm.edit_drag(&photo, epoch, EditParam::Exposure, 40);
+    env.vm.edit_drag_cancel();
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(env.vm.previous_edit_values(), None);
+}

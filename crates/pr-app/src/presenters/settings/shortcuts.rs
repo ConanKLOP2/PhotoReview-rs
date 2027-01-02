@@ -45,6 +45,15 @@ pub enum FixedFeature {
     VideoForward,
     VideoMute,
     BeforeAfter,
+    SpotTool,
+    ValueStep,
+    ValueChoice,
+    PickFilter,
+    Crop,
+    ZoomToggle,
+    MaskOverlay,
+    EditRedo,
+    PlayPause,
 }
 
 fn fixed_feature_of(key: KeyId) -> Option<FixedFeature> {
@@ -80,6 +89,15 @@ fn fixed_feature_of(key: KeyId) -> Option<FixedFeature> {
         KeyId::OEM_PERIOD => F::VideoForward,
         KeyId::OEM2 => F::VideoMute,
         KeyId::OEM5 | KeyId::OEM102 => F::BeforeAfter,
+        KeyId::Q => F::SpotTool,
+        KeyId::OEM_OPEN_BRACKETS | KeyId::OEM_CLOSE_BRACKETS => F::ValueStep,
+        KeyId::UP | KeyId::DOWN => F::ValueChoice,
+        KeyId::L => F::PickFilter,
+        KeyId::R => F::Crop,
+        KeyId::Z => F::ZoomToggle,
+        KeyId::O => F::MaskOverlay,
+        KeyId::Y => F::EditRedo,
+        KeyId::SPACE => F::PlayPause,
         _ => return None,
     })
 }

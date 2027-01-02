@@ -335,6 +335,8 @@ pub(super) struct Session {
     auto: Option<AutoJob>,
     /// The guided upright tool and its lines.
     pub(super) guides: Guides,
+    /// What "Apply previous" held when the photo was changed first in this session.
+    recent_base: Option<RecentBase>,
     /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
     frame: Cell<Option<(CropRect, (i32, i32))>>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
@@ -408,18 +410,50 @@ struct RecentEdits {
     photos: Vec<(String, PresetValues)>,
 }
 
+/// The values a photo had before its session changed them, and the list as it was then.
+#[derive(Debug)]
+struct RecentBase {
+    epoch: i64,
+    values: PresetValues,
+    photos: Vec<(String, PresetValues)>,
+}
+
 impl RecentEdits {
     /// The recipe of `photo` went from `before` to `after`. A change of nothing a preset carries (a crop) is not kept.
-    fn note(&mut self, epoch: i64, photo: &str, before: &EditRecipe, after: &EditRecipe) {
+    /// A change taken back (undo, Esc) puts the list back as `base` holds it; values that change nothing are not
+    /// offered, or "Apply previous" would clear the photo they are given to.
+    fn note(
+        &mut self,
+        epoch: i64,
+        photo: &str,
+        base: &mut Option<RecentBase>,
+        before: &EditRecipe,
+        after: &EditRecipe,
+    ) {
         if self.epoch != epoch {
             self.epoch = epoch;
             self.photos.clear();
         }
         let values = PresetValues::of(after);
-        if values == PresetValues::of(before) {
+        let old = PresetValues::of(before);
+        if values == old {
+            return;
+        }
+        if base.as_ref().is_none_or(|base| base.epoch != epoch) {
+            *base = Some(RecentBase {
+                epoch,
+                values: old,
+                photos: self.photos.clone(),
+            });
+        }
+        if let Some(base) = base.as_ref().filter(|base| base.values == values) {
+            self.photos.clone_from(&base.photos);
             return;
         }
         self.photos.retain(|(other, _)| !eq_ignore_case(other, photo));
+        if values == PresetValues::of(&EditRecipe::default()) {
+            return;
+        }
         self.photos.insert(0, (photo.to_owned(), values));
         self.photos.truncate(2);
     }
@@ -2744,9 +2778,13 @@ impl MainViewModel {
         {
             session.blemishes = Blemishes::default();
         }
-        self.edit
-            .recent
-            .note(self.folder_load_epoch, &session.photo, &handle.recipe, &recipe);
+        self.edit.recent.note(
+            self.folder_load_epoch,
+            &session.photo,
+            &mut session.recent_base,
+            &handle.recipe,
+            &recipe,
+        );
         handle.recipe = recipe.clone();
         session.dirty = true;
         let dragging = session.drag.is_some();
@@ -2847,6 +2885,7 @@ impl MainViewModel {
             picking: None,
             auto: None,
             guides: Guides::default(),
+            recent_base: None,
             frame: Cell::new(None),
             gesture: open_id,
             area_gesture: open_id,
@@ -3587,6 +3626,8 @@ impl MainViewModel {
         session.stop_timer();
         session.dirty = false;
         session.handle = None;
+        // The recipe read anew is the one to compare with.
+        session.recent_base = None;
         // It started from the values that are gone.
         session.drag = None;
         session.keep_status = true;
