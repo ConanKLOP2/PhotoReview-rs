@@ -9,6 +9,7 @@ use pr_core::abstractions::UiAction;
 use super::app_backup::{AppBackupEvent, AppBackupState};
 use super::follow::{FollowEvent, FollowState};
 use super::import::{ImportEvent, ImportState};
+use super::kept_view::KeptViewState;
 use super::people::{PeopleEvent, PeopleState};
 use super::photo_book::{PhotoBookEvent, PhotoBookState};
 use super::places::{PlacesEvent, PlacesState};
@@ -49,6 +50,7 @@ pub(super) struct Features {
     pub(super) people: PeopleState,
     pub(super) video: VideoState,
     pub(super) recent: RecentState,
+    pub(super) kept_view: KeptViewState,
     close_waiters: CloseWaiters,
 }
 

@@ -479,6 +479,27 @@ impl MainViewModel {
         });
     }
 
+    /// Rust-only: like [`Self::sort_opened_list`] for the view kept across folders. True when values must be read
+    /// first.
+    pub(super) fn queue_kept_view(&mut self, filter: Filter, sort: Option<SortSpec>) -> bool {
+        if self.library.index.is_none() || self.library.view.is_some() || (filter.is_empty() && sort.is_none()) {
+            return false;
+        }
+        let request = ViewRequest {
+            filter,
+            sort,
+            collection: None,
+            previous: None,
+            search: None,
+            applied: false,
+            restore: None,
+            keep_status: false,
+        };
+        let needs = request.needs();
+        self.library.view = Some(request);
+        needs.exif || needs.xmp
+    }
+
     /// The saved filter the view shows, or waits to show.
     pub fn library_search(&self) -> Option<&str> {
         self.active_search().map(|search| search.name.as_str())
@@ -638,6 +659,7 @@ impl MainViewModel {
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             folder_epoch: self.folder_load_epoch,
             collection_active: self.library_collection().is_some() || self.library_search().is_some(),
+            keep: self.keep_view_switch(),
         })
     }
 
@@ -662,8 +684,12 @@ impl MainViewModel {
                     sort.descending = !sort.descending;
                 }
             }
-            LibraryAction::Clear => return self.clear_library_view(),
+            LibraryAction::Clear => {
+                self.remember_view(&Filter::default(), None);
+                return self.clear_library_view();
+            }
             LibraryAction::FindName => return self.find_by_name(),
+            LibraryAction::KeepView => return self.toggle_keep_view(),
             LibraryAction::Read => {
                 let needs = Needs {
                     exif: true,
@@ -680,6 +706,7 @@ impl MainViewModel {
                 return result;
             }
         }
+        self.remember_view(&filter, sort);
         self.apply_library_view(filter, sort)
     }
 

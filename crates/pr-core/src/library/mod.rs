@@ -9,6 +9,7 @@ pub mod assistant_log;
 pub mod collections;
 pub mod index;
 pub mod json_store;
+pub mod kept_view;
 pub mod meta;
 pub mod query;
 pub mod recent_folders;

@@ -23,6 +23,7 @@ use pr_core::edit::preset::PresetStore;
 use pr_core::edit::store::EditStore;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::LibraryStore;
+use pr_core::library::kept_view::KeptViewStore;
 use pr_core::library::recent_folders::RecentFoldersStore;
 use pr_core::library::searches::SearchStore;
 use pr_imaging::cache_key::ImageCacheKey;
@@ -420,6 +421,11 @@ pub fn create_main_view_model(
     view_model.set_collection_store(Arc::new(CollectionStore::new(
         services.file_system(),
         services.paths().collections_file(),
+    )));
+    // Rust-only: "Keep sort and filter for every folder".
+    view_model.set_kept_view_store(Arc::new(KeptViewStore::new(
+        services.file_system(),
+        services.paths().kept_view_file(),
     )));
     // Rust-only: "Recent folders". One small read, and only when the file is there.
     view_model.set_recent_store(Arc::new(RecentFoldersStore::new(

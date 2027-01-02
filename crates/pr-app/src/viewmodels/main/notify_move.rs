@@ -426,6 +426,7 @@ impl MainViewModel {
                 self.current_session = Some(session); // loaded once by FolderLoadCoordinator (APP-02)
                 self.on_folder_shown(&folder);
                 self.note_recent_folder(&folder);
+                self.apply_kept_view();
                 if !self.skipped_entries.is_empty() {
                     result.merge(self.set_skipped_entries(Vec::new())); // a new load; OnFilesSkipped follows if needed
                 }
@@ -446,6 +447,7 @@ impl MainViewModel {
                     .take_notice()
                     .map_or_else(EventStatus::default, EventStatus::info);
                 result.merge(self.present_request(PresentRequest::new(index)));
+                result.merge(self.announce_kept_view());
             }
             SinkAction::Empty { folder, session } => {
                 let text = self.with_ctx(status::no_supported_images);

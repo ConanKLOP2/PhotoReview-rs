@@ -42,6 +42,8 @@ pub struct LibraryMenuState {
     pub folder_epoch: i64,
     /// Only the photos of a collection are asked for (L8): "Clear" takes that back too.
     pub collection_active: bool,
+    /// The switch "keep for every folder"; `None`: no entry.
+    pub keep: Option<bool>,
 }
 
 /// One value of one facet.
@@ -104,6 +106,8 @@ pub enum LibraryAction {
     Read,
     /// Ask for parts of file names.
     FindName,
+    /// Keep the sort and filter for every folder, or not.
+    KeepView,
 }
 
 /// The entries to append to the right-click menu, and what each command id of them does.
@@ -394,6 +398,12 @@ pub fn entries(state: &LibraryMenuState) -> LibraryMenu {
     children.push(build.separator());
     let sort = sort_menu(&mut build, state);
     children.push(sort);
+    if let Some(on) = state.keep {
+        let text = find_texts::keep_view(&state.language);
+        let mut keep = build.command("KeepView", MenuItemKind::Toggle, text, LibraryAction::KeepView);
+        keep.is_checked = on;
+        children.push(keep);
+    }
 
     let mut menu = build.submenu("", FeatureText::LibraryMenu, children);
     menu.id = SUBMENU_ID.to_owned();

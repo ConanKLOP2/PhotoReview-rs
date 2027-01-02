@@ -58,6 +58,7 @@ mod export;
 mod features;
 mod follow;
 mod import;
+mod kept_view;
 mod keywords;
 mod library;
 mod library_roots;

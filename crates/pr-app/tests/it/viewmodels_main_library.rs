@@ -22,6 +22,7 @@ use pr_app::viewmodels::main::{ChangeSet, WorkspaceStore};
 use pr_core::abstractions::FileStat;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
+use pr_core::library::kept_view::KeptViewStore;
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
 use pr_core::library::view::{FacetCounts, Filter, SortKey, SortSpec};
 use pr_core::metadata::{Label, LabelNames, Rating, Replaced, XmpChange};
@@ -1459,4 +1460,27 @@ fn find_by_name_filters_and_the_title_says_so_until_cleared() {
     choose(&mut rig, "Library.Clear");
     assert_eq!(rig.listed().len(), 4);
     assert!(!rig.env.vm.folder_title().contains("shown"), "{plain}");
+}
+
+#[test]
+fn a_kept_sort_is_asked_for_again_in_the_next_folder_only_while_the_switch_is_on() {
+    let mut rig = Rig::new();
+    let file = rig.env.root.join("data").join("kept-view.json");
+    let store = Arc::new(KeptViewStore::new(Arc::new(PhysicalFileSystem), file));
+    rig.env.vm.set_kept_view_store(Arc::clone(&store));
+    let (other, _) = rig.env.images("other", &["1.jpg", "2.jpg"]);
+
+    choose(&mut rig, "Library.Sort.Name");
+    choose(&mut rig, "Library.Sort.Descending");
+    rig.env.open(&other);
+    assert_eq!(rig.listed(), ["1.jpg", "2.jpg"], "off by default");
+
+    rig.env.open(&rig.folder.clone());
+    choose(&mut rig, "Library.KeepView");
+    choose(&mut rig, "Library.Sort.Name");
+    choose(&mut rig, "Library.Sort.Descending");
+    rig.env.open(&other);
+
+    assert_eq!(rig.listed(), ["2.jpg", "1.jpg"]);
+    assert!(store.load().expect("load").on);
 }
