@@ -433,16 +433,29 @@ pub fn failure_text(language_code: &str, failure: &AiFailure) -> Option<String> 
             "The model file was damaged and has been removed",
             "Tệp mô hình bị hỏng nên đã xoá",
         ),
-        AiFailure::Model(AiError::Failed(detail)) => {
-            let failed = pick(language_code, "The model failed", "Mô hình báo lỗi");
-            return Some(format!("{failed}: {detail}"));
-        }
-        AiFailure::Model(AiError::Storage(detail)) => {
-            let failed = pick(language_code, "The result could not be saved", "Không lưu được kết quả");
-            return Some(format!("{failed}: {detail}"));
-        }
+        // The technical detail is for the log only, see `log_detail`.
+        AiFailure::Model(AiError::Failed(_)) => (
+            "The model failed. Try again; if it fails again, remove and install the model (details are in the log)",
+            "Mô hình báo lỗi. Hãy thử lại; nếu vẫn lỗi, xoá rồi cài lại mô hình (chi tiết trong nhật ký)",
+        ),
+        AiFailure::Model(AiError::Storage(_)) => (
+            "The result could not be saved. Check the free disk space and that the app folder can be written",
+            "Không lưu được kết quả. Hãy kiểm tra dung lượng đĩa và quyền ghi vào thư mục của ứng dụng",
+        ),
     };
     Some(pick(language_code, english, vietnamese))
+}
+
+/// What the log keeps of a failure whose screen text has no detail; paths in it are left out. `None`: nothing to keep.
+pub fn log_detail(failure: &AiFailure) -> Option<String> {
+    let AiFailure::Model(AiError::Failed(detail) | AiError::Storage(detail)) = failure else {
+        return None;
+    };
+    let words: Vec<&str> = detail
+        .split_whitespace()
+        .map(|word| if word.contains(['\\', '/']) { "<path>" } else { word })
+        .collect();
+    Some(words.join(" "))
 }
 
 /// `None` for a canceled download or copy.
@@ -455,21 +468,42 @@ pub fn model_error_text(language_code: &str, error: &ModelError) -> Option<Strin
             "Chưa có bản tải về: hãy tự chọn tệp",
         ),
         ModelError::NoConsent => ("The download was not agreed to", "Chưa đồng ý tải xuống"),
-        ModelError::RefusedAddress | ModelError::TooManyRedirects => {
-            ("The download address was refused", "Địa chỉ tải bị từ chối")
-        }
+        ModelError::RefusedAddress | ModelError::TooManyRedirects => (
+            "The download address was refused: download the file yourself, then choose it",
+            "Địa chỉ tải bị từ chối: hãy tự tải tệp rồi chọn tệp đó",
+        ),
         ModelError::Status(_) | ModelError::Http(_) | ModelError::Incomplete { .. } => {
             ("The download failed: try again", "Tải xuống thất bại: hãy thử lại")
         }
-        ModelError::DiskFull { .. } => ("Not enough disk space", "Không đủ dung lượng đĩa"),
+        ModelError::DiskFull { needed, available } => {
+            let full = noise_disk_full(language_code, *needed, *available);
+            let next = pick(
+                language_code,
+                "free some space and try again",
+                "hãy giải phóng dung lượng rồi thử lại",
+            );
+            return Some(format!("{full}; {next}"));
+        }
         ModelError::TooLarge | ModelError::Damaged => {
             ("This is not the file of the model", "Đây không phải tệp của mô hình")
         }
         ModelError::NotInstalled => ("The model is not installed", "Chưa cài mô hình"),
         ModelError::NotPlain(_) | ModelError::Io(_) => (
-            "The model file cannot be written or read",
-            "Không ghi hoặc đọc được tệp mô hình",
+            "The model file cannot be written or read: check the model folder and antivirus, then try again",
+            "Không ghi hoặc đọc được tệp mô hình: kiểm tra thư mục mô hình và phần mềm diệt virus rồi thử lại",
         ),
     };
     Some(pick(language_code, english, vietnamese))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_model_keeps_its_detail_for_the_log_only() {
+        let failure = AiFailure::Model(AiError::Failed(r"no input C:\x\m.onnx 1x3".to_owned()));
+        assert!(!failure_text("vi", &failure).expect("said").contains("onnx"));
+        assert_eq!(log_detail(&failure).as_deref(), Some("no input <path> 1x3"));
+    }
 }
