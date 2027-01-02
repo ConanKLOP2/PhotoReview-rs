@@ -103,6 +103,8 @@ pub enum EditAction {
     Paste,
     /// Only the lens corrections of the copied photo.
     PasteLens,
+    /// Only the crop and straighten angle of the copied photo.
+    PasteGeometry,
     SavePreset,
     /// The values as the menu showed them.
     ApplyPreset(PresetValues),
@@ -172,6 +174,19 @@ fn paste_lens(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemMode
             EditAction::PasteLens,
         )
     })
+}
+
+/// "Paste crop and straighten", enabled as paste is.
+fn paste_geometry(menu: &mut EditMenu, state: &EditMenuState) -> MenuItemModel {
+    let text = develop_texts::paste_geometry(&state.language);
+    command(
+        menu,
+        "PasteGeometry",
+        MenuItemKind::Command,
+        text,
+        state.can_paste,
+        EditAction::PasteGeometry,
+    )
 }
 
 /// The presets, at most [`MAX_VALUES`] of them; `None` without one.
@@ -512,6 +527,7 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
             EditAction::Paste,
         ));
         children.extend(paste_lens(&mut menu, state));
+        children.push(paste_geometry(&mut menu, state));
         if state.presets_enabled {
             children.push(command(
                 &mut menu,
@@ -544,6 +560,7 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
             EditAction::Paste,
         ));
         children.extend(paste_lens(&mut menu, state));
+        children.push(paste_geometry(&mut menu, state));
         if state.presets_enabled {
             children.extend(apply_menu(&mut menu, state));
         }

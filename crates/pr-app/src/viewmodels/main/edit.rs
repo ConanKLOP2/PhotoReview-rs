@@ -684,6 +684,7 @@ impl MainViewModel {
             action,
             EditAction::Paste
                 | EditAction::PasteLens
+                | EditAction::PasteGeometry
                 | EditAction::ApplyPreset(_)
                 | EditAction::Auto
                 | EditAction::Turn(_)
@@ -735,6 +736,15 @@ impl MainViewModel {
                 }
                 result
             }
+            EditAction::PasteGeometry => {
+                let Some(geometry) = self.edit.clipboard.geometry() else {
+                    return ChangeSet::default();
+                };
+                // An open crop frame is closed first: its Esc would put the old crop back.
+                let mut result = self.close_crop();
+                result.merge(self.change_edit(Gesture::Step, move |_, recipe| geometry.apply_to(&recipe)));
+                result
+            }
             EditAction::ApplyPreset(values) => {
                 let values = values.clone();
                 self.change_edit(Gesture::Step, move |_, recipe| values.apply_to(&recipe))
@@ -758,6 +768,11 @@ impl MainViewModel {
     pub(super) fn copied_values(&self) -> Option<PresetValues> {
         let pasted = self.edit.clipboard.paste(&EditRecipe::default())?;
         Some(PresetValues::of(&pasted))
+    }
+
+    /// What "Paste crop and straighten" would give now; `None` when nothing was copied.
+    pub(super) fn copied_geometry(&self) -> Option<CopiedGeometry> {
+        self.edit.clipboard.geometry()
     }
 
     /// What "Paste lens correction" would give now; `None` when nothing was copied.

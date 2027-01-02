@@ -143,7 +143,11 @@ impl MainViewModel {
             PhotoCommand::Collection { name } => return Some(self.add_selection_to_collection(name)),
             PhotoCommand::Export => return Some(self.export_selection()),
             PhotoCommand::Edit(
-                edit @ (EditAction::Auto | EditAction::Paste | EditAction::PasteLens | EditAction::ApplyPreset(_)),
+                edit @ (EditAction::Auto
+                | EditAction::Paste
+                | EditAction::PasteLens
+                | EditAction::PasteGeometry
+                | EditAction::ApplyPreset(_)),
             ) => {
                 return Some(self.edit_selection(&edit));
             }
