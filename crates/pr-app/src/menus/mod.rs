@@ -4,6 +4,7 @@ pub mod builder;
 pub mod collections;
 pub mod edit;
 pub mod export;
+pub mod keywords;
 pub mod library;
 pub mod model;
 pub mod rating;

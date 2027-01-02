@@ -2359,6 +2359,11 @@ impl MetadataCoordinator {
         })
     }
 
+    /// The sidecar of `photo` was read: an empty [`Self::value`] then means that it holds nothing.
+    pub fn is_read(&self, photo: &str) -> bool {
+        self.saved.get(&metadata_key(photo)).is_some_and(|known| known.read)
+    }
+
     /// The values to show for `photo`: the saved ones, under what the keys asked for since.
     pub fn value(&self, photo: &str) -> XmpMetadata {
         let key = metadata_key(photo);

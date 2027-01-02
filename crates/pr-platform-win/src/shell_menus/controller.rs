@@ -15,10 +15,12 @@ use pr_app::menus::builder::{self, MenuBuildError};
 use pr_app::menus::collections::{self, CollectionAction, CollectionMenu, CollectionMenuState};
 use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState};
 use pr_app::menus::export::{self, ExportMenuAction, ExportMenuState};
+use pr_app::menus::keywords::{self, KeywordMenu, KeywordMenuState};
 use pr_app::menus::library::{self, LibraryAction, LibraryMenu, LibraryMenuState};
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
 use pr_app::menus::recent::{self, RecentAction, RecentMenu, RecentMenuState};
 use pr_app::menus::{rating, workspace, zoom_rules};
+use pr_app::viewmodels::main::KeywordTarget;
 use pr_core::abstractions::Log;
 use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
@@ -124,6 +126,14 @@ pub trait ContextMenuActions {
     fn apply_library_action(&self, _folder_epoch: i64, _action: &LibraryAction) -> ActionResult {
         Ok(())
     }
+    /// Rust-only: `MainViewModel::keyword_menu_state`; `None` adds nothing to the rating submenu.
+    fn keyword_menu(&self) -> Option<KeywordMenuState> {
+        None
+    }
+    /// Rust-only: `MainViewModel::set_keyword` for the photo the menu was opened on.
+    fn set_keyword(&self, _target: &KeywordTarget, _word: &str, _on: bool) -> ActionResult {
+        Ok(())
+    }
     /// Rust-only: `MainViewModel::recent_menu_state`; `None` adds nothing to the menu.
     fn recent_menu(&self) -> Option<RecentMenuState> {
         None
@@ -216,6 +226,8 @@ pub struct ContextMenuController {
     edit_target: RefCell<Option<(String, i64, EditMenu)>>,
     /// The preset names of the "Export" submenu of the last built model, in the order of its entries.
     export_presets: RefCell<Vec<String>>,
+    /// The "Keywords" submenu of the last built model.
+    keyword_target: RefCell<Option<KeywordMenu>>,
     /// The "Recent folders" submenu of the last built model.
     recent_target: RefCell<Option<RecentMenu>>,
 }
@@ -238,6 +250,7 @@ impl ContextMenuController {
             collection_target: RefCell::new(None),
             edit_target: RefCell::new(None),
             export_presets: RefCell::new(Vec::new()),
+            keyword_target: RefCell::new(None),
             recent_target: RefCell::new(None),
         }
     }
@@ -285,15 +298,21 @@ impl ContextMenuController {
             *self.collection_target.borrow_mut() = None;
             *self.edit_target.borrow_mut() = None;
             self.export_presets.borrow_mut().clear();
+            *self.keyword_target.borrow_mut() = None;
             *self.recent_target.borrow_mut() = None;
             return Ok(items);
         }
         let rating_menu = self.actions.rating_menu();
+        *self.keyword_target.borrow_mut() = None;
         if let Some((values, language, _)) = &rating_menu {
             let mut entries = rating::entries(values, language, &settings, route);
             if self.actions.has_metadata_template() {
                 rating::add_template_entry(&mut entries, language);
             }
+            *self.keyword_target.borrow_mut() = self
+                .actions
+                .keyword_menu()
+                .map(|state| keywords::add_to(&mut entries, &state));
             items.extend(entries);
         }
         *self.rating_target.borrow_mut() = rating_menu.map(|(_, _, photo)| photo);
@@ -415,6 +434,13 @@ impl ContextMenuController {
             .and_then(|(photo, epoch, menu)| menu.action(id).map(|action| (photo.clone(), *epoch, action.clone())));
         if let Some((photo, epoch, action)) = edit {
             return self.run(|| actions.apply_edit_action(&photo, epoch, &action));
+        }
+        let keyword = self.keyword_target.borrow().as_ref().and_then(|menu| {
+            menu.action(id)
+                .map(|(word, on)| (menu.target.clone(), word.to_owned(), on))
+        });
+        if let Some((target, word, on)) = keyword {
+            return self.run(|| actions.set_keyword(&target, &word, on));
         }
         let recent = self
             .recent_target

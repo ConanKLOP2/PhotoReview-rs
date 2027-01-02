@@ -6,6 +6,7 @@ use pr_core::text::eq_ignore_case;
 
 use super::state::{ChangeSet, MainViewModel};
 use crate::localization::keyword_texts;
+use crate::menus::keywords::{KeywordMenuState, MAX_SUGGESTIONS};
 
 /// The photos a keyword is added to or removed from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +120,35 @@ impl MainViewModel {
             }
         }
         self.apply_metadata(XmpChange::Keywords(KeywordEdit::adding(words)), false)
+    }
+
+    /// What the "Keywords" submenu of the right-click menu shows; `None` with rating off, without a photo or with a
+    /// selection. Reads no file: a word is listed only as far as it was read.
+    pub fn keyword_menu_state(&self) -> Option<KeywordMenuState> {
+        if !self.rating_enabled() || self.selected_count() > 0 {
+            return None;
+        }
+        let target = self.keyword_target()?;
+        let photo = target.photos.first()?;
+        let mut current: Vec<String> = self.metadata_value(photo).keywords.to_vec();
+        if current.is_empty()
+            && let Some(indexed) = self.indexed_keywords(photo)
+        {
+            current = indexed.to_vec();
+        }
+        let read = !current.is_empty()
+            || self.metadata.as_ref().is_some_and(|metadata| metadata.is_read(photo))
+            || self.indexed_keywords(photo).is_some();
+        let mut used = self.folder_keywords();
+        used.retain(|(word, _)| !current.iter().any(|own| eq_ignore_case(own, word)));
+        // The most used first; equal counts stay in natural order.
+        used.sort_by(|a, b| b.1.cmp(&a.1));
+        Some(KeywordMenuState {
+            language: self.language_code(),
+            current: read.then_some(current),
+            suggestions: used.into_iter().take(MAX_SUGGESTIONS).map(|(word, _)| word).collect(),
+            target,
+        })
     }
 
     /// A click in the panel. Does nothing when the photos on screen are not `target` any more.
