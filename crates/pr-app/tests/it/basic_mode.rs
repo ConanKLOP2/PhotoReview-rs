@@ -197,7 +197,7 @@ impl WorkspaceStore for Store {
     }
 }
 
-struct Edits;
+pub(crate) struct Edits;
 
 impl EditSource for Edits {
     fn lookup(&self, _photo: &str) -> EditAnswer {
