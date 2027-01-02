@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use pr_core::settings::shortcuts::canonicalize;
+use pr_core::settings::shortcuts::{ReviewAction, ShortcutMappings, canonicalize};
 
 use super::load::SettingsPresenter;
 use crate::input::key_id::KeyId;
 use crate::presenters::settings_field_map::FieldContext;
-use crate::services::shortcut_key_name::is_reserved;
+use crate::services::shortcut_key_name::{is_reserved, try_parse};
 
 /// The eight zoom shortcuts in display order: label key, `ShortcutMappings` property name.
 const ZOOM_LINES: [(&str, &str); 8] = [
@@ -21,6 +21,98 @@ const ZOOM_LINES: [(&str, &str); 8] = [
     ("settings.shortcut.fitWidth2", "FitWidth2"),
     ("settings.shortcut.fitHeight", "FitHeight"),
 ];
+
+/// Rust-only: a feature on a fixed key that the router gives up when the user binds that key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixedFeature {
+    Rating,
+    QuickCollection,
+    Grid,
+    Loupe,
+    Develop,
+    Survey,
+    SurveyMark,
+    SurveyDrop,
+    SelectAll,
+    PasteSelection,
+    TopBar,
+    FilmStrip,
+    LeftPanel,
+    RightPanel,
+    KeyList,
+    SecondScreen,
+    VideoBack,
+    VideoForward,
+    VideoMute,
+    BeforeAfter,
+}
+
+fn fixed_feature_of(key: KeyId) -> Option<FixedFeature> {
+    use FixedFeature as F;
+    Some(match key {
+        KeyId::P | KeyId::X | KeyId::U => F::Rating,
+        KeyId::D0
+        | KeyId::D1
+        | KeyId::D2
+        | KeyId::D3
+        | KeyId::D4
+        | KeyId::D5
+        | KeyId::D6
+        | KeyId::D7
+        | KeyId::D8
+        | KeyId::D9 => F::Rating,
+        KeyId::B => F::QuickCollection,
+        KeyId::G => F::Grid,
+        KeyId::E => F::Loupe,
+        KeyId::D => F::Develop,
+        KeyId::N => F::Survey,
+        KeyId::S => F::SurveyMark,
+        KeyId::BACK => F::SurveyDrop,
+        KeyId::A => F::SelectAll,
+        KeyId::V => F::PasteSelection,
+        KeyId::F5 => F::TopBar,
+        KeyId::F6 => F::FilmStrip,
+        KeyId::F7 => F::LeftPanel,
+        KeyId::F8 => F::RightPanel,
+        KeyId::F1 => F::KeyList,
+        KeyId::F12 => F::SecondScreen,
+        KeyId::OEM_COMMA => F::VideoBack,
+        KeyId::OEM_PERIOD => F::VideoForward,
+        KeyId::OEM2 => F::VideoMute,
+        KeyId::OEM5 | KeyId::OEM102 => F::BeforeAfter,
+        _ => return None,
+    })
+}
+
+/// Rust-only: the keys the user bound (a binding or an action that no longer has its default key) that turn a built-in
+/// feature off, as `(canonical key name, feature)`, each key once. The defaults give nothing.
+pub fn shadowed_keys(shortcuts: &ShortcutMappings, actions: &[ReviewAction]) -> Vec<(String, FixedFeature)> {
+    let defaults = ShortcutMappings::default();
+    let default_actions = ReviewAction::defaults(&|_| String::new(), "");
+    let bindings = ShortcutMappings::PROPERTY_NAMES
+        .iter()
+        // A legacy alias no command reads.
+        .filter(|property| **property != "MoveToFolder2")
+        .filter_map(|property| Some((shortcuts.get(property)?, defaults.get(property))));
+    let actions = actions.iter().enumerate().map(|(index, action)| {
+        let default = default_actions.get(index).map(|default| default.shortcut.as_str());
+        (action.shortcut.as_str(), default)
+    });
+    let mut found: Vec<(String, FixedFeature)> = Vec::new();
+    for (bound, default) in bindings.chain(actions) {
+        let name = canonicalize(Some(bound));
+        if name.is_empty() || name == canonicalize(default) {
+            continue;
+        }
+        let Some(feature) = try_parse(Some(&name)).and_then(fixed_feature_of) else {
+            continue;
+        };
+        if !found.iter().any(|(other, _)| *other == name) {
+            found.push((name, feature));
+        }
+    }
+    found
+}
 
 impl SettingsPresenter {
     /// C# static `ZoomShortcutSummary(shortcutTexts)`: the zoom card's read-only list of the eight zoom shortcuts as typed. Eight

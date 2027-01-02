@@ -183,6 +183,8 @@ pub(super) struct AssistantState {
     /// The open panel was on screen at the last ask.
     shown: bool,
     changing: bool,
+    /// The running change came from the Tools menu: its end is said on the status line.
+    announce_off: bool,
     /// Counts the loads and changes started.
     request: u64,
     problem: Option<String>,
@@ -287,6 +289,14 @@ impl MainViewModel {
             AssistantEvent::Cleared { cleared, entries } => return self.assistant_cleared(cleared, entries),
             AssistantEvent::Changed(result) => {
                 self.assistant.changing = false;
+                let mut said = ChangeSet::default();
+                if std::mem::take(&mut self.assistant.announce_off) {
+                    let code = self.assistant_language();
+                    said = match &result {
+                        Ok(_) => self.set_status_text(&assistant_texts::now_off(&code)),
+                        Err(detail) => self.set_failure_status(&assistant_texts::not_saved(&code, detail)),
+                    };
+                }
                 match result {
                     Ok(AssistantSaved::Saved(file)) => self.assistant.file = Some(file),
                     Ok(AssistantSaved::Outdated(file)) => {
@@ -301,9 +311,33 @@ impl MainViewModel {
                         self.load_assistant();
                     }
                 }
+                said.merge(self.note_panel_data(PanelKind::Assistant));
+                return said;
             }
         }
         self.note_panel_data(PanelKind::Assistant)
+    }
+
+    /// The language of the Tools menu entry that switches assistant access off, in every layout and in Basic mode;
+    /// `None` without the store or while the file, as last read, allows nothing. Not read yet: offered, as the access
+    /// may be on.
+    pub fn assistant_off_switch(&self) -> Option<String> {
+        self.assistant.deps.as_ref()?;
+        let may_be_on = self
+            .assistant
+            .file
+            .as_ref()
+            .is_none_or(|file| file.is_writable() && file.settings.enabled);
+        (may_be_on && !self.assistant.changing).then(|| self.assistant_language())
+    }
+
+    /// Switches assistant access off. Nothing is asked: switching off gives an app less.
+    pub fn turn_assistant_off(&mut self) -> ChangeSet {
+        if self.is_closed || self.assistant.changing || self.assistant.deps.is_none() {
+            return ChangeSet::default();
+        }
+        self.assistant.announce_off = true;
+        self.change_assistant(AssistantChange::Enabled(false), None)
     }
 
     /// A click of the panel.

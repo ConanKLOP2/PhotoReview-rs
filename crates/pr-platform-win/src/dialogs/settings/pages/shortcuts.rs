@@ -450,11 +450,16 @@ impl ShortcutsSettingsPage {
             .map(|(property, cell)| (property.clone(), context.text(cell.box_id)))
             .collect();
         let actions_json = context.actions_json();
-        let message = context
-            .presenter()
-            .borrow_mut()
-            .duplicate_shortcut_warning(&texts, &actions_json)
-            .unwrap_or_default();
+        let localizer = Localizer::current();
+        // Without a clash the line holds the note about keys that turn a built-in feature off.
+        let presenter = context.presenter();
+        let message = {
+            let mut presenter = presenter.borrow_mut();
+            presenter
+                .duplicate_shortcut_warning(&texts, &actions_json)
+                .or_else(|| presenter.shadowed_key_note(&texts, &actions_json, localizer.code()))
+                .unwrap_or_default()
+        };
         // The line only wraps at spaces and has a fixed room: long names and long lists are cut.
         let message = compact_warning(&message);
         if message != self.warning_text {

@@ -1444,3 +1444,28 @@ fn a_move_in_the_classic_quick_edit_does_not_offer_the_file_undo_key() {
     assert!(line.contains("Moved a.jpg to "), "{line}");
     assert!(!line.contains("Ctrl+Z"), "{line}");
 }
+
+#[test]
+fn apply_previous_gives_the_values_of_the_other_photo_changed_last() {
+    let (mut env, store, _) = editing_with_presets(|_, _| {});
+    assert_eq!(env.vm.previous_edit_values(), None);
+    env.vm.edit_adjust(1, false);
+    // Only this photo has been changed.
+    assert_eq!(env.vm.previous_edit_values(), None);
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(env.vm.previous_edit_values(), Some(values(10, 0)));
+
+    choose(&mut env, &EditAction::ApplyPreset(values(10, 0)));
+    settle(&mut env);
+
+    // "b.jpg" is the newest now, and it is the photo on screen: the one before it is offered.
+    assert_eq!(env.vm.previous_edit_values(), Some(values(10, 0)));
+    assert_eq!(
+        lock(&store.recipes).get("b.jpg").cloned(),
+        Some(EditRecipe {
+            exposure: 10,
+            ..EditRecipe::default()
+        })
+    );
+}

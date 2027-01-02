@@ -7,7 +7,7 @@ use pr_core::settings::app_settings::AppSettings;
 
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
-use crate::input::shortcut_router::{RouteState, ShortcutRouter};
+use crate::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
 use crate::localization::cull_texts;
 use crate::menus::builder::separator;
 use crate::menus::model::{MenuItemKind, MenuItemModel};
@@ -22,6 +22,9 @@ const COMPARE_ID: &str = "ViewMenu.Compare";
 const FULLSCREEN_ID: &str = "ViewMenu.Fullscreen";
 const INFO_ID: &str = "ViewMenu.Info";
 const KEEP_ZOOM_ID: &str = "ViewMenu.KeepZoom";
+// It marks the photo of the menu, so it has the file prefix: another photo on screen drops it.
+const SURVEY_MARK_ID: &str = "FileMenu.SurveyMark";
+const SURVEY_ID: &str = "ViewMenu.Survey";
 /// Id of the entry that lists the keys.
 pub const SHORTCUTS_ID: &str = "Keys.Help";
 
@@ -46,6 +49,8 @@ pub fn command_of(id: &str) -> Option<ReviewCommand> {
         FULLSCREEN_ID => ReviewCommand::FULLSCREEN,
         INFO_ID => ReviewCommand::TOGGLE_INFO_OVERLAY,
         KEEP_ZOOM_ID => ReviewCommand::TOGGLE_KEEP_ZOOM,
+        SURVEY_MARK_ID => ReviewCommand::MARK_FOR_SURVEY,
+        SURVEY_ID => ReviewCommand::TOGGLE_SURVEY,
         SHORTCUTS_ID => ReviewCommand::SHORTCUT_HELP,
         _ => return None,
     })
@@ -128,8 +133,25 @@ pub fn entries(state: &CommandMenuState, settings: &AppSettings, route: RouteSta
         state.compare,
     );
     compare.is_enabled = state.has_photo;
+    let survey_open = route.survey == SurveyKeys::Open;
+    let mut mark = entry(
+        SURVEY_MARK_ID.to_owned(),
+        MenuItemKind::Command,
+        cull_texts::survey_mark(code),
+        key("S", ReviewCommand::MARK_FOR_SURVEY),
+    );
+    mark.is_enabled = state.has_photo && !survey_open;
+    let mut survey = toggle(
+        SURVEY_ID,
+        cull_texts::survey(code),
+        key("N", ReviewCommand::TOGGLE_SURVEY),
+        survey_open,
+    );
+    survey.is_enabled = state.has_photo;
     let view = vec![
         compare,
+        mark,
+        survey,
         toggle(
             FULLSCREEN_ID,
             cull_texts::fullscreen(code),

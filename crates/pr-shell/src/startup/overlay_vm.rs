@@ -315,6 +315,19 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
         }
     }
 
+    /// `view_model.borrow().assistant_off_switch()`.
+    fn assistant_off_switch(&self) -> Option<String> {
+        self.view_model.try_borrow().ok()?.assistant_off_switch()
+    }
+
+    /// `window.update_view_model(|vm| vm.turn_assistant_off())`.
+    fn turn_assistant_off(&self) {
+        if let Some(window) = self.window() {
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::turn_assistant_off);
+            self.apply_deferred();
+        }
+    }
+
     /// `window.update_view_model(|vm| vm.remove_duplicates(numbered))`.
     fn remove_duplicates(&self, numbered: bool) {
         if let Some(window) = self.window() {

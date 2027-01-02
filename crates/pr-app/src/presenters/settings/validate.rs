@@ -9,6 +9,8 @@ use pr_core::settings::shortcuts::{ReviewAction, ShortcutMappings, canonicalize}
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use super::load::SettingsPresenter;
+use super::shortcuts::shadowed_keys;
+use crate::localization::cull_texts;
 use crate::localization::language_options::{LanguageOption, to_setting};
 use crate::localization::settings_texts;
 use crate::menus::builder::shortcut_box_label;
@@ -189,6 +191,29 @@ impl SettingsPresenter {
         probe.shortcuts = read_shortcuts(&form);
         probe.actions = self.parsed_actions_for_probe(actions_json);
         self.validate_shortcuts(&probe)
+    }
+
+    /// Rust-only: the note of the Shortcuts page about keys that turn a built-in feature off
+    /// ([`shadowed_keys`]). A note only: it never blocks Save.
+    pub fn shadowed_key_note(
+        &mut self,
+        shortcut_texts: &BTreeMap<String, String>,
+        actions_json: &str,
+        language_code: &str,
+    ) -> Option<String> {
+        let mut form = SettingsFormState::default();
+        for (property, text) in shortcut_texts {
+            form.shortcut_texts.insert(property.clone(), text.clone());
+        }
+        let actions = self.parsed_actions_for_probe(actions_json);
+        let list: Vec<String> = shadowed_keys(&read_shortcuts(&form), &actions)
+            .into_iter()
+            .map(|(key, feature)| {
+                let feature = cull_texts::fixed_feature(language_code, feature);
+                format!("{} ({feature})", shortcut_box_label(&key))
+            })
+            .collect();
+        (!list.is_empty()).then(|| cull_texts::shadowed_keys(language_code, &list.join(", ")))
     }
 
     /// C# private `ParsedActionsForProbe(text)`: the cached list when `text` equals the cached text (compared as a string), else
