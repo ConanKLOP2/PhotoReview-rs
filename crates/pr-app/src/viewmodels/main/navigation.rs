@@ -983,14 +983,22 @@ impl MainViewModel {
                 advance,
                 pressed_at,
             } => {
+                let note = advance.then(|| self.rating_note(&change)).flatten();
                 if !self.submit_metadata(change, pressed_at) || !advance {
                     ChangeSet::default()
-                } else if self.presenter.survey().is_open() {
-                    // Rust-only (C8): the next cell, as for a key that did not wait.
-                    self.survey_step(1)
                 } else {
-                    // Not `next()`: it would queue behind the keys that are still parked.
-                    self.step_core(&Deferred::Next)
+                    self.action_note.1.clear();
+                    let mut result = if self.presenter.survey().is_open() {
+                        // Rust-only (C8): the next cell, as for a key that did not wait.
+                        self.survey_step(1)
+                    } else {
+                        // Not `next()`: it would queue behind the keys that are still parked.
+                        self.step_core(&Deferred::Next)
+                    };
+                    if let Some(note) = note {
+                        result.merge(self.add_action_note(&note));
+                    }
+                    result
                 }
             }
             step => self.step_core(&step),
@@ -1198,7 +1206,8 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         self.clock.next_interaction();
-        let target = step_target(command, self.catalog.current_index(), count);
+        let current = self.catalog.current_index();
+        let target = step_target(command, current, count);
         self.clear_event_status_keep_duplicate_hint();
         if matches!(command, Deferred::StepBy(delta) if delta.unsigned_abs() > 1)
             && self.workspace_keys() == WorkspaceKeys::Grid
@@ -1206,13 +1215,27 @@ impl MainViewModel {
             self.rest_preload_for_row_step();
         }
         // R05: no explicit `notify_navigation_state_changed()` -- the presenter drives it through the bridge.
-        self.present_request(PresentRequest::new(target))
+        let mut result = self.present_request(PresentRequest::new(target));
+        // Rust-only: a step that stayed says that the folder ends here.
+        if target == current {
+            let backwards = match command {
+                Deferred::Previous => Some(true),
+                Deferred::StepBy(delta) if delta.unsigned_abs() == 1 => Some(*delta < 0),
+                Deferred::Next => Some(false),
+                _ => None,
+            };
+            if let Some(backwards) = backwards {
+                result.merge(self.note_folder_end(backwards));
+            }
+        }
+        result
     }
 
     /// Rust-only (C# has none): navigation clears the event status line (C# `_statusText = string.Empty`), but while a duplicate check
     /// is hashing the line is its "Checking for duplicates... press Esc to cancel." hint, the only sign that hashing continues and
     /// that Esc cancels it, so the hint is kept instead of being replaced by the position text.
     fn clear_event_status_keep_duplicate_hint(&mut self) {
+        self.action_note.1.clear();
         // The user's own navigation is what dismisses the "journal not saved" warning.
         self.journal_warning = false;
         self.open_notice = None; // and a forward / refusal message: a load that is still running does not bring it back

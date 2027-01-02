@@ -384,6 +384,7 @@ impl MainViewModel {
             EditAction::PasteLens => self.copied_lens().map(Change::Lens),
             EditAction::Auto => Some(Change::Auto(HashMap::new())),
             EditAction::Toggle
+            | EditAction::BeforeAfter
             | EditAction::Turn(_)
             | EditAction::Copy
             | EditAction::SavePreset

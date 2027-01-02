@@ -84,6 +84,10 @@ pub struct RouteState {
     pub features: FeatureKeySet,
     /// Rust-only: Basic mode. Every Rust-only key is off, whatever the other flags say.
     pub basic: bool,
+    /// Rust-only: rating is connected but switched off: a free rating key says so.
+    pub rating_hint: bool,
+    /// Rust-only: the fixed keys of the application (F1, Ctrl+comma) are on.
+    pub app_keys: bool,
 }
 
 impl RouteState {
@@ -104,6 +108,8 @@ impl RouteState {
             curve_point: false,
             features: FeatureKeySet::default(),
             basic: false,
+            rating_hint: false,
+            app_keys: false,
         }
     }
 
@@ -117,6 +123,8 @@ impl RouteState {
             survey: SurveyKeys::Off,
             curve_point: false,
             features: FeatureKeySet::default(),
+            rating_hint: false,
+            app_keys: false,
             ..self
         }
     }
@@ -286,6 +294,15 @@ impl ShortcutRouter {
         if let Some(feature) = self.feature_command(key, modifiers, state) {
             return Some(ReviewCommand::feature(feature));
         }
+        // Rust-only: F1 lists the keys and Ctrl+comma opens Settings, while the user has bound neither.
+        if state.app_keys && self.is_free(key) {
+            if bare && key == KeyId::F1 {
+                return Some(ReviewCommand::SHORTCUT_HELP);
+            }
+            if modifiers == KeyModifiers::CONTROL && key == KeyId::OEM_COMMA {
+                return Some(ReviewCommand::SHOW_SETTINGS);
+            }
+        }
         // Rust-only (W4): the workspace keys come before every other rule; Classic never gets here.
         if state.workspace != WorkspaceKeys::Off
             && let Some(answer) = self.workspace_command(key, modifiers, state)
@@ -318,6 +335,13 @@ impl ShortcutRouter {
         }
         if !chord && is(b.last_image) {
             return state.has_image.then_some(ReviewCommand::LAST_IMAGE);
+        }
+        // Rust-only: the quick edit of Classic has the edit keys of Develop; Ctrl+Z never reaches the file undo there.
+        if state.is_edit_mode
+            && state.workspace == WorkspaceKeys::Off
+            && let Some(command) = self.classic_edit_command(key, modifiers)
+        {
+            return Some(command);
         }
         if is(b.undo) && ctrl {
             return Some(ReviewCommand::UNDO);
@@ -371,6 +395,18 @@ impl ShortcutRouter {
             // Rust-only (E4): a key that would rate does nothing in edit mode (it does not fall back to a zoom).
             // (W4) The workspace Develop rates like Library.
             return (!state.is_edit_mode || state.workspace != WorkspaceKeys::Off).then_some(command);
+        }
+        // Rust-only: with rating switched off a free rating key says where to turn it on. 1 to 4 keep their zoom.
+        if state.rating_hint
+            && (!state.is_edit_mode || state.workspace != WorkspaceKeys::Off)
+            && (bare || modifiers == KeyModifiers::SHIFT)
+            && matches!(
+                key,
+                KeyId::P | KeyId::X | KeyId::U | KeyId::D0 | KeyId::D5 | KeyId::D6 | KeyId::D7 | KeyId::D8 | KeyId::D9
+            )
+            && self.is_free(key)
+        {
+            return Some(ReviewCommand::RATING_OFF_HINT);
         }
         // Rust-only (L8): a key the user bound to a command or an action keeps that meaning.
         let collection_keys = !state.is_edit_mode || state.workspace != WorkspaceKeys::Off;
@@ -460,6 +496,32 @@ impl ShortcutRouter {
             if is(b.copy_to_folder) {
                 return Some(ReviewCommand::copy_to_folder(force_picker));
             }
+        }
+        None
+    }
+
+    /// Rust-only: the keys of the Classic quick edit that the workspace has in Develop: the edit history, copy and
+    /// paste of the edit, and `\` for Before/After while it is free.
+    fn classic_edit_command(&self, key: KeyId, modifiers: KeyModifiers) -> Option<ReviewCommand> {
+        let b = &self.bindings;
+        let is = |binding: Option<KeyId>| binding == Some(key);
+        let bare = modifiers == KeyModifiers::NONE;
+        let ctrl_shift = modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        let zooms = is(b.toggle_fit) || is(b.zoom_in) || is(b.zoom_out);
+        if modifiers.contains(KeyModifiers::CONTROL) && (is(b.undo) || (key == KeyId::Z && !zooms)) {
+            return Some(ReviewCommand::EDIT_UNDO);
+        }
+        if modifiers == KeyModifiers::CONTROL && key == KeyId::Y && self.over_default(key) {
+            return Some(ReviewCommand::EDIT_REDO);
+        }
+        if ctrl_shift && key == KeyId::C {
+            return Some(ReviewCommand::COPY_EDITS);
+        }
+        if ctrl_shift && key == KeyId::V {
+            return Some(ReviewCommand::PASTE_EDITS);
+        }
+        if bare && (key == KeyId::OEM5 || key == KeyId::OEM102) && self.is_free(key) {
+            return Some(ReviewCommand::TOGGLE_BEFORE_AFTER);
         }
         None
     }

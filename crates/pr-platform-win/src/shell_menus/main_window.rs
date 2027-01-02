@@ -9,6 +9,7 @@ use std::sync::Arc;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::RouteState;
 use pr_app::menus::collections::{CollectionAction, CollectionMenuState};
+use pr_app::menus::command_menu::CommandMenuState;
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
 use pr_app::menus::library::{LibraryAction, LibraryMenuState};
@@ -319,6 +320,22 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn switch_layout(&self) -> ActionResult {
         self.services.with_view_model(&mut MainViewModel::switch_layout);
         Ok(())
+    }
+    fn auto_advance(&self) -> Option<bool> {
+        self.read(|vm| vm.rating_enabled().then(|| vm.auto_advance()))
+    }
+    fn toggle_auto_advance(&self) -> ActionResult {
+        self.services.with_view_model(&mut MainViewModel::toggle_auto_advance);
+        Ok(())
+    }
+    fn command_menu(&self) -> Option<CommandMenuState> {
+        self.read(MainViewModel::command_menu_state)
+    }
+    fn key_hints(&self) -> bool {
+        true
+    }
+    fn before_after(&self) -> Option<bool> {
+        self.read(MainViewModel::before_after_menu_state)
     }
     fn feature_menu(&self) -> Vec<MenuItemModel> {
         self.read(MainViewModel::feature_menu)

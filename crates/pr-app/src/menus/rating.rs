@@ -11,7 +11,7 @@ use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
-use crate::localization::{keyword_texts, photo_info_texts};
+use crate::localization::{cull_texts, keyword_texts, photo_info_texts};
 use crate::menus::builder::{display_key_name, separator};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 use crate::services::shortcut_key_name::try_parse;
@@ -22,6 +22,8 @@ pub const SUBMENU_ID: &str = "Rating";
 pub const ADD_KEYWORDS_ID: &str = "Rating.AddKeywords";
 /// Id of the entry that applies the metadata template.
 pub const APPLY_TEMPLATE_ID: &str = "Rating.ApplyTemplate";
+/// Id of the auto-advance switch.
+pub const AUTO_ADVANCE_ID: &str = "Rating.AutoAdvance";
 
 struct Entry {
     id: &'static str,
@@ -216,6 +218,26 @@ pub fn entries(
             automation_name: Some(title),
         },
     ]
+}
+
+/// Puts the auto-advance switch at the end of the submenu of `entries`; after [`add_template_entry`], which reads the
+/// last entry.
+pub fn add_auto_advance_entry(entries: &mut [MenuItemModel; 2], language_code: &str, on: bool) {
+    let [_, submenu] = entries;
+    let text = cull_texts::auto_advance(language_code);
+    submenu
+        .children
+        .push(separator(format!("Separator.{SUBMENU_ID}.AutoAdvance")));
+    submenu.children.push(MenuItemModel {
+        id: AUTO_ADVANCE_ID.to_owned(),
+        kind: MenuItemKind::Toggle,
+        text: text.clone(),
+        shortcut_text: None,
+        is_enabled: true,
+        is_checked: on,
+        children: Vec::new(),
+        automation_name: Some(text),
+    });
 }
 
 /// Puts "Apply metadata template" after "Add keywords" of `entries`, off where that one is.

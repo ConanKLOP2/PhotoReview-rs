@@ -408,6 +408,8 @@ impl MainViewModel {
         // INV-4: the gate stays held until the controller reports `Done`, i.e. until the catalog update after the file operation.
         self.active_gate_turn = Some(turn);
         self.active_command = Some((ticket, self.undo_slot()));
+        let reverts_files = self.undo_key_reverts_files();
+        self.sink.prepare_undo_hint(reverts_files);
         self.sink
             .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
         let step = match record.kind {
@@ -471,6 +473,8 @@ impl MainViewModel {
     /// Delivers an executor / undo result: `file_action_controller.handle_event(cx, event)` then `handle_step`.
     pub(super) fn handle_file_action_event(&mut self, event: FileActionEvent) -> ChangeSet {
         self.retarget_metadata_for(&event);
+        let reverts_files = self.undo_key_reverts_files();
+        self.sink.prepare_undo_hint(reverts_files);
         self.sink
             .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
         let step = {
@@ -637,6 +641,7 @@ impl MainViewModel {
             self.active_gate_turn = Some(turn);
             // Rust-only (C7): an Undo changes the list the cells came from, so it leaves the survey first.
             result = self.close_survey();
+            self.undo_pressed_on = self.catalog.current().map(|entry| entry.path().to_owned());
             result.merge(self.undo_after_writes(self.folder_load_epoch));
         });
         if !started {

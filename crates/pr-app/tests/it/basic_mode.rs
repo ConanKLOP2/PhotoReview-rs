@@ -26,7 +26,7 @@ use support::preview_fakes::lock;
 use crate::video_refusals::show_videos;
 
 /// Every command kind, in the order of its value.
-const ALL: [C; 72] = [
+const ALL: [C; 73] = [
     C::Fullscreen,
     C::ExitFullscreen,
     C::Close,
@@ -100,6 +100,7 @@ const ALL: [C; 72] = [
     C::AutoTone,
     C::ToggleSpot,
     C::Feature,
+    C::AppKey,
 ];
 
 #[test]

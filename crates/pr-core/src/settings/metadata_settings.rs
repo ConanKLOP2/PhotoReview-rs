@@ -104,6 +104,8 @@ pub struct MetadataSettings {
     pub jpeg_xmp: bool,
     /// The command that writes tone settings of a RAW into its sidecar is on.
     pub settings_xmp: bool,
+    /// A rating, flag or label key shows the next photo; Shift then stays. Off by default.
+    pub auto_advance: bool,
     pub label_names: LabelNames,
     pub backup_cap_bytes: u64,
     pub template: MetadataTemplate,
@@ -116,6 +118,7 @@ impl Default for MetadataSettings {
             carry_sidecars: true,
             jpeg_xmp: false,
             settings_xmp: false,
+            auto_advance: false,
             label_names: LabelNames::default(),
             backup_cap_bytes: DEFAULT_BACKUP_CAP_BYTES,
             template: MetadataTemplate::default(),
@@ -164,6 +167,7 @@ impl MetadataSettingsFile {
         flag("ratingEnabled", &mut settings.rating_enabled);
         flag("jpegXmp", &mut settings.jpeg_xmp);
         flag("settingsXmp", &mut settings.settings_xmp);
+        flag("autoAdvance", &mut settings.auto_advance);
         if let Some(value) = fields.get("carrySidecars") {
             settings.carry_sidecars = value.as_bool().unwrap_or(false);
         }
@@ -222,6 +226,10 @@ impl MetadataSettingsFile {
         fields.insert("carrySidecars".into(), settings.carry_sidecars.into());
         fields.insert("jpegXmp".into(), settings.jpeg_xmp.into());
         fields.insert("settingsXmp".into(), settings.settings_xmp.into());
+        // Written once it was used, so that a file without it stays as it was.
+        if settings.auto_advance || fields.contains_key("autoAdvance") {
+            fields.insert("autoAdvance".into(), settings.auto_advance.into());
+        }
         let mut names = match fields.remove("labelNames") {
             Some(Value::Object(names)) => names,
             _ => Map::new(),
@@ -270,7 +278,13 @@ impl MetadataSettingsFile {
 fn fields_have_known_types(fields: &Map<String, Value>) -> bool {
     let all = |names: &[&str], known: fn(&Value) -> bool| names.iter().all(|name| fields.get(*name).is_none_or(known));
     all(
-        &["ratingEnabled", "carrySidecars", "jpegXmp", "settingsXmp"],
+        &[
+            "ratingEnabled",
+            "carrySidecars",
+            "jpegXmp",
+            "settingsXmp",
+            "autoAdvance",
+        ],
         Value::is_boolean,
     ) && all(&["backupCapBytes"], Value::is_u64)
         && all(&["labelNames"], |names| {

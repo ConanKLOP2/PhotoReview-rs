@@ -332,12 +332,13 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::CurveDelete
         | K::AutoTone
         | K::ToggleSpot
-        | K::Feature => return false,
+        | K::Feature
+        | K::AppKey => return false,
     }
     true
 }
 
-const ALL_KINDS: [ReviewCommandType; 72] = {
+const ALL_KINDS: [ReviewCommandType; 73] = {
     use ReviewCommandType as K;
     [
         K::Fullscreen,
@@ -412,6 +413,7 @@ const ALL_KINDS: [ReviewCommandType; 72] = {
         K::AutoTone,
         K::ToggleSpot,
         K::Feature,
+        K::AppKey,
     ]
 };
 

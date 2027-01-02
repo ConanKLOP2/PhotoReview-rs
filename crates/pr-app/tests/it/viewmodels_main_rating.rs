@@ -2040,3 +2040,109 @@ fn a_close_drops_an_export_that_waits_and_waits_for_the_write() {
     assert!(lock(&exports.0).is_empty());
     assert_eq!(rig.stars("1.xmp"), Some(3));
 }
+
+// ---- auto-advance, what the last key did, and Undo going back -----------------------------------------------------------------
+
+/// The key path of a 3 star key, with or without Shift.
+fn three_stars_key(rig: &mut Rig, shift: bool) {
+    let command = ReviewCommand::metadata(&rating(3), shift).expect("a rating key");
+    rig.env.vm.apply_metadata_command(command);
+    rig.env.settle();
+}
+
+#[test]
+fn with_auto_advance_a_bare_key_moves_on_and_shift_stays() {
+    for (auto, shift, current) in [
+        (false, false, "1.jpg"),
+        (false, true, "2.jpg"),
+        (true, false, "2.jpg"),
+        (true, true, "1.jpg"),
+    ] {
+        let mut rig = Rig::new();
+        if auto {
+            rig.env.vm.toggle_auto_advance();
+        }
+
+        three_stars_key(&mut rig, shift);
+
+        assert_eq!(rig.current(), current, "auto {auto}, shift {shift}");
+        assert_eq!(rig.stars("1.xmp"), Some(3));
+        let said = rig.env.vm.status_text().contains("3 stars: 1.jpg");
+        assert_eq!(said, current == "2.jpg", "the line names the photo left behind");
+    }
+}
+
+#[test]
+fn a_menu_choice_never_moves_on_with_auto_advance() {
+    let mut rig = Rig::new();
+    rig.env.vm.toggle_auto_advance();
+
+    let photo = rig.path("1.jpg");
+    rig.env.vm.apply_metadata_from_menu(&photo, rating(2));
+    rig.env.settle();
+
+    assert_eq!(rig.current(), "1.jpg");
+    assert_eq!(rig.stars("1.xmp"), Some(2));
+}
+
+#[test]
+fn undo_of_a_rating_goes_back_to_the_photo_it_changed() {
+    let mut rig = Rig::new();
+    three_stars_key(&mut rig, true);
+    assert_eq!(rig.current(), "2.jpg");
+
+    rig.env.vm.undo();
+    rig.env.settle();
+
+    assert_eq!(rig.current(), "1.jpg");
+}
+
+#[test]
+fn a_step_that_stays_says_which_end_of_the_folder_it_is() {
+    let mut rig = Rig::new();
+
+    rig.env.vm.previous();
+    rig.env.settle();
+    assert!(rig.env.vm.status_text().contains("First photo."));
+
+    rig.env.vm.last();
+    rig.env.settle();
+    assert!(
+        !rig.env.vm.status_text().contains("photo."),
+        "a step that moves says nothing"
+    );
+
+    rig.env.vm.next();
+    rig.env.settle();
+    assert!(rig.env.vm.status_text().contains("Last photo."));
+    assert_eq!(rig.current(), "3.jpg");
+}
+
+#[test]
+fn a_move_says_where_the_photo_went_and_the_next_step_clears_it() {
+    let mut rig = Rig::new();
+
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+
+    let line = rig.env.vm.status_text();
+    assert!(line.contains("Moved 1.jpg to "), "{line}");
+    assert!(line.contains("Ctrl+Z"), "{line}");
+
+    rig.env.vm.next();
+    rig.env.settle();
+    assert!(!rig.env.vm.status_text().contains("Moved 1.jpg"));
+}
+
+#[test]
+fn a_rating_key_with_rating_off_says_where_to_turn_it_on_and_changes_nothing() {
+    let mut rig = Rig::new();
+    rig.env.vm.set_rating_enabled(false);
+    assert!(rig.env.vm.route_state().rating_hint);
+
+    rig.env.vm.apply_metadata_command(ReviewCommand::RATING_OFF_HINT);
+    rig.env.settle();
+
+    assert!(rig.env.vm.status_text().contains("Rating is off."));
+    assert!(!rig.exists("1.xmp"));
+}

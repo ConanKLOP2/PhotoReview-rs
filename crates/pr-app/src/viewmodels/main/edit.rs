@@ -68,6 +68,7 @@ use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indica
 use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::batch_edit_texts;
+use crate::localization::cull_texts;
 use crate::localization::curve_texts::{self, CurveText};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::look_texts::{self, LookText};
@@ -683,6 +684,7 @@ impl MainViewModel {
         }
         match action {
             EditAction::Toggle => self.toggle_edit_mode(),
+            EditAction::BeforeAfter => self.toggle_before_after(),
             EditAction::Auto => self.auto_adjust(photo, folder_epoch, AutoKind::Tone),
             EditAction::Turn(turns) => self.edit_turn(photo, folder_epoch, *turns),
             EditAction::Copy => {
@@ -2427,8 +2429,15 @@ impl MainViewModel {
                 // The unedited photo stays on screen, and so does the line that says it.
                 None if self.is_before_shown() => self.show_before_status(),
                 None => {
-                    let text =
-                        self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo));
+                    // Classic: Ctrl+Z stays with the edit here, so the line says how to reach the file undo.
+                    let classic = !self.workspace_layout_on();
+                    let text = self.with_ctx(|ctx| {
+                        if classic {
+                            cull_texts::nothing_to_undo_classic(ctx.texts.code())
+                        } else {
+                            workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo)
+                        }
+                    });
                     self.set_edit_status(text)
                 }
             },

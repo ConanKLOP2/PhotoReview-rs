@@ -105,6 +105,14 @@ pub trait ShellInputHost {
     fn rating_enabled(&self) -> bool {
         false
     }
+    /// Rust-only: rating is connected and switched off. Default: no.
+    fn rating_hint(&self) -> bool {
+        false
+    }
+    /// Rust-only: F1 and Ctrl+comma are on. Default: off.
+    fn app_keys(&self) -> bool {
+        false
+    }
     /// Rust-only (L8): the Quick Collection key is on. Default: off.
     fn collections_enabled(&self) -> bool {
         false
@@ -1286,6 +1294,8 @@ impl InputCore {
             curve_point: host.curve_point_armed(),
             features: host.feature_keys(),
             basic: host.basic_mode(),
+            rating_hint: host.rating_hint(),
+            app_keys: host.app_keys(),
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },

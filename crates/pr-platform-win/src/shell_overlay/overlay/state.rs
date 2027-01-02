@@ -583,6 +583,17 @@ impl ShellOverlay {
         (self.request_render)();
     }
 
+    /// Rust-only: `ToolbarPanel::set_key_tips`.
+    pub fn set_key_tips(&self, open_folder: &str, fit: &str) {
+        let mut state = self.state.borrow_mut();
+        if state.disposed {
+            return;
+        }
+        if let Some(toolbar_panel) = state.toolbar_mut() {
+            toolbar_panel.set_key_tips(open_folder, fit);
+        }
+    }
+
     /// C# `ApplyLocalization()` (lines 196 to 208): `ToolbarPanel`, `StatusPanel`, `FolderInfoPanel`, `ZoomIndicatorPanel` re-read their texts from `texts`
     /// (the capture badge has none); `request_render`.
     pub fn apply_localization(&self, texts: &Localizer) {
