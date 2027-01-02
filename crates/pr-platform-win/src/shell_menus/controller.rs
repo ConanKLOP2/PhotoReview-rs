@@ -13,6 +13,7 @@ use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::RouteState;
 use pr_app::menus::builder::{self, MenuBuildError};
 use pr_app::menus::collections::{self, CollectionAction, CollectionMenu, CollectionMenuState};
+use pr_app::menus::command_menu::{self, CommandMenuState};
 use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState};
 use pr_app::menus::export::{self, ExportMenuAction, ExportMenuState};
 use pr_app::menus::library::{self, LibraryAction, LibraryMenu, LibraryMenuState};
@@ -163,6 +164,26 @@ pub trait ContextMenuActions {
     fn switch_layout(&self) -> ActionResult {
         Ok(())
     }
+    /// Rust-only: whether auto-advance is on; `None` (default) offers no switch.
+    fn auto_advance(&self) -> Option<bool> {
+        None
+    }
+    /// Rust-only: `MainViewModel::toggle_auto_advance`.
+    fn toggle_auto_advance(&self) -> ActionResult {
+        Ok(())
+    }
+    /// Rust-only: `MainViewModel::command_menu_state`; `None` adds no "File actions" and "View" submenus.
+    fn command_menu(&self) -> Option<CommandMenuState> {
+        None
+    }
+    /// Rust-only: entries of other menus name their keys. Default: off, the C# menu stays as it is.
+    fn key_hints(&self) -> bool {
+        false
+    }
+    /// Rust-only: `MainViewModel::before_after_menu_state`; `None` adds no Before/After switch.
+    fn before_after(&self) -> Option<bool> {
+        None
+    }
     /// Rust-only: `MainViewModel::feature_menu`, the "More tools" entries of the features. Default: none.
     fn feature_menu(&self) -> Vec<MenuItemModel> {
         Vec::new()
@@ -281,6 +302,9 @@ impl ContextMenuController {
             if self.actions.has_metadata_template() {
                 rating::add_template_entry(&mut entries, language);
             }
+            if let Some(on) = self.actions.auto_advance() {
+                rating::add_auto_advance_entry(&mut entries, language, on);
+            }
             items.extend(entries);
         }
         *self.rating_target.borrow_mut() = rating_menu.map(|(_, _, photo)| photo);
@@ -297,7 +321,10 @@ impl ContextMenuController {
         });
         *self.collection_target.borrow_mut() = collection_menu;
         let edit_menu = self.actions.edit_menu().map(|state| {
-            let menu = edit::entries(&state, &settings, route);
+            let mut menu = edit::entries(&state, &settings, route);
+            if let Some(before) = self.actions.before_after() {
+                edit::add_before_after(&mut menu, &state.language, before);
+            }
             items.extend(menu.items.iter().cloned());
             (state.photo, state.folder_epoch, menu)
         });
@@ -314,6 +341,12 @@ impl ContextMenuController {
             items.extend(workspace::entries(&language));
         }
         items.extend(self.actions.feature_menu());
+        if let Some(state) = self.actions.command_menu() {
+            items.extend(command_menu::entries(&state, &settings, route));
+        }
+        if self.actions.key_hints() {
+            command_menu::add_key_hints(&mut items, &settings, route);
+        }
         Ok(items)
     }
 
@@ -401,6 +434,12 @@ impl ContextMenuController {
         let preset = export::preset_index(id).and_then(|index| self.export_presets.borrow().get(index).cloned());
         if let Some(name) = preset {
             return self.run(|| actions.apply_export_preset(&name));
+        }
+        if let Some(command) = command_menu::command_of(id) {
+            return actions.execute(command);
+        }
+        if id == rating::AUTO_ADVANCE_ID {
+            return self.run(|| actions.toggle_auto_advance());
         }
         if let Some(action) = export::action(id) {
             return match action {
@@ -498,6 +537,7 @@ fn acts_on_a_file(id: &str) -> bool {
             | rating::APPLY_TEMPLATE_ID
     ) || id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX)
         || id.starts_with(FEATURE_FILE_PREFIX)
+        || id.starts_with(command_menu::FILE_PREFIX)
 }
 
 /// Tells the actions that the menu is up, and again when dropped.

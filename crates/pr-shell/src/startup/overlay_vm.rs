@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use pr_app::overlay::model::OverlayModel;
 use pr_app::startup::error_log;
+use pr_app::viewmodels::main::ToolbarTips;
 use pr_core::abstractions::Log;
 use pr_core::settings::app_settings::AppSettings;
 use pr_platform_win::host::main_window::MainWindow;
@@ -294,6 +295,11 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
             window.update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_low_resource);
             self.apply_deferred();
         }
+    }
+
+    /// A shared borrow; `None` while a modal command holds the view model.
+    fn toolbar_tips(&self) -> Option<ToolbarTips> {
+        Some(self.view_model.try_borrow().ok()?.toolbar_tips())
     }
 
     /// `view_model.borrow().basic_switch_state()`.
