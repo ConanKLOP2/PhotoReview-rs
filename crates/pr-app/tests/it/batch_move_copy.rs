@@ -167,8 +167,8 @@ fn the_vietnamese_question_says_the_sidecar_files_of_a_copy_are_copied_not_moved
             },
         )
     };
-    assert!(ask(FileOperationType::Copy).contains("\nCác tệp đi kèm (sidecar) cũng được sao chép theo."));
-    assert!(ask(FileOperationType::Move).contains("\nCác tệp đi kèm (sidecar) cũng được chuyển theo."));
+    assert!(ask(FileOperationType::Copy).contains("\nCác tệp đi kèm cũng được sao chép theo."));
+    assert!(ask(FileOperationType::Move).contains("\nCác tệp đi kèm cũng được chuyển theo."));
 }
 
 #[test]

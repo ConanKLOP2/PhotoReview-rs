@@ -59,7 +59,7 @@ pub fn confirm(code: &str, photos: usize, missing: usize, format: ExportFormat, 
     text.push_str(&pick(
         code,
         || "\n\nCtrl+Z does not remove exported files.".to_owned(),
-        || "\n\nCtrl+Z không xoá các tệp đã xuất.".to_owned(),
+        || "\n\nCtrl+Z không xóa các tệp đã xuất.".to_owned(),
     ));
     text
 }
@@ -139,7 +139,7 @@ pub fn removal_stale(code: &str) -> String {
     pick(
         code,
         || "a removed object was made from another picture. Use Make again, or turn that removal off.".to_owned(),
-        || "một vật thể đã xoá được tạo từ ảnh khác. Hãy chọn Tạo lại, hoặc tắt lần xoá đó.".to_owned(),
+        || "một vật thể đã xóa được tạo từ ảnh khác. Hãy chọn Tạo lại, hoặc tắt lần xóa đó.".to_owned(),
     )
 }
 

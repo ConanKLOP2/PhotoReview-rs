@@ -78,7 +78,7 @@ pub fn confirm(code: &str, question: &Question<'_>) -> String {
     text.push_str(&fixed(
         code,
         "Edits of the photos are not applied, only their quarter turns. No existing file is overwritten; Ctrl+Z does not remove the new file.",
-        "Không áp dụng chỉnh sửa của ảnh, chỉ giữ góc xoay. Không ghi đè tệp đã có; Ctrl+Z không xoá tệp mới.",
+        "Không áp dụng chỉnh sửa của ảnh, chỉ giữ góc xoay. Không ghi đè tệp đã có; Ctrl+Z không xóa tệp mới.",
     ));
     text
 }

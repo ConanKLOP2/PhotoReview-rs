@@ -161,16 +161,16 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
         AiText::Developing => ("Wait until the photo is developed", "Hãy đợi ảnh được dựng xong"),
         AiText::NotStored => ("The mask could not be stored", "Không lưu được vùng chỉnh"),
         AiText::ModelsPanel => ("AI models", "Mô hình AI"),
-        AiText::RemoveRun => ("Remove it", "Xoá khỏi ảnh"),
+        AiText::RemoveRun => ("Remove it", "Xóa khỏi ảnh"),
         AiText::NoiseTakeOff => ("Take noise reduction off", "Bỏ khử nhiễu"),
-        AiText::ModelDelete => ("Delete model", "Xoá mô hình"),
-        AiText::RemoveTitle => ("Remove the model?", "Xoá mô hình?"),
+        AiText::ModelDelete => ("Delete model", "Xóa mô hình"),
+        AiText::RemoveTitle => ("Remove the model?", "Xóa mô hình?"),
         AiText::PickTitle => ("Choose the model file", "Chọn tệp mô hình"),
         AiText::ExportWaits => (
             "Wait until the AI job has finished, or cancel it",
             "Hãy đợi việc AI xong, hoặc huỷ nó",
         ),
-        AiText::RemoveTool => ("Remove object", "Xoá vật thể"),
+        AiText::RemoveTool => ("Remove object", "Xóa vật thể"),
         AiText::RemoveHint => (
             "Paint over the object and its shadow",
             "Tô lên vật thể và cả bóng của nó",
@@ -179,7 +179,7 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
             "About 3 to 6 s for each area, up to 26 s more the first time the model is loaded",
             "Khoảng 3 đến 6 giây mỗi vùng, lần đầu nạp mô hình thêm tối đa 26 giây",
         ),
-        AiText::ClearPaint => ("Clear painting", "Xoá nét tô"),
+        AiText::ClearPaint => ("Clear painting", "Xóa nét tô"),
         AiText::ShowPaint => ("Show painting (O)", "Hiện nét tô (O)"),
         AiText::RemoveSoft => (
             "The area is large and will look soft",
@@ -187,7 +187,7 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
         ),
         AiText::RemoveUseSpot => (
             "For dust and tiny specks use the spot tool",
-            "Với bụi và đốm nhỏ, hãy dùng công cụ Xoá mụn",
+            "Với bụi và đốm nhỏ, hãy dùng công cụ Xóa mụn",
         ),
         AiText::RemoveTooLarge => (
             "The painted area covers more than 40 % of the photo: paint less",
@@ -195,7 +195,7 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
         ),
         AiText::RemoveTooMany => (
             "No more objects can be removed from this photo",
-            "Không xoá thêm được vật thể trên ảnh này",
+            "Không xóa thêm được vật thể trên ảnh này",
         ),
         AiText::RemoveTooManyAreas => (
             "The painting has too many separate areas",
@@ -206,10 +206,10 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
             "No full-size picture yet. Try again shortly; for a RAW, turn off Save CPU and RAM",
             "Chưa có ảnh cỡ đầy đủ. Thử lại sau giây lát; với RAW, hãy tắt Tiết kiệm CPU và RAM",
         ),
-        AiText::RemoveNotStored => ("The removal could not be stored", "Không lưu được kết quả xoá"),
+        AiText::RemoveNotStored => ("The removal could not be stored", "Không lưu được kết quả xóa"),
         AiText::RemoveStale => (
             "What lies under this removal has changed: use Make again",
-            "Phần nằm dưới chỗ xoá này đã đổi: hãy bấm Tạo lại",
+            "Phần nằm dưới chỗ xóa này đã đổi: hãy bấm Tạo lại",
         ),
         AiText::NoiseReduce => ("Reduce noise with AI", "Khử nhiễu bằng AI"),
         AiText::NoiseStrongOnly => (
@@ -348,7 +348,7 @@ pub fn model_row(name: &str, bytes: u64) -> String {
 /// What the question before a removal says.
 pub fn remove_question(language_code: &str, name: &str) -> String {
     if is_vietnamese(language_code) {
-        format!("Xoá mô hình {name}? Các bản chỉnh đã có vẫn dùng được.")
+        format!("Xóa mô hình {name}? Các bản chỉnh đã có vẫn dùng được.")
     } else {
         format!("Remove the model {name}? Existing edits keep working.")
     }
@@ -365,7 +365,7 @@ pub fn mask_name(language_code: &str, origin: PictureOrigin, number: usize) -> S
 
 /// The name of a removed object in the list; `number` counts from 1.
 pub fn removal_name(language_code: &str, number: usize) -> String {
-    let name = pick(language_code, "Removed object", "Vật đã xoá");
+    let name = pick(language_code, "Removed object", "Vật đã xóa");
     format!("{name} {number}")
 }
 
@@ -431,12 +431,12 @@ pub fn failure_text(language_code: &str, failure: &AiFailure) -> Option<String> 
         AiFailure::Model(AiError::OutOfMemory) => ("The model ran out of memory", "Mô hình hết bộ nhớ"),
         AiFailure::Model(AiError::ModelDamaged) => (
             "The model file was damaged and has been removed",
-            "Tệp mô hình bị hỏng nên đã xoá",
+            "Tệp mô hình bị hỏng nên đã xóa",
         ),
         // The technical detail is for the log only, see `log_detail`.
         AiFailure::Model(AiError::Failed(_)) => (
             "The model failed. Try again; if it fails again, remove and install the model (details are in the log)",
-            "Mô hình báo lỗi. Hãy thử lại; nếu vẫn lỗi, xoá rồi cài lại mô hình (chi tiết trong nhật ký)",
+            "Mô hình báo lỗi. Hãy thử lại; nếu vẫn lỗi, xóa rồi cài lại mô hình (chi tiết trong nhật ký)",
         ),
         AiFailure::Model(AiError::Storage(_)) => (
             "The result could not be saved. Check the free disk space and that the app folder can be written",

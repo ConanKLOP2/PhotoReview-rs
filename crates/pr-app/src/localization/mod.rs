@@ -68,3 +68,36 @@ fn pick_with(language_code: &str, english: impl FnOnce() -> String, vietnamese: 
 fn fixed(language_code: &str, english: &str, vietnamese: &str) -> String {
     pick(language_code, english, vietnamese).to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(folder).expect("localization folder") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// One spelling in all tables, the one of the language catalogs.
+    #[test]
+    fn the_vietnamese_tables_spell_delete_as_the_catalogs_do() {
+        let mut found = Vec::new();
+        sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/localization"),
+            &mut found,
+        );
+        assert!(!found.is_empty());
+        // Written as escapes so that this file does not match itself.
+        let other = ["xo\u{e1}", "Xo\u{e1}"];
+        for path in found {
+            let text = std::fs::read_to_string(&path).expect("source");
+            assert!(!other.iter().any(|word| text.contains(word)), "{}", path.display());
+        }
+    }
+}

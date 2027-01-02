@@ -14,7 +14,7 @@ pub fn unreadable(code: &str) -> String {
     fixed(
         code,
         "The stored face data could not be read. Deleting all of it starts over.",
-        "Không đọc được dữ liệu khuôn mặt đã lưu. Xoá tất cả để làm lại.",
+        "Không đọc được dữ liệu khuôn mặt đã lưu. Xóa tất cả để làm lại.",
     )
 }
 
@@ -42,7 +42,7 @@ pub fn consent_question(code: &str) -> String {
          under the law where you live.\n\nYou can delete everything at any time.\n\nTurn on?",
         "Khuôn mặt là dữ liệu sinh trắc học. Chúng chỉ được tìm và lưu trên máy tính này, không bao giờ được gửi đi \
          đâu, và không được ghi vào ảnh hay tệp XMP.\n\nChỉ dùng để sắp xếp ảnh của chính bạn. Người trong ảnh có thể \
-         có quyền theo pháp luật nơi bạn sống.\n\nBạn có thể xoá tất cả bất cứ lúc nào.\n\nBật?",
+         có quyền theo pháp luật nơi bạn sống.\n\nBạn có thể xóa tất cả bất cứ lúc nào.\n\nBật?",
     )
 }
 
@@ -58,23 +58,23 @@ pub fn turn_off_question(code: &str) -> String {
     fixed(
         code,
         "People will be turned off.\n\nAlso delete all face data, names included? Choose No to keep it.",
-        "Mục Người sẽ được tắt.\n\nXoá luôn tất cả dữ liệu khuôn mặt, kể cả tên? Chọn Không để giữ lại.",
+        "Mục Người sẽ được tắt.\n\nXóa luôn tất cả dữ liệu khuôn mặt, kể cả tên? Chọn Không để giữ lại.",
     )
 }
 
 pub fn delete_all(code: &str) -> String {
-    fixed(code, "Delete all face data...", "Xoá tất cả dữ liệu khuôn mặt...")
+    fixed(code, "Delete all face data...", "Xóa tất cả dữ liệu khuôn mặt...")
 }
 
 pub fn delete_all_title(code: &str) -> String {
-    fixed(code, "Delete all face data", "Xoá tất cả dữ liệu khuôn mặt")
+    fixed(code, "Delete all face data", "Xóa tất cả dữ liệu khuôn mặt")
 }
 
 pub fn delete_all_question(code: &str) -> String {
     fixed(
         code,
         "Delete all faces and names? This turns People off and cannot be undone. Your photos are not changed.",
-        "Xoá tất cả khuôn mặt và tên? Mục Người sẽ tắt và không thể hoàn tác. Ảnh của bạn không thay đổi.",
+        "Xóa tất cả khuôn mặt và tên? Mục Người sẽ tắt và không thể hoàn tác. Ảnh của bạn không thay đổi.",
     )
 }
 
@@ -82,7 +82,7 @@ pub fn delete_failed(code: &str) -> String {
     fixed(
         code,
         "Some face data could not be deleted. Try again.",
-        "Chưa xoá được một phần dữ liệu khuôn mặt. Hãy thử lại.",
+        "Chưa xóa được một phần dữ liệu khuôn mặt. Hãy thử lại.",
     )
 }
 
@@ -234,18 +234,18 @@ pub fn merge_question(code: &str, from: &str, into: &str) -> String {
 }
 
 pub fn delete_person(code: &str) -> String {
-    fixed(code, "Delete person...", "Xoá người này...")
+    fixed(code, "Delete person...", "Xóa người này...")
 }
 
 pub fn delete_person_title(code: &str) -> String {
-    fixed(code, "Delete person", "Xoá người")
+    fixed(code, "Delete person", "Xóa người")
 }
 
 pub fn delete_person_question(code: &str, name: &str) -> String {
     pick(
         code,
         || format!("Delete \"{name}\"? The name is forgotten; your photos are not changed."),
-        || format!("Xoá \"{name}\"? Tên sẽ bị quên; ảnh của bạn không thay đổi."),
+        || format!("Xóa \"{name}\"? Tên sẽ bị quên; ảnh của bạn không thay đổi."),
     )
 }
 
