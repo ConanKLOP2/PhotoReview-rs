@@ -26,7 +26,9 @@ use pr_core::abstractions::UiAction;
 use pr_core::catalog::types::{is_raw_path, is_video_path};
 use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::Point;
-use pr_core::edit::preset::{EditClipboard, Preset, PresetChange, PresetStore, PresetValues, SaveOutcome, preset_name};
+use pr_core::edit::preset::{
+    CopiedGeometry, EditClipboard, Preset, PresetChange, PresetStore, PresetValues, SaveOutcome, preset_name,
+};
 use pr_core::edit::recipe::{
     AI_NOISE_STRENGTH_MAX, AiNoise, CropRecipe, CropRect, DevelopTone, EditRecipe, Geometry, LensRecipe, RawRecipe,
     Vignette,
