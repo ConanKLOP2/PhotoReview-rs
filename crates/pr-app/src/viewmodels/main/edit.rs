@@ -531,15 +531,14 @@ pub(super) fn with_auto_tone(recipe: EditRecipe, tone: AutoTone) -> EditRecipe {
     }
 }
 
-/// What Before shows: the unedited photo, in the same quarter turn. It has no lens correction; that keeps the size of
-/// the picture, so Before and After share their frame and only what the correction moves differs.
+/// What Before shows: the unedited photo, in the same frame: quarter turn, straighten, perspective and crop stay, so
+/// that both pictures line up. It has no lens correction; that keeps the size of the picture, so Before and After share
+/// their frame and only what the correction moves differs.
 fn before_look(recipe: &EditRecipe) -> EditLook {
     let look = EditLook::of(recipe);
     EditLook {
-        geometry: Geometry {
-            turns: look.geometry.turns,
-            ..Geometry::default()
-        },
+        geometry: look.geometry,
+        crop: look.crop,
         // A RAW developed from its sensor data keeps that base, with its denoised picture: another one would take a
         // decode and replace the thumbnail of the edited photo.
         raw: RawRecipe { profile: 0, ..look.raw },
@@ -3478,6 +3477,31 @@ mod before_look_tests {
         let before = before_look(&recipe);
 
         assert_eq!(BaseValues::of(&before), BaseValues::of(&EditLook::of(&recipe)));
+        assert_eq!(before.tone, EditLook::default().tone);
+    }
+
+    #[test]
+    fn before_keeps_the_frame_of_a_cropped_and_straightened_photo() {
+        let recipe = EditRecipe {
+            exposure: 50,
+            crop: Some(CropRecipe {
+                ratio_width: 1,
+                ratio_height: 1,
+                ..CropRecipe::default()
+            }),
+            geometry: Geometry {
+                turns: 1,
+                straighten: 200,
+                ..Geometry::default()
+            },
+            ..EditRecipe::default()
+        };
+
+        let before = before_look(&recipe);
+        let after = EditLook::of(&recipe);
+
+        assert_eq!((before.crop, before.geometry), (after.crop, after.geometry));
+        assert_eq!(before.size(6000, 4000), after.size(6000, 4000));
         assert_eq!(before.tone, EditLook::default().tone);
     }
 }

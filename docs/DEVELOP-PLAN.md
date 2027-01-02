@@ -46,7 +46,7 @@ Paths start at `crates/`. Code read at `656bfbe7` (`origin/master`). No build, t
 | 9 | Tone curve: 3 sliders (25, 50, 75 %) and a read-only graph. | Free points: a new widget; a later field can add it. |
 | 10 | Straighten ±15.00°, in 0.01°. The empty corners are cut off. Cubic (Catmull-Rom) sampling, same for preview and export. | Bilinear: visibly softer at 100 %. ±45°: too coarse for a slider. |
 | 11 | "Export is identical to the preview" means one function and one `Look`: equal input pixels give equal bytes. | Bit equality after different decodes, resize and JPEG is not possible. |
-| 12 | Before/After keeps the quarter turn only; the rest stays as today. | Neutral: Before would lie on its side. |
+| 12 | Before/After keeps the frame (quarter turn, straighten, perspective, crop); tone, colour, detail, lens correction and local changes go. | Both pictures line up spot by spot. (Until 2027-01 only the quarter turn was kept.) |
 | 13 | Presets and paste set all tone and colour values. Old presets set the new ones to 0. Crop, turn and straighten never change. | Keep the photo's new values: hidden mix. |
 | 14 | History is for the session, keyed by path **and** fingerprint, 100 steps per photo. | On disk: the file grows. |
 | 15 | While dragging, an image above 4 MP is rendered from a reduced copy; at rest it is rendered in full. | Full 45 MP at each move. |
@@ -207,7 +207,7 @@ pub fn shrink(src: &PixelBuffer, max_pixels: i64) -> Result<Option<PixelBuffer>,
 - `shown_crop` becomes `shown_look: Option<EditLook>`; `PhotoInfo::cropped` becomes `reshaped(&EditLook)`; a reshaped photo asks for the original as a cropped one does.
 - Crop frame: compare the screen with `EditLook { crop: None, ..look }.size(upright)`. Turn the stored rectangle for display, turn the dragged one back before `from_rect`. `EditParam` crop values read and write through `CropRecipe::turned`, so left and right mean the screen.
 - `is_before_shown` = not cropping and a display look is set.
-- Accept: frame visible and draggable at 0, 90, 180, 270; turn while cropping then Esc gives the old crop and keeps the turn; width and height swap in info, 100 % zoom, export and thumbnail; EXIF orientation is not applied twice; Before keeps the turn; Reset all sets it to 0.
+- Accept: frame visible and draggable at 0, 90, 180, 270; turn while cropping then Esc gives the old crop and keeps the turn; width and height swap in info, 100 % zoom, export and thumbnail; EXIF orientation is not applied twice; Before keeps the turn and the crop; Reset all sets it to 0.
 
 **D15. Straighten.** Depends: D14.
 - Files: `viewmodels/edit.rs`, `panels/geometry.rs`, `edit_rows.rs`, `workspace/crop.rs`, `shell_workspace/{feature,paint}.rs`, texts.
@@ -244,7 +244,7 @@ D11 and D12 share no source file. The other UI steps share `main/edit.rs`, `pane
 4. History ends when the window closes. Redo is Ctrl+Y.
 5. Straighten is limited to ±15° and cuts the corners; the angle is set by slider and keys only.
 6. The curve has 3 fixed points for all channels together.
-7. Presets and paste carry tone, colour and curve, never crop, turn or straighten. Before/After keeps the turn.
+7. Presets and paste carry tone, colour and curve, never crop, turn or straighten. Before/After keeps the turn, straighten, perspective and crop.
 8. In Original loading mode a very large photo is softer while a slider moves, until it rests (about half a second).
 9. An edited RAW costs one full decode in Develop when full decode is on.
 10. No clipping warning and no skin-tone protection in vibrance; the histogram shows clipping.

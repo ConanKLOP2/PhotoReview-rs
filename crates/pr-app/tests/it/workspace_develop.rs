@@ -533,14 +533,13 @@ fn a_command_that_changes_nothing_during_before_keeps_the_before_line() {
 }
 
 #[test]
-fn before_shows_the_uncropped_size() {
+fn before_keeps_the_crop_so_that_both_pictures_line_up() {
     let (mut env, _) = editing_with(&[("a.jpg", cropped(0))]);
     let (width, height) = shown_size(&env);
     assert_eq!(width, height, "the square crop");
 
     env.vm.set_before_after(true);
-    let full = shown_size(&env);
-    assert_ne!(full.0, full.1);
+    assert_eq!(shown_size(&env), (width, height));
 
     env.vm.set_before_after(false);
     settle(&mut env);
