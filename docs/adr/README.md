@@ -8,6 +8,8 @@ Added 2026-12-30: [`ADR-D-2026-12-30-journal-false-bom.md`](ADR-D-2026-12-30-jou
 
 Added 2026-12-30: [`ADR-D-2026-12-30-tooltip-updates.md`](ADR-D-2026-12-30-tooltip-updates.md) (proposed, acted on; P-657; PARITY row `X-overlay-tooltips`).
 
+Added 2027-01-02: [`ADR-D-2027-01-02-review-round-5.md`](ADR-D-2027-01-02-review-round-5.md) (proposed, acted on; P-664..P-677; PARITY rows `D-settings-save-session-only`, `D-r5-*`).
+
 ## Drafts for the "Different" rows of `PARITY-CLOSEOUT` (DOC-ADR-DRAFTS, status Proposed, not yet reviewed)
 
 | PARITY row | Draft or existing record |
