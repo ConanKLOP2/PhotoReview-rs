@@ -22,7 +22,7 @@ use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::LibraryFollow;
-use pr_core::library::meta::{PhotoMeta, XmpMeta};
+use pr_core::library::meta::{FlagValue, PhotoMeta, XmpMeta};
 use pr_core::library::query::{CollectionIndex, Query, Rule};
 use pr_core::library::view::{Filter, MatchState, SortKey, SortSpec, facet_counts_of, plan_view};
 use pr_core::metadata::{Label, LabelNames, XmpChange, metadata_key};
@@ -34,6 +34,11 @@ use super::state::{ChangeSet, EventStatus, MainEvent, MainProperty, MainViewMode
 use crate::coordinators::metadata_index::{IndexEvent, MetadataIndex, MetadataSource, Needs, PreloadGate};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::zoom_detail::catch_job;
+use crate::input::feature_keys::FeatureKey;
+use crate::input::key_id::KeyId;
+use crate::input::primitives::KeyModifiers;
+use crate::input::review_command::ReviewCommand;
+use crate::input::shortcut_router::ShortcutRouter;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::find_texts;
 use crate::localization::search_texts::{self, SearchText};
@@ -660,7 +665,16 @@ impl MainViewModel {
             folder_epoch: self.folder_load_epoch,
             collection_active: self.library_collection().is_some() || self.library_search().is_some(),
             keep: self.keep_view_switch(),
+            pick_key: self.pick_filter_key_free(),
         })
+    }
+
+    /// Ctrl+L still shows the picks (no binding of the user took it): the menu names it.
+    fn pick_filter_key_free(&self) -> bool {
+        let settings = self.settings.current();
+        let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
+        let routed = router.try_resolve(KeyId::L, KeyId::NONE, KeyModifiers::CONTROL, self.route_state());
+        routed == Some(ReviewCommand::feature(FeatureKey::PickFilter))
     }
 
     /// An entry of that submenu was chosen. `folder_epoch` is the one of the state the menu was built from: after
@@ -705,6 +719,25 @@ impl MainViewModel {
                 self.note_library_values(&mut result);
                 return result;
             }
+        }
+        self.remember_view(&filter, sort);
+        self.apply_library_view(filter, sort)
+    }
+
+    pub(super) fn pick_filter_takes(&self, key: FeatureKey) -> bool {
+        key == FeatureKey::PickFilter && self.rating_enabled() && self.library_available() && !self.is_list_view()
+    }
+
+    /// Shows only the picks, under the rest of the view; pressed again it takes that condition back.
+    pub(super) fn toggle_pick_filter(&mut self) -> ChangeSet {
+        let (mut filter, sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        if filter.flags == [FlagValue::Pick] {
+            filter.flags.clear();
+        } else {
+            filter.flags = vec![FlagValue::Pick];
         }
         self.remember_view(&filter, sort);
         self.apply_library_view(filter, sort)

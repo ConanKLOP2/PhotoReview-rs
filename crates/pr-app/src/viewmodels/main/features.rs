@@ -251,6 +251,7 @@ impl MainViewModel {
             || self.places_takes(key)
             || self.people_takes(key)
             || self.video_takes(key)
+            || self.pick_filter_takes(key)
     }
 
     /// A key of a feature: the first one that takes it gets it.
@@ -284,6 +285,8 @@ impl MainViewModel {
             self.people_key(key)
         } else if self.video_takes(key) {
             self.video_key(key)
+        } else if self.pick_filter_takes(key) {
+            self.toggle_pick_filter()
         } else {
             ChangeSet::default()
         }

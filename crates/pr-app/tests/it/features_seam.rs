@@ -317,3 +317,20 @@ fn a_running_export_is_a_heavy_job() {
     env.settle();
     assert!(!env.vm.other_heavy_job());
 }
+
+#[test]
+fn ctrl_l_filters_the_picks_in_classic_only() {
+    let router = router(|_| {});
+    let on = [FeatureKey::PickFilter];
+    assert_eq!(
+        resolve(&router, KeyId::L, CONTROL, state(WorkspaceKeys::Off, &on)),
+        Some(ReviewCommand::feature(FeatureKey::PickFilter))
+    );
+    for workspace in [WorkspaceKeys::Loupe, WorkspaceKeys::Grid, WorkspaceKeys::Develop] {
+        assert_eq!(
+            resolve(&router, KeyId::L, CONTROL, state(workspace, &on)),
+            None,
+            "{workspace:?}"
+        );
+    }
+}

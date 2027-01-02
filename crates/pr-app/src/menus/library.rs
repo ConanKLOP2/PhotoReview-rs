@@ -44,6 +44,8 @@ pub struct LibraryMenuState {
     pub collection_active: bool,
     /// The switch "keep for every folder"; `None`: no entry.
     pub keep: Option<bool>,
+    /// Ctrl+L shows only the picks: it is named beside that value.
+    pub pick_key: bool,
 }
 
 /// One value of one facet.
@@ -296,7 +298,17 @@ fn facets(build: &mut Builder<'_>, state: &LibraryMenuState) -> Vec<MenuItemMode
                 flags.push((build.text(text), count, ticked, FacetValue::Flag(value)));
             }
         }
-        items.extend(build.facet("Flag", FeatureText::Flag, flags));
+        let picked = build.text(FeatureText::Picked);
+        let mut facet = build.facet("Flag", FeatureText::Flag, flags);
+        if state.pick_key
+            && let Some(entry) = facet
+                .iter_mut()
+                .flat_map(|menu| menu.children.iter_mut())
+                .find(|child| child.text.starts_with(&picked))
+        {
+            entry.shortcut_text = Some("Ctrl+L".to_owned());
+        }
+        items.extend(facet);
     }
     if state.rating || !filter.labels.is_empty() {
         let labels = merged(&counts.labels, &filter.labels, same_label)
