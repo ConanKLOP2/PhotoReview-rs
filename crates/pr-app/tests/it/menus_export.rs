@@ -23,6 +23,7 @@ fn state(running: bool) -> ExportMenuState {
             target: Default::default(),
             sharpening: Default::default(),
             keywords_rating: false,
+            keep_location: false,
         },
         presets: Vec::new(),
         watermark_set_up: false,

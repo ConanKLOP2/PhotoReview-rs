@@ -678,6 +678,7 @@ fn chosen_quality_and_longest_side_reach_the_next_request() {
             target: Default::default(),
             sharpening: Default::default(),
             keywords_rating: false,
+            keep_location: false,
         }
     );
 }
@@ -813,6 +814,7 @@ fn a_quality_chosen_before_the_read_keeps_the_stored_format() {
         target: Default::default(),
         sharpening: Default::default(),
         keywords_rating: false,
+        keep_location: false,
     };
     assert_eq!(rig.options(), expected);
     let file = settings_file(&rig.env);
@@ -983,6 +985,7 @@ fn a_preset_becomes_the_options_by_its_name_and_an_unknown_name_does_nothing() {
         target: Default::default(),
         sharpening: Default::default(),
         keywords_rating: false,
+        keep_location: false,
     };
     let mut rig = Rig::with_settings(|file| {
         store_at(file).save_preset("Web", web.clone(), None).expect("save");

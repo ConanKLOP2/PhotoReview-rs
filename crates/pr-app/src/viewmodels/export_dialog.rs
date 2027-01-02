@@ -78,6 +78,8 @@ pub struct ExportForm {
     pub sharpening: Sharpening,
     /// The file keeps rating, label and keywords.
     pub keywords_rating: bool,
+    /// The file keeps the position of the photo.
+    pub keep_location: bool,
 }
 
 impl ExportForm {
@@ -119,6 +121,7 @@ impl ExportForm {
             folder: String::new(),
             sharpening: Sharpening::None,
             keywords_rating: false,
+            keep_location: false,
         }
     }
 
@@ -142,6 +145,7 @@ impl ExportForm {
         self.folder = options.target.folder.clone().unwrap_or_default();
         self.sharpening = options.sharpening;
         self.keywords_rating = options.keywords_rating;
+        self.keep_location = options.keep_location;
         match &options.watermark {
             Some(mark) => self.show_mark(mark),
             None => self.mark = MarkKind::None,
@@ -446,6 +450,7 @@ impl ExportDialogModel {
             .cleaned(),
             sharpening: form.sharpening,
             keywords_rating: form.keywords_rating,
+            keep_location: form.keep_location,
         })
     }
 

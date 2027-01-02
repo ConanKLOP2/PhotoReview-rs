@@ -11,6 +11,7 @@ pub mod batch_rating_texts;
 pub mod batch_texts;
 pub mod book_texts;
 pub mod burst_texts;
+pub mod cull_action_texts;
 pub mod cull_texts;
 pub mod curve_texts;
 pub mod develop_texts;

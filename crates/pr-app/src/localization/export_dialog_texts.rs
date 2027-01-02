@@ -212,6 +212,11 @@ pub fn keywords_rating(code: &str) -> String {
     pick(code, "Keep rating, label, keywords", "Giữ sao, nhãn, từ khóa")
 }
 
+/// The box that keeps the position of the photo in the file.
+pub fn keep_location(code: &str) -> String {
+    pick(code, "Keep location (GPS)", "Giữ vị trí (GPS)")
+}
+
 /// The button that exports.
 pub fn run(code: &str) -> String {
     pick(code, "Export", "Xuất")

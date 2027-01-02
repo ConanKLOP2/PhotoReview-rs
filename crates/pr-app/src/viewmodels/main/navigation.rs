@@ -39,6 +39,7 @@ use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{ShortcutRouter, WorkspaceKeys};
+use crate::localization::cull_action_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::survey::{MAX_SURVEY_CELLS, MIN_SURVEY_CELLS, MarkOutcome, survey_paths};
@@ -1286,7 +1287,35 @@ impl MainViewModel {
             session.updated_utc = JournalDateTime::utc(DateTimeUtc::now());
             self.persist_session();
         }
-        self.step_core(&Deferred::Next)
+        let mut result = self.step_core(&Deferred::Next);
+        // Rust-only: how many photos of the list were skipped, after what the step itself says.
+        let skipped = self.skipped_listed();
+        if skipped > 0 {
+            let count = cull_action_texts::skipped(&self.language(), skipped);
+            let said = self.event_status.clone();
+            let text = if said.text.is_empty() {
+                count
+            } else {
+                format!("{} {count}", said.text)
+            };
+            result.merge(if said.failed {
+                self.set_failure_status(&text)
+            } else {
+                self.set_status_text(&text)
+            });
+        }
+        result
+    }
+
+    /// Skipped photos that are still listed: moved and deleted ones no longer count.
+    fn skipped_listed(&self) -> usize {
+        self.current_session.as_ref().map_or(0, |session| {
+            session
+                .skipped
+                .iter()
+                .filter(|path| self.catalog.index_of(path) >= 0)
+                .count()
+        })
     }
 
     // ---- sibling folder ----

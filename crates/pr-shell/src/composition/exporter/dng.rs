@@ -150,7 +150,8 @@ impl WicJpegExporter {
         check(cancel)?;
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
-        let exif = self.exif_of(path, &sidecar, &source, request.options.keywords_rating)?;
+        let options = &request.options;
+        let exif = self.exif_of(path, &sidecar, &source, options.keywords_rating, options.keep_location)?;
         let lens = self.lens_of(path, &source, look.asks_database());
         drop(source);
 
@@ -171,6 +172,7 @@ impl WicJpegExporter {
             target: Default::default(),
             sharpening: Sharpening::None,
             keywords_rating: false,
+            keep_location: false,
         };
         // The texts and camera tags are those of the DNG itself.
         let encoded = (self.encoder)(rendered, &options, &ExportExif::of(&[]), cancel).map_err(export_failure)?;

@@ -38,6 +38,7 @@ use crate::coordinators::file_actions::recycle::{FileActionCx, FileActionEvent, 
 use crate::coordinators::presenter::state::{ImagePresenter, PresentRequest};
 use crate::coordinators::traits::IFolderPicker;
 use crate::localization::batch_texts::{self, TransferQuestion};
+use crate::localization::cull_action_texts;
 
 const WORKER: &str = "batch-files";
 
@@ -68,6 +69,10 @@ struct FileRun {
     selected: Vec<String>,
     /// Folded away photos of their stacks, which the batch leaves alone.
     stacks_left: usize,
+    /// Where `selected` came from.
+    from: BatchPhotos,
+    /// Rejected photos a filter or a stack hides: the batch leaves them and the question says so.
+    hidden: usize,
     cancel: CancelToken,
     /// `None` until the question was answered with yes.
     progress: Option<Progress>,
@@ -124,7 +129,16 @@ struct TakenBatch {
     entries: Vec<TakenOut>,
 }
 
-/// Where a new batch takes its photos.
+/// Which photos a batch takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BatchPhotos {
+    /// The selected ones.
+    Selected,
+    /// Every shown photo flagged as rejected, whatever is selected.
+    Rejected,
+}
+
+/// Where a new batch puts its photos.
 #[derive(Debug)]
 enum BatchTo {
     /// The Recycle Bin.
@@ -197,12 +211,12 @@ impl MainViewModel {
 
     /// The Delete key with photos selected.
     pub(super) fn recycle_selection(&mut self) -> ChangeSet {
-        self.begin_file_batch(FileOperationType::Recycle, BatchTo::Bin)
+        self.begin_file_batch(FileOperationType::Recycle, BatchTo::Bin, BatchPhotos::Selected)
     }
 
     /// Move to / Copy to with photos selected.
     pub(super) fn transfer_selection(&mut self, operation: FileOperationType, force_picker: bool) -> ChangeSet {
-        self.begin_file_batch(operation, BatchTo::Picked { force_picker })
+        self.begin_file_batch(operation, BatchTo::Picked { force_picker }, BatchPhotos::Selected)
     }
 
     /// The configured action `index` with photos selected. Its own confirmation gives way to the one of the batch.
@@ -224,11 +238,43 @@ impl MainViewModel {
             });
             return self.set_failure_status(&text);
         }
-        self.begin_file_batch(action.operation, BatchTo::Folder(action.destination.clone()))
+        let to = BatchTo::Folder(action.destination.clone());
+        self.begin_file_batch(action.operation, to, BatchPhotos::Selected)
+    }
+
+    /// The shown rejected photos go to the Recycle Bin, as one batch with its question and one Undo.
+    pub(super) fn recycle_rejected(&mut self) -> ChangeSet {
+        self.begin_file_batch(FileOperationType::Recycle, BatchTo::Bin, BatchPhotos::Rejected)
+    }
+
+    /// The shown rejected photos move to a folder that is always asked for.
+    pub(super) fn move_rejected(&mut self) -> ChangeSet {
+        let to = BatchTo::Picked { force_picker: true };
+        self.begin_file_batch(FileOperationType::Move, to, BatchPhotos::Rejected)
+    }
+
+    /// The photos `from` names now.
+    fn batch_photos(&self, from: BatchPhotos) -> Vec<String> {
+        match from {
+            BatchPhotos::Selected => self.selected_photos(),
+            BatchPhotos::Rejected => self.rejected_photos().map(|found| found.shown).unwrap_or_default(),
+        }
+    }
+
+    /// The set the question is about is still what the command would take.
+    fn file_batch_unchanged(&self, from: BatchPhotos, epoch: i64, list: i32, photos: &[String]) -> bool {
+        match from {
+            BatchPhotos::Selected => self.batch_set_unchanged(epoch, list, photos),
+            BatchPhotos::Rejected => {
+                epoch == self.folder_load_epoch
+                    && list == self.catalog.structural_version()
+                    && self.batch_photos(from) == photos
+            }
+        }
     }
 
     /// Nothing is queued: with anything else under way a batch is refused.
-    fn begin_file_batch(&mut self, operation: FileOperationType, to: BatchTo) -> ChangeSet {
+    fn begin_file_batch(&mut self, operation: FileOperationType, to: BatchTo, from: BatchPhotos) -> ChangeSet {
         if self.is_closed {
             return ChangeSet::default();
         }
@@ -259,7 +305,21 @@ impl MainViewModel {
         if executor.is_busy() {
             return self.show_operation_busy();
         }
-        let selected = self.selected_photos();
+        let mut hidden = 0;
+        let selected = match from {
+            BatchPhotos::Selected => self.selected_photos(),
+            BatchPhotos::Rejected => {
+                // With a flag not read yet nothing is taken: a part of the rejected photos is not what was asked.
+                let Some(found) = self.rejected_photos() else {
+                    return self.read_flags_first();
+                };
+                if found.shown.is_empty() {
+                    return self.show_no_rejected(found.hidden);
+                }
+                hidden = found.hidden;
+                found.shown
+            }
+        };
         let targets: Vec<BatchTarget> = selected
             .iter()
             .filter_map(|path| self.catalog.find(path))
@@ -311,6 +371,8 @@ impl MainViewModel {
             epoch,
             list,
             stacks_left: self.stacks_left(&selected),
+            from,
+            hidden,
             selected,
             cancel: CancelToken::new(),
             progress: None,
@@ -415,6 +477,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let (epoch, list, selected, cancel) = (run.epoch, run.list, run.selected.clone(), run.cancel.clone());
+        let (from, hidden) = (run.from, run.hidden);
         let (operation, destination) = (run.operation, run.destination.clone().unwrap_or_default());
         if cancel.is_canceled() || self.is_closed {
             self.drop_batch();
@@ -429,7 +492,7 @@ impl MainViewModel {
                 return self.set_failure_status(&text);
             }
         };
-        if !self.batch_set_unchanged(epoch, list, &selected) {
+        if !self.file_batch_unchanged(from, epoch, list, &selected) {
             return self.refuse_changed_batch(operation);
         }
         let missing = plan
@@ -488,6 +551,9 @@ impl MainViewModel {
             let folders = folder_count(&plan.items);
             question.push_str(&self.language_text(|code| batch_texts::folders_line(code, folders)));
         }
+        if hidden > 0 {
+            question.push_str(&self.language_text(|code| cull_action_texts::hidden_stay(code, hidden)));
+        }
         let folder_before = self.clock.current_folder();
         if !self.dialog_service.show_confirmation(&title, &question) {
             self.drop_batch();
@@ -496,7 +562,7 @@ impl MainViewModel {
         // The dialog ran a nested loop.
         if cancel.is_canceled()
             || self.clock.current_folder() != folder_before
-            || !self.batch_set_unchanged(epoch, list, &selected)
+            || !self.file_batch_unchanged(from, epoch, list, &selected)
             || self
                 .file_action_controller
                 .executor()

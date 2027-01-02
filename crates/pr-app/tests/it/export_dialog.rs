@@ -65,6 +65,7 @@ fn the_options_of_the_request_come_back_unchanged() {
             target: Default::default(),
             sharpening: Default::default(),
             keywords_rating: false,
+            keep_location: false,
         },
         ExportOptions {
             longest_side: Some(1234),

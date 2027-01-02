@@ -202,6 +202,7 @@ impl MainViewModel {
         entries.extend(self.places_menu());
         entries.extend(self.people_menu());
         entries.extend(self.video_menu());
+        entries.extend(self.cull_menu());
         more_tools_menu(entries, &self.language())
     }
 
@@ -223,6 +224,7 @@ impl MainViewModel {
         result.merge(self.places_action(id));
         result.merge(self.people_action(id));
         result.merge(self.video_action(id));
+        result.merge(self.cull_action(id));
         result
     }
 

@@ -53,6 +53,7 @@ fn web() -> ExportOptions {
         target: Default::default(),
         sharpening: Default::default(),
         keywords_rating: false,
+        keep_location: false,
     }
 }
 
@@ -66,6 +67,7 @@ fn print() -> ExportOptions {
         target: Default::default(),
         sharpening: Default::default(),
         keywords_rating: false,
+        keep_location: false,
     }
 }
 
@@ -148,6 +150,7 @@ fn numbers_are_clamped_and_missing_values_are_the_defaults() {
         target: Default::default(),
         sharpening: Default::default(),
         keywords_rating: false,
+        keep_location: false,
     };
     assert_eq!(loaded.last, ExportOptions::default());
     assert_eq!(
@@ -723,4 +726,32 @@ fn an_unknown_sharpening_hides_the_preset_and_a_wrong_type_is_damage() {
     ] {
         assert!(Fixture::with(text).store().load().is_err(), "{text}");
     }
+}
+
+#[test]
+fn only_a_preset_keeps_the_location_never_the_last_options() {
+    let fixture = Fixture::new();
+    let chosen = ExportOptions {
+        keep_location: true,
+        ..web()
+    };
+
+    fixture
+        .store()
+        .remember(ExportChanges::all(chosen.clone()))
+        .expect("remember");
+    fixture.store().save_preset("Here", chosen, None).expect("save");
+
+    assert_eq!(fixture.json()["last"].get("keep_location"), None);
+    assert_eq!(fixture.json()["presets"][0]["keep_location"], json!(true));
+    let loaded = fixture.store().load().expect("load");
+    assert!(!loaded.last.keep_location);
+    assert!(loaded.presets[0].options.keep_location);
+}
+
+#[test]
+fn a_location_written_into_the_last_options_by_hand_is_not_read() {
+    let fixture = Fixture::with(r#"{"version":1,"last":{"keep_location":true}}"#);
+
+    assert!(!fixture.store().load().expect("load").last.keep_location);
 }

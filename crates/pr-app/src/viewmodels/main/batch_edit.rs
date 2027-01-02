@@ -24,7 +24,9 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
 use pr_imaging::develop::auto::{AutoTone, SAMPLE_LONG_SIDE, auto_tone};
+use pr_imaging::develop::auto_upright::{AutoUprightError, AutoUprightMode, auto_upright};
 use pr_imaging::develop::raw_base::{make_base, make_profiled_base};
+use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::raw_linear::{Denoise, HighlightMode, fill_camera_match, load_camera_profile};
 use pr_imaging::service::PreviewImageService;
 
@@ -36,7 +38,7 @@ use crate::coordinators::develop::{EditLook, EditSource};
 use crate::coordinators::file_action_gate::GateTurn;
 use crate::coordinators::raw_sensor::RawSensorBackend;
 use crate::coordinators::zoom_detail::catch_job;
-use crate::localization::{batch_edit_texts, batch_texts, develop_texts, video_texts};
+use crate::localization::{batch_edit_texts, batch_texts, cull_action_texts, develop_texts, video_texts};
 use crate::menus::edit::EditAction;
 
 const WORKER: &str = "PhotoReviewRs.BatchEdit";
@@ -119,6 +121,13 @@ enum Change {
     Geometry(CopiedGeometry),
     /// The measured values of each file; empty until the job has measured them.
     Auto(HashMap<String, AutoTone>),
+    /// The measured straighten angle of each file, likewise.
+    Level(HashMap<String, i32>),
+}
+
+/// Whether Level may set the angle of `recipe`: a crop, angle or perspective set before is not written over.
+fn can_level(recipe: &EditRecipe) -> bool {
+    recipe.crop.is_none() && recipe.geometry.straighten == 0 && recipe.geometry.perspective == Default::default()
 }
 
 impl Change {
@@ -130,6 +139,13 @@ impl Change {
             Self::Auto(tones) => tones
                 .get(photo)
                 .map_or_else(|| recipe.clone(), |&tone| with_auto_tone(recipe.clone(), tone)),
+            Self::Level(angles) => {
+                let mut next = recipe.clone();
+                if let Some(&angle) = angles.get(photo).filter(|_| can_level(recipe)) {
+                    next.geometry.straighten = angle;
+                }
+                next
+            }
         }
     }
 
@@ -140,6 +156,7 @@ impl Change {
             Self::Lens(_) => batch_edit_texts::paste_lens_title(code),
             Self::Geometry(_) => develop_texts::paste_geometry(code),
             Self::Auto(_) => batch_edit_texts::auto_title(code),
+            Self::Level(_) => cull_action_texts::level_selected(code),
         }
     }
 
@@ -150,6 +167,7 @@ impl Change {
             Self::Lens(_) => batch_edit_texts::confirm_paste_lens(code, photos),
             Self::Geometry(_) => develop_texts::confirm_paste_geometry(code, photos),
             Self::Auto(_) => batch_edit_texts::confirm_auto(code, photos),
+            Self::Level(_) => cull_action_texts::confirm_level(code, photos),
         }
     }
 }
@@ -184,7 +202,7 @@ fn write_change(
             Some(match change {
                 // Each photo gets its own grain.
                 Change::Preset(_) | Change::Paste(_) => with_grain_seed(after, target.identity.fingerprint),
-                Change::Lens(_) | Change::Geometry(_) | Change::Auto(_) => after,
+                Change::Lens(_) | Change::Geometry(_) | Change::Auto(_) | Change::Level(_) => after,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -192,15 +210,15 @@ fn write_change(
     Ok(Some(batch))
 }
 
-/// The automatic values of the picture at `photo` with the crop, turns and sensor values of `look`; `None` when it
-/// cannot be read.
-fn measure(
+/// What `of` finds in the picture at `photo` with the sensor values of `look`; `None` when it cannot be read.
+fn measure<T>(
     previews: &PreviewImageService,
     sensor: Option<&RawSensorBackend>,
     photo: &str,
     look: &EditLook,
     cancel: &CancelToken,
-) -> Option<AutoTone> {
+    of: impl FnOnce(&PixelBuffer) -> Option<T>,
+) -> Option<T> {
     if look.raw.is_on() && is_raw_path(photo) {
         let backend = sensor.filter(|backend| backend.unavailable.is_none())?;
         let request = DecodeRequest::with_box(photo, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Preload);
@@ -234,10 +252,10 @@ fn measure(
             }
             make_base(&image, &raw, SENSOR_PIXELS).ok()?
         };
-        auto_tone(&base, look, cancel).ok()
+        of(&base)
     } else {
         let preview = previews.get_preview_path(photo).wait().ok()?;
-        auto_tone(preview.platform_image().as_pixels()?, look, cancel).ok()
+        of(preview.platform_image().as_pixels()?)
     }
 }
 
@@ -259,10 +277,11 @@ fn write_auto(
             return Ok(None);
         }
         progress(done);
-        let tone = source
-            .open(photo)
-            .ok()
-            .and_then(|handle| measure(previews, sensor, photo, &EditLook::of(&handle.recipe), cancel));
+        let tone = source.open(photo).ok().and_then(|handle| {
+            let look = EditLook::of(&handle.recipe);
+            let of = |pixels: &PixelBuffer| auto_tone(pixels, &look, cancel).ok();
+            measure(previews, sensor, photo, &look, cancel, of)
+        });
         match tone {
             Some(tone) => {
                 tones.insert(photo.clone(), tone);
@@ -272,6 +291,54 @@ fn write_auto(
         }
     }
     let written = write_change(source, &measured, Change::Auto(tones), cancel)?;
+    Ok(written.map(|mut batch| {
+        batch.failed.extend(unread);
+        batch
+    }))
+}
+
+/// [`write_auto`] for the straighten angle alone. A photo that has a crop, angle or perspective, or no clear horizon,
+/// is left alone; one that cannot be read is reported.
+fn write_level(
+    source: &dyn EditSource,
+    previews: &PreviewImageService,
+    sensor: Option<&RawSensorBackend>,
+    photos: &[String],
+    cancel: &CancelToken,
+    progress: &dyn Fn(usize),
+) -> Result<Option<EditBatch>, String> {
+    let mut angles = HashMap::new();
+    let mut measured = Vec::new();
+    let mut unread = Vec::new();
+    for (done, photo) in photos.iter().enumerate() {
+        if cancel.is_canceled() {
+            return Ok(None);
+        }
+        progress(done);
+        let Ok(handle) = source.open(photo) else {
+            unread.push((photo.clone(), EditFailure::Unreadable));
+            continue;
+        };
+        if !can_level(&handle.recipe) {
+            continue;
+        }
+        let look = EditLook::of(&handle.recipe);
+        let found = measure(previews, sensor, photo, &look, cancel, |pixels| {
+            Some(auto_upright(pixels, &look, AutoUprightMode::Level, cancel))
+        });
+        match found {
+            Some(Ok(upright)) => {
+                angles.insert(photo.clone(), upright.straighten);
+                measured.push(photo.clone());
+            }
+            Some(Err(AutoUprightError::Weak | AutoUprightError::Straight)) => {}
+            Some(Err(AutoUprightError::Canceled)) => return Ok(None),
+            Some(Err(AutoUprightError::Unreadable)) | None => {
+                unread.push((photo.clone(), EditFailure::Unreadable));
+            }
+        }
+    }
+    let written = write_change(source, &measured, Change::Level(angles), cancel)?;
     Ok(written.map(|mut batch| {
         batch.failed.extend(unread);
         batch
@@ -407,6 +474,18 @@ impl MainViewModel {
             let text = self.edit_text(batch_edit_texts::nothing_copied);
             return self.set_status_text(&text);
         };
+        self.change_selection(source, change)
+    }
+
+    /// The selected photos get the straighten angle their own lines ask for.
+    pub(super) fn level_selection(&mut self) -> ChangeSet {
+        let Some(source) = self.edit.source.clone().filter(|_| !self.is_closed) else {
+            return ChangeSet::default();
+        };
+        self.change_selection(source, Change::Level(HashMap::new()))
+    }
+
+    fn change_selection(&mut self, source: Arc<dyn EditSource>, change: Change) -> ChangeSet {
         // A change of this window goes to the store first.
         self.flush_edit();
         if self.edit_batch_refused() {
@@ -456,7 +535,9 @@ impl MainViewModel {
         self.active_gate_turn = turn;
         let files: Vec<String> = photos.iter().map(|(_, file)| file.clone()).collect();
         let database = matches!(&change, Change::Lens(lens) if lens.database > 0);
-        let auto = matches!(&change, Change::Auto(_));
+        let level = matches!(&change, Change::Level(_));
+        // Both measure each photo first: a window close may stop them.
+        let auto = level || matches!(&change, Change::Auto(_));
         let kind = RunKind::Apply {
             photos,
             database,
@@ -470,6 +551,11 @@ impl MainViewModel {
         }
         let previews = Arc::clone(&self.preview_service);
         let sensor = self.batch_edit.sensor.clone();
+        if level {
+            return self.start_edit_job(kind, move |cancel, progress| {
+                write_level(source.as_ref(), &previews, sensor.as_ref(), &files, cancel, progress)
+            });
+        }
         self.start_edit_job(kind, move |cancel, progress| {
             write_auto(source.as_ref(), &previews, sensor.as_ref(), &files, cancel, progress)
         })

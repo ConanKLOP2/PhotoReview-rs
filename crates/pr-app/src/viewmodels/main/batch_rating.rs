@@ -19,7 +19,7 @@ use super::rating::NamedApply;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::metadata::{BatchChange, MetadataCoordinator, UndoRecord, field};
 use crate::localization::feature_texts::{FeatureText, text_for};
-use crate::localization::{batch_rating_texts, batch_texts};
+use crate::localization::{batch_rating_texts, batch_texts, cull_action_texts};
 
 /// What [`MainViewModel::apply_to_each`] asks about; changes of the other kinds are left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,8 @@ pub enum EachQuestion {
     Keywords,
     Ratings,
     Texts,
+    /// Pick and reject flags.
+    Flags,
 }
 
 impl EachQuestion {
@@ -36,6 +38,7 @@ impl EachQuestion {
             (Self::Keywords, XmpChange::Keywords(_))
                 | (Self::Ratings, XmpChange::Rating(_))
                 | (Self::Texts, XmpChange::Text(_))
+                | (Self::Flags, XmpChange::Flag(_))
         )
     }
 }
@@ -360,6 +363,9 @@ impl MainViewModel {
             }
             EachQuestion::Texts => {
                 batch_rating_texts::confirm_suggested_texts(code, &first, photos.len(), rewrites, lone_jpeg)
+            }
+            EachQuestion::Flags => {
+                cull_action_texts::confirm_keep_one(code, photos.len().saturating_sub(1), rewrites, lone_jpeg)
             }
         });
         let folder_before = self.clock.current_folder();

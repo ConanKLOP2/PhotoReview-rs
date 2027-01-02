@@ -8,7 +8,9 @@
 use std::io::{self, Write};
 
 use crate::wic::export::{ExportContent, ExportError};
-use crate::wic::export_exif::{BYTE, ExportExif, Field, Fields, RATIONAL, SHORT, TAG_EXIF_IFD, ifd_size, write_ifd};
+use crate::wic::export_exif::{
+    BYTE, ExportExif, Field, Fields, RATIONAL, SHORT, TAG_EXIF_IFD, TAG_GPS_IFD, ifd_size, write_ifd,
+};
 use crate::wic::export_tiff::{STRIP_BYTES, longs, too_large, write_samples};
 
 /// The `Software` tag of every file written here: how a reader knows the app's own DNG.
@@ -230,6 +232,7 @@ impl DngContent {
             })
             .collect();
 
+        let gps = exif.gps();
         let (mut main, exif) = exif.fields(crop_width, crop_height);
         main.insert(TAG_NEW_SUBFILE_TYPE, Field::long(1)); // preview
         main.insert(TAG_IMAGE_WIDTH, Field::long(preview_width));
@@ -251,6 +254,9 @@ impl DngContent {
             main.insert(TAG_XMP, bytes(BYTE, packet));
         }
         main.insert(TAG_EXIF_IFD, Field::long(0));
+        if gps.is_some() {
+            main.insert(TAG_GPS_IFD, Field::long(0));
+        }
         main.insert(TAG_DNG_VERSION, bytes(BYTE, vec![1, 4, 0, 0]));
         main.insert(TAG_DNG_BACKWARD_VERSION, bytes(BYTE, vec![1, 2, 0, 0]));
         main.insert(TAG_UNIQUE_CAMERA_MODEL, ascii(&camera_model));
@@ -278,7 +284,8 @@ impl DngContent {
         raw.insert(TAG_DEFAULT_CROP_SIZE, longs(&[crop_width, crop_height]));
 
         let exif_offset = 8 + ifd_size(&main);
-        let raw_offset = exif_offset + ifd_size(&exif);
+        let gps_offset = exif_offset + ifd_size(&exif);
+        let raw_offset = gps_offset + gps.map_or(0, ifd_size);
         let preview_offset = raw_offset + ifd_size(&raw);
         let strips_start = (preview_offset as u64).saturating_add(u64::from(preview_bytes).next_multiple_of(2));
         let total = strips_start.saturating_add(image_bytes);
@@ -298,11 +305,17 @@ impl DngContent {
         main.insert(TAG_STRIP_OFFSETS, Field::long(preview_offset as u32));
         main.insert(TAG_SUB_IFDS, Field::long(raw_offset as u32));
         main.insert(TAG_EXIF_IFD, Field::long(exif_offset as u32));
+        if gps.is_some() {
+            main.insert(TAG_GPS_IFD, Field::long(gps_offset as u32));
+        }
         raw.insert(TAG_STRIP_OFFSETS, longs(&offsets));
 
         let mut head = b"II*\0\x08\0\0\0".to_vec();
         write_ifd(&mut head, &main);
         write_ifd(&mut head, &exif);
+        if let Some(gps) = gps {
+            write_ifd(&mut head, gps);
+        }
         write_ifd(&mut head, &raw);
         head.extend_from_slice(&preview_jpeg);
         if head.len() % 2 != 0 {

@@ -94,7 +94,8 @@ impl WicJpegExporter {
         check(cancel)?;
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
-        let exif = self.exif_of(path, &sidecar, &source, request.options.keywords_rating)?;
+        let options = &request.options;
+        let exif = self.exif_of(path, &sidecar, &source, options.keywords_rating, options.keep_location)?;
         let lens = self.lens_of(path, &source, look.asks_database());
         drop(source);
 
@@ -144,6 +145,7 @@ impl WicJpegExporter {
                 target: Default::default(),
                 sharpening: Sharpening::None,
                 keywords_rating: false,
+                keep_location: false,
             };
             let gain = self.jpeg_of(Arc::new(grey_picture(&map)?), &options, &ExportExif::of(&[]), cancel)?;
             Box::new(GainMapContent::new(&primary, &gain, map.max_log2).map_err(export_failure)?)

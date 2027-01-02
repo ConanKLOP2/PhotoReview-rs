@@ -38,6 +38,7 @@ use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::{DATE_TOKEN, is_name_pattern};
 use pr_core::edit::export_settings::Watermark;
 use pr_core::edit::store::identify;
+use pr_core::metadata::gps::{GeoPoint, location_from_xmp};
 use pr_core::metadata::{TextValues, XmpError, XmpMetadata, export_marks, export_sidecar, merge_export_text};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
@@ -47,6 +48,7 @@ use pr_imaging::develop::raw_base::{
 };
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{LensProfile, Look, ProfileState, RawRecipe, RenderScale};
+use pr_imaging::gps::{LocationRead, from_jpeg_bytes, from_tiff};
 use pr_imaging::metadata_reader::ExifReader;
 use pr_imaging::output_sharpen::{sharpen, sharpen16};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
@@ -59,7 +61,7 @@ use pr_imaging::watermark::{WatermarkRaster, stamp, stamp16};
 use pr_platform_win::wic::export::{
     ExportContent, ExportError, PublishTarget, encode_export_jpeg, is_available_folder, publish_export_to,
 };
-use pr_platform_win::wic::export_exif::ExportExif;
+use pr_platform_win::wic::export_exif::{ExportExif, source_exif_block};
 use pr_platform_win::wic::export_png::PngContent;
 use pr_platform_win::wic::export_tiff::TiffContent;
 use pr_platform_win::wic::scaler::resize;
@@ -233,6 +235,32 @@ struct Loaded {
 struct Sidecar {
     texts: TextValues,
     bytes: Option<Vec<u8>>,
+}
+
+/// The position to keep: that of the sidecar, else that of the photo file `source` (a JPEG or a TIFF-structured one;
+/// of other containers only a sidecar is read). A position that cannot be read refuses the export: the file may hold
+/// one the sidecar replaced.
+fn location_of(sidecar: Option<&[u8]>, source: &[u8]) -> Result<Option<GeoPoint>, ExportFailure> {
+    let failed = |reason: &str| ExportFailure::PhotoInfo(format!("the location cannot be read: {reason}"));
+    if let Some(text) = sidecar
+        && let Some(point) = location_from_xmp(text).map_err(|error| failed(&error.to_string()))?
+    {
+        return Ok(Some(point));
+    }
+    let read = if source.starts_with(&[0xFF, 0xD8]) {
+        from_jpeg_bytes(source)
+    } else {
+        let mut block = source_exif_block(source);
+        if block.is_empty() {
+            return Ok(None);
+        }
+        from_tiff(&mut block)
+    };
+    match read {
+        LocationRead::Found(point) => Ok(Some(point)),
+        LocationRead::Absent => Ok(None),
+        LocationRead::Failed(reason) => Err(failed(reason)),
+    }
 }
 
 /// The watermark overlay drawn last, for pictures of `size`.
@@ -705,13 +733,15 @@ impl WicJpegExporter {
     }
 
     /// What an export of the photo at `path`, whose file holds `source`, keeps beside the pixels: the camera EXIF, the
-    /// texts, `sidecar` being that of [`Self::sidecar_of`], and with `keep_marks` the rating, label and keywords.
+    /// texts, `sidecar` being that of [`Self::sidecar_of`], with `keep_marks` the rating, label and keywords, and with
+    /// `keep_location` the position ([`location_of`]).
     fn exif_of(
         &self,
         path: &str,
         sidecar: &Sidecar,
         source: &[u8],
         keep_marks: bool,
+        keep_location: bool,
     ) -> Result<ExportExif, ExportFailure> {
         let unreadable = |error: std::io::Error| ExportFailure::PhotoInfo(error.to_string());
         let texts = merge_export_text(path, &sidecar.texts, source).map_err(unreadable)?;
@@ -720,13 +750,22 @@ impl WicJpegExporter {
         } else {
             XmpMetadata::default()
         };
-        ExportExif::of(source).with_metadata(texts, &marks).map_err(|error| {
+        let location = if keep_location {
+            location_of(sidecar.bytes.as_deref(), source)?
+        } else {
+            None
+        };
+        let exif = ExportExif::of(source).with_metadata(texts, &marks).map_err(|error| {
             ExportFailure::Process(match error {
                 XmpError::TooLarge => {
                     "the title, caption, keywords and other texts do not fit in the exported file".to_owned()
                 }
                 other => other.to_string(),
             })
+        })?;
+        Ok(match location {
+            Some(point) => exif.with_location(point),
+            None => exif,
         })
     }
 
@@ -778,7 +817,8 @@ impl WicJpegExporter {
         // Only a few tags of the file are needed from here on.
         // The requests of one job share their options.
         let keep_marks = requests.iter().any(|request| request.options.keywords_rating);
-        let exif = self.exif_of(path, &sidecar, &source, keep_marks)?;
+        let keep_location = requests.iter().any(|request| request.options.keep_location);
+        let exif = self.exif_of(path, &sidecar, &source, keep_marks, keep_location)?;
         let lens = self.lens_of(
             path,
             &source,
@@ -1131,7 +1171,8 @@ impl WicJpegExporter {
         let look = matched(linear, &decode, &image, &request.edit);
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
-        let exif = self.exif_of(path, &sidecar, &source, request.options.keywords_rating)?;
+        let options = &request.options;
+        let exif = self.exif_of(path, &sidecar, &source, options.keywords_rating, options.keep_location)?;
         drop(source);
 
         stage(ExportStage::Processing);

@@ -45,6 +45,15 @@ use crate::localization::search_texts::{self, SearchText};
 use crate::menus::collections::display_name;
 use crate::menus::library::{LibraryAction, LibraryMenuState, shorten};
 
+/// The rejected photos of the folder or list.
+#[derive(Debug)]
+pub(super) struct RejectedPhotos {
+    /// Those the list shows, in shown order.
+    pub(super) shown: Vec<String>,
+    /// How many a filter or a collapsed stack hides.
+    pub(super) hidden: usize,
+}
+
 #[derive(Debug)]
 struct ViewRequest {
     filter: Filter,
@@ -851,6 +860,41 @@ impl MainViewModel {
             let needs = Needs { exif: false, xmp: true };
             index.request(selected.iter().map(String::as_str), needs);
         }
+        true
+    }
+
+    /// The photos of the folder or list that are flagged as rejected; `None` while a flag is not read yet.
+    pub(super) fn rejected_photos(&self) -> Option<RejectedPhotos> {
+        let index = self.library.index.as_ref()?;
+        let mut rejected = 0_usize;
+        for entry in self.catalog.base_entry_refs() {
+            let meta = index.meta_cow(entry.path());
+            if meta.xmp.ready()?.flag == FlagValue::Reject {
+                rejected += 1;
+            }
+        }
+        let shown: Vec<String> = self
+            .catalog
+            .paths()
+            .iter()
+            .filter(|path| {
+                let meta = index.meta_cow(path);
+                meta.xmp.ready().is_some_and(|xmp| xmp.flag == FlagValue::Reject)
+            })
+            .cloned()
+            .collect();
+        let hidden = rejected.saturating_sub(shown.len());
+        Some(RejectedPhotos { shown, hidden })
+    }
+
+    /// Asks the index for the sidecar of every photo, shown or hidden. False without an index.
+    pub(super) fn request_flags(&mut self) -> bool {
+        let Some(index) = self.library.index.as_mut() else {
+            return false;
+        };
+        let entries = self.catalog.base_entry_refs();
+        let needs = Needs { exif: false, xmp: true };
+        index.request(entries.into_iter().map(CatalogEntry::path), needs);
         true
     }
 

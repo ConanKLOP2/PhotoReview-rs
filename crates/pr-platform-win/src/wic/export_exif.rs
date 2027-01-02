@@ -1,7 +1,9 @@
 //! Rust-only EXIF block of an exported JPEG (docs/LIGHTROOM-PLAN.md, E6). Pure: no WIC, no I/O.
 //!
 //! The block is BUILT from a whitelist of capture-date and camera tags rather than copied, so GPS, the maker note, the
-//! embedded thumbnail and serial numbers cannot get through. Orientation is always 1: the exported pixels are upright.
+//! embedded thumbnail and serial numbers cannot get through. Only when the user asks to keep the location is a GPS IFD
+//! built, from the three numbers of the position alone ([`ExportExif::with_location`]). Orientation is always 1: the
+//! exported pixels are upright.
 //! The source EXIF is untrusted: every offset is bounds-checked and a damaged block only gives fewer tags.
 //!
 //! An export of a photo (not of a merged picture) also keeps its title, caption, creator, copyright and usage terms in
@@ -11,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use pr_core::metadata::gps::GeoPoint;
 use pr_core::metadata::{TextField, TextValues, XmpError, XmpMetadata, export_packet_with};
 use pr_imaging::exif_parser::{self, MAX_IFD_ENTRIES};
 use pr_imaging::tiff;
@@ -30,6 +33,7 @@ const TAG_COPYRIGHT: u16 = 0x8298;
 const EXIF_HEADER: &[u8] = b"Exif\0\0";
 const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 pub(crate) const TAG_EXIF_IFD: u16 = 0x8769;
+pub(crate) const TAG_GPS_IFD: u16 = 0x8825;
 const TAG_EXIF_VERSION: u16 = 0x9000;
 const TAG_COLOR_SPACE: u16 = 0xA001;
 const TAG_PIXEL_WIDTH: u16 = 0xA002;
@@ -256,6 +260,70 @@ pub struct ExportExif {
     copyright: Option<Field>,
     /// The XMP packet of the texts.
     xmp: Option<Arc<[u8]>>,
+    /// The GPS IFD, only when the location is kept.
+    gps: Option<Fields>,
+}
+
+fn rationals(values: &[(u32, u32)]) -> Field {
+    Field {
+        field_type: RATIONAL,
+        // One or three values.
+        count: values.len() as u32,
+        bytes: values
+            .iter()
+            .flat_map(|&(numerator, denominator)| [numerator.to_le_bytes(), denominator.to_le_bytes()])
+            .flatten()
+            .collect(),
+    }
+}
+
+/// Degrees, minutes and seconds (to 1/10000) of the size of `value`. The total is rounded first, so that no part
+/// reaches 60.
+fn angle(value: f64) -> Field {
+    // At most 180 * 36 000 000; `as` saturates and reads a NaN as 0.
+    let total = (value.abs() * 36_000_000.0).round() as u64;
+    let degrees = u32::try_from(total / 36_000_000).unwrap_or(u32::MAX);
+    let minutes = u32::try_from(total / 600_000 % 60).unwrap_or(0);
+    let seconds = u32::try_from(total % 600_000).unwrap_or(0);
+    rationals(&[(degrees, 1), (minutes, 1), (seconds, 10_000)])
+}
+
+fn reference(letter: u8) -> Field {
+    Field {
+        field_type: ASCII,
+        count: 2,
+        bytes: vec![letter, 0],
+    }
+}
+
+/// The GPS IFD of `point`: latitude, longitude and, when known, altitude. Nothing else of a source is taken.
+fn gps_fields(point: GeoPoint) -> Fields {
+    let mut fields = Fields::new();
+    fields.insert(
+        0,
+        Field {
+            field_type: BYTE,
+            count: 4,
+            bytes: vec![2, 3, 0, 0],
+        },
+    );
+    fields.insert(1, reference(if point.latitude < 0.0 { b'S' } else { b'N' }));
+    fields.insert(2, angle(point.latitude));
+    fields.insert(3, reference(if point.longitude < 0.0 { b'W' } else { b'E' }));
+    fields.insert(4, angle(point.longitude));
+    if let Some(altitude) = point.altitude {
+        fields.insert(
+            5,
+            Field {
+                field_type: BYTE,
+                count: 1,
+                bytes: vec![u8::from(altitude < 0.0)],
+            },
+        );
+        // Centimetres; `as` saturates.
+        fields.insert(6, rationals(&[((altitude.abs() * 100.0).round() as u32, 100)]));
+    }
+    fields
 }
 
 /// The trimmed text of an ASCII field of the source (read as Latin-1 when it is not UTF-8, as a lone copyright sign
@@ -306,7 +374,20 @@ impl ExportExif {
             artist,
             copyright,
             xmp: None,
+            gps: None,
         }
+    }
+
+    /// Keeps the position `point` in a GPS IFD.
+    #[must_use]
+    pub fn with_location(mut self, point: GeoPoint) -> Self {
+        self.gps = Some(gps_fields(point));
+        self
+    }
+
+    /// The GPS IFD a writer puts behind the Exif IFD, with [`TAG_GPS_IFD`] of IFD0 naming it.
+    pub(crate) fn gps(&self) -> Option<&Fields> {
+        self.gps.as_ref()
     }
 
     /// Keeps `texts` ([`pr_core::metadata::export_text`]) as XMP. Where they name no creator or copyright, the Artist
@@ -400,12 +481,21 @@ impl ExportExif {
         let (mut main, exif) = self.fields(width, height);
         // Inline, so filling in the real offset below does not change the size of IFD0.
         main.insert(TAG_EXIF_IFD, Field::long(0));
+        if self.gps.is_some() {
+            main.insert(TAG_GPS_IFD, Field::long(0));
+        }
         let exif_offset = 8 + ifd_size(&main);
         main.insert(TAG_EXIF_IFD, Field::long(exif_offset as u32)); // a few KiB at most
+        if self.gps.is_some() {
+            main.insert(TAG_GPS_IFD, Field::long((exif_offset + ifd_size(&exif)) as u32));
+        }
 
         let mut out = b"II*\0\x08\0\0\0".to_vec();
         write_ifd(&mut out, &main);
         write_ifd(&mut out, &exif);
+        if let Some(gps) = &self.gps {
+            write_ifd(&mut out, gps);
+        }
         out
     }
 }
@@ -453,4 +543,28 @@ fn insert_segments(jpeg: &[u8], segments: &[(&[u8], &[u8])]) -> Option<Vec<u8>> 
     }
     out.extend_from_slice(tail);
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use pr_core::metadata::gps::GeoPoint;
+    use pr_imaging::gps::{LocationRead, from_tiff};
+
+    use super::ExportExif;
+
+    // The pure bytes of the block: a position is written only when asked for, and reads back.
+    #[test]
+    fn a_kept_location_reads_back_and_no_location_is_written_without_it() {
+        let plain = ExportExif::of(&[]).block(10, 10);
+        assert_eq!(from_tiff(&mut plain.as_slice()), LocationRead::Absent);
+
+        let point = GeoPoint::new(-33.5, 151.25, Some(-12.5)).expect("point");
+        let block = ExportExif::of(&[]).with_location(point).block(10, 10);
+        let LocationRead::Found(read) = from_tiff(&mut block.as_slice()) else {
+            panic!("no position");
+        };
+        assert!((read.latitude + 33.5).abs() < 1e-6, "{read:?}");
+        assert!((read.longitude - 151.25).abs() < 1e-6, "{read:?}");
+        assert_eq!(read.altitude, Some(-12.5));
+    }
 }
