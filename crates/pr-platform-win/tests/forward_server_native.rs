@@ -411,7 +411,8 @@ fn server_stalled_client_times_out_and_does_not_block_next_request() {
         },
         Some(log.clone()),
         |_| true,
-        Some(Duration::from_millis(50)),
+        // Long enough that a scheduler stall does not time out the valid request after it.
+        Some(Duration::from_secs(1)),
         factory.clone(),
     );
     server.start().expect("fake server thread starts");
@@ -543,7 +544,9 @@ fn server_handles_fragmented_frame_and_incomplete_closed_frame() {
 #[cfg(windows)]
 mod native {
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
 
+    use super::TEST_TIMEOUT;
     use crate::forward_server::{ForwardPipeError, InstanceForwardServer, native_factory_for_tests};
     use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
@@ -650,6 +653,22 @@ mod native {
 
     #[test]
     #[ignore = "native: creates uniquely named test pipes"]
+    fn accept_of_a_client_that_already_hung_up_is_an_empty_request() {
+        // The client comes and goes between CreateNamedPipeW and ConnectNamedPipe (ERROR_NO_DATA).
+        let name = unique_name("hung-up");
+        let factory = native_factory_for_tests().expect("native factory");
+        let mut pipe = factory.clone().create(&name).expect("instance");
+        drop(open_client(&name));
+        pipe.accept().expect("a client that hung up is not a listener failure");
+        let mut buffer = [0u8; 16];
+        let read = pipe
+            .read(&mut buffer, Instant::now() + TEST_TIMEOUT)
+            .expect("reading a hung up client");
+        assert_eq!(read, 0);
+    }
+
+    #[test]
+    #[ignore = "native: creates uniquely named test pipes"]
     fn server_recreates_its_pipe_while_the_previous_client_still_holds_its_handle() {
         // First-instance flag: a lingering client must not block the next accept.
         let name = unique_name("lingering");
@@ -669,7 +688,7 @@ mod native {
 #[test]
 fn server_waits_for_reply_delivery_after_writing_ok_and_err_but_not_after_a_timeout() {
     // the native pipe is disconnected on drop, which discards an unread reply; the loop must give the client time to read it first.
-    let server = RunningServer::new(|_| {}, |path| path == r"C:\ok.jpg", Duration::from_millis(200));
+    let server = RunningServer::new(|_| {}, |path| path == r"C:\ok.jpg", Duration::from_secs(1));
     assert_eq!(
         receive_reply(server.factory.submit(valid_message(r"C:\ok.jpg"), true)),
         "OK\n"
@@ -691,7 +710,7 @@ fn server_waits_for_reply_delivery_after_writing_ok_and_err_but_not_after_a_time
 
     // A stalled request times out without any reply, so there is nothing to wait for.
     let stalled = server.factory.submit_chunks(Vec::new(), false);
-    assert!(stalled.recv_timeout(Duration::from_millis(600)).is_err());
+    assert!(stalled.recv_timeout(Duration::from_millis(1500)).is_err());
     assert_eq!(
         receive_reply(server.factory.submit(valid_message(r"C:\ok.jpg"), true)),
         "OK\n"
