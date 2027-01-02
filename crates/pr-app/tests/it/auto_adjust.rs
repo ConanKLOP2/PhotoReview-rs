@@ -15,6 +15,7 @@ use pr_app::input::primitives::{KeyModifiers, PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, WorkspaceKeys};
 use pr_app::localization::batch_edit_texts;
+use pr_app::localization::develop_texts;
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::edit::{AutoKind, EditParam};
@@ -369,6 +370,29 @@ fn an_answer_for_a_photo_left_behind_is_dropped() {
     assert_eq!(env.vm.edit_recipe(), Some(EditRecipe::default()));
     assert_eq!(edits.recipe("a.jpg"), EditRecipe::default());
     assert_eq!(edits.recipe("b.jpg"), EditRecipe::default());
+}
+
+#[test]
+fn a_measuring_auto_says_so_and_a_dropped_answer_is_said() {
+    let (mut env, _) = editing(Scene::DimWarm, EditRecipe::default());
+    ask(&mut env, AutoKind::Tone);
+    assert_eq!(env.vm.status_text(), develop_texts::auto_measuring("en"));
+    let (photo, epoch) = target(&env);
+    env.vm.edit_set(&photo, epoch, EditParam::Contrast, 33);
+
+    settle(&mut env);
+
+    assert_eq!(env.vm.status_text(), develop_texts::auto_discarded("en"));
+}
+
+#[test]
+fn the_measuring_line_goes_when_the_values_arrive() {
+    let (mut env, _) = editing(Scene::DimWarm, EditRecipe::default());
+    ask(&mut env, AutoKind::Tone);
+
+    settle(&mut env);
+
+    assert_ne!(env.vm.status_text(), develop_texts::auto_measuring("en"));
 }
 
 #[test]

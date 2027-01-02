@@ -12,6 +12,7 @@ pub mod batch_texts;
 pub mod book_texts;
 pub mod burst_texts;
 pub mod curve_texts;
+pub mod develop_texts;
 pub mod export;
 pub mod export_dialog_texts;
 pub mod export_texts;

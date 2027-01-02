@@ -69,6 +69,7 @@ use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::batch_edit_texts;
 use crate::localization::curve_texts::{self, CurveText};
+use crate::localization::develop_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::look_texts::{self, LookText};
 use crate::localization::proof_texts;
@@ -2065,6 +2066,9 @@ impl MainViewModel {
                 inbox.send(MainEvent::Edit(EditEvent::AutoMeasured { id, found }));
             }),
         );
+        // A slow measurement (sensor data, upright) must not look like a dead button.
+        let text = self.with_ctx(|ctx| develop_texts::auto_measuring(ctx.texts.code()));
+        result.merge(self.set_edit_status(text));
         result
     }
 
@@ -2078,7 +2082,8 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         if self.edit_recipe().as_ref() != Some(&job.recipe) || self.is_edit_dragging() || !self.deferred.is_empty() {
-            return ChangeSet::default();
+            let text = self.with_ctx(|ctx| develop_texts::auto_discarded(ctx.texts.code()));
+            return self.set_edit_status(text);
         }
         let refusal = match found {
             Some(AutoFound::Tone(tone)) => {
