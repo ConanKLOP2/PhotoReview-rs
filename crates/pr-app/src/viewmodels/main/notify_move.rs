@@ -425,6 +425,7 @@ impl MainViewModel {
                 self.end_list_view();
                 self.current_session = Some(session); // loaded once by FolderLoadCoordinator (APP-02)
                 self.on_folder_shown(&folder);
+                self.note_recent_folder(&folder);
                 if !self.skipped_entries.is_empty() {
                     result.merge(self.set_skipped_entries(Vec::new())); // a new load; OnFilesSkipped follows if needed
                 }

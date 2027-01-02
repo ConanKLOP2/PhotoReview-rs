@@ -1936,13 +1936,18 @@ impl MainViewModel {
             return self.status_text();
         }
         if !self.has_images() && self.current_session.is_none() && self.folder_text_folder.is_none() {
-            return self.with_ctx(|ctx| {
+            let mut text = self.with_ctx(|ctx| {
                 format!(
                     "{}\n{}",
                     ctx.texts.get(pr_l10n::keys::MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP),
                     crate::overlay::center_message::drop_hint(ctx.texts.code())
                 )
             });
+            if let Some(line) = self.recent_hint() {
+                text.push('\n');
+                text.push_str(&line);
+            }
+            return text;
         }
         String::new()
     }

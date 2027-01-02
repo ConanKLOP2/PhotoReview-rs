@@ -23,6 +23,7 @@ use pr_core::edit::preset::PresetStore;
 use pr_core::edit::store::EditStore;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::LibraryStore;
+use pr_core::library::recent_folders::RecentFoldersStore;
 use pr_core::library::searches::SearchStore;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
@@ -419,6 +420,11 @@ pub fn create_main_view_model(
     view_model.set_collection_store(Arc::new(CollectionStore::new(
         services.file_system(),
         services.paths().collections_file(),
+    )));
+    // Rust-only: "Recent folders". One small read, and only when the file is there.
+    view_model.set_recent_store(Arc::new(RecentFoldersStore::new(
+        services.file_system(),
+        services.paths().recent_folders_file(),
     )));
     // Rust-only: read when the saved filters panel is first shown, not here.
     let searches = Arc::new(SearchStore::new(

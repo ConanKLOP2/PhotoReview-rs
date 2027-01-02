@@ -75,6 +75,7 @@ mod print;
 mod proof;
 mod range_map;
 mod rating;
+mod recent;
 mod removal;
 pub mod rename;
 pub mod rename_prompt;

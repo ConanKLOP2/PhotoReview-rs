@@ -14,6 +14,7 @@ use super::photo_book::{PhotoBookEvent, PhotoBookState};
 use super::places::{PlacesEvent, PlacesState};
 use super::print::{PrintEvent, PrintState};
 use super::proof::{ProofEvent, ProofState};
+use super::recent::RecentState;
 use super::second_screen::{SecondScreenEvent, SecondScreenState};
 use super::slideshow::{SlideshowEvent, SlideshowState};
 use super::stacks::{StacksEvent, StacksState};
@@ -47,6 +48,7 @@ pub(super) struct Features {
     pub(super) places: PlacesState,
     pub(super) people: PeopleState,
     pub(super) video: VideoState,
+    pub(super) recent: RecentState,
     close_waiters: CloseWaiters,
 }
 

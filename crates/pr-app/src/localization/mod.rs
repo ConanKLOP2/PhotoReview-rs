@@ -28,6 +28,7 @@ pub mod place_texts;
 pub mod print_texts;
 pub mod proof_texts;
 pub mod range_texts;
+pub mod recent_texts;
 pub mod search_texts;
 pub mod second_screen_texts;
 pub mod service;

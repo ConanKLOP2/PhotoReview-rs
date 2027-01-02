@@ -76,6 +76,11 @@ impl AppPaths {
         self.user_root().join("collections.json")
     }
 
+    /// Rust-only: the folders shown last, shared by every window.
+    pub fn recent_folders_file(&self) -> PathBuf {
+        self.user_root().join("recent-folders.json")
+    }
+
     /// Rust-only: the saved filters, shared by every window.
     pub fn searches_file(&self) -> PathBuf {
         self.user_root().join("searches.json")

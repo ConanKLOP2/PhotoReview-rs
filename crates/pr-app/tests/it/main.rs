@@ -212,6 +212,7 @@ mod presenters_secondary;
 mod presenters_settings_form_state;
 mod print_vm;
 mod proof_vm;
+mod recent_folders_vm;
 mod rating_keys;
 mod rating_surface;
 mod rc_dialogs_startup_forwarded;
