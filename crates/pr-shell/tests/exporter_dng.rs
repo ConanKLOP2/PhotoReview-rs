@@ -556,3 +556,25 @@ fn versions_are_exported_one_dng_each_and_only_of_their_picture() {
         ]
     );
 }
+
+#[test]
+fn a_chosen_folder_with_a_jpeg_of_the_name_takes_the_next_name() {
+    let rig = rig();
+    rig.disk.add_file(r"C:\out\a.jpg", b"another photo");
+    let mut chosen = request(sensor_edit(0, 0));
+    chosen.options.target.folder = Some(r"C:\out".to_owned());
+
+    let exported = run(&rig, &chosen).expect("export");
+
+    assert_eq!(exported.path, PathBuf::from(r"C:\out\a (2).dng"));
+}
+
+#[test]
+fn the_export_folder_keeps_the_jpeg_and_the_dng_of_a_photo_together() {
+    let rig = rig();
+    rig.disk.add_file(r"C:\photos\Export\a.jpg", b"the exported jpeg");
+
+    let exported = run(&rig, &request(sensor_edit(0, 0))).expect("export");
+
+    assert_eq!(exported.path, PathBuf::from(DNG));
+}
