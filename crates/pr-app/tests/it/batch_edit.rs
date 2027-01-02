@@ -16,7 +16,7 @@ use pr_app::coordinators::develop::{
 };
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::localization::{batch_edit_texts, batch_texts, video_texts};
+use pr_app::localization::{batch_edit_texts, batch_texts, cull_action_texts, video_texts};
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{AppBackupHost, SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
@@ -1210,4 +1210,30 @@ fn the_undo_of_a_paste_waits_for_another_heavy_job() {
     rig.env.settle_holding("the undo", &["app-backup"], |_| false);
 
     assert_eq!(rig.questions().len(), asked);
+}
+
+#[test]
+fn level_counts_the_photos_it_leaves_alone_and_says_so_in_its_own_words() {
+    let mut rig = Rig::uncopied();
+    // Each was straightened before.
+    for name in ["0.jpg", "1.jpg", "2.jpg"] {
+        rig.edits.set(name, second());
+    }
+    rig.select_three();
+
+    rig.env.vm.apply_feature("Feature.File.Cull.Level");
+    rig.env.settle();
+
+    assert_eq!(
+        rig.questions(),
+        [(
+            cull_action_texts::level_selected("en"),
+            cull_action_texts::confirm_level("en", 3)
+        )]
+    );
+    assert_eq!(
+        rig.env.vm.status_text(),
+        cull_action_texts::level_summary("en", 0, 0, 3, 0)
+    );
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
 }

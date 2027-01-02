@@ -32,8 +32,8 @@ fn with_count(text: String, count: Option<usize>) -> String {
 pub fn select_shown(code: &str, count: usize) -> String {
     pick(
         code,
-        || format!("Select the {count} shown photos in the grid"),
-        || format!("Chọn {count} ảnh đang hiện trong lưới"),
+        || format!("Select the {count} shown photos in the workspace grid"),
+        || format!("Chọn {count} ảnh đang hiện trong lưới (bố cục không gian làm việc)"),
     )
 }
 
@@ -136,6 +136,33 @@ pub fn confirm_level(code: &str, photos: usize) -> String {
                  quả.\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở."
             )
         },
+    )
+}
+
+/// `changed`: since the flags were read; the command did nothing.
+pub fn flags_changed(code: &str, changed: usize) -> String {
+    pick(
+        code,
+        || format!("Nothing was done: the flag of {changed} photos changed on disk. Choose the command again."),
+        || format!("Chưa làm gì: cờ của {changed} ảnh đã thay đổi trên đĩa. Hãy chọn lại lệnh."),
+    )
+}
+
+/// The status line of Level while it measures.
+pub fn measuring_level(code: &str, at: usize, photos: usize) -> String {
+    pick(
+        code,
+        || format!("Level: photo {at} of {photos}… (Esc stops)"),
+        || format!("Cân ngang: ảnh {at}/{photos}… (Esc để dừng)"),
+    )
+}
+
+/// `left`: not judged, because of an earlier crop, angle or perspective, or no clear horizon.
+pub fn level_summary(code: &str, changed: usize, level: usize, left: usize, failed: usize) -> String {
+    pick(
+        code,
+        || format!("Levelled {changed}, already level {level}, left alone {left}, failed {failed}."),
+        || format!("Đã cân ngang {changed} ảnh, đã ngang sẵn {level}, để nguyên {left}, lỗi {failed}."),
     )
 }
 

@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pr_core::abstractions::SourceReadPriority;
 use pr_core::catalog::types::is_raw_path;
@@ -82,6 +83,8 @@ enum RunKind {
         photos: Vec<(String, String)>,
         database: bool,
         auto: bool,
+        /// Level only: how many photos it left alone, counted by the job.
+        level: Option<Arc<AtomicUsize>>,
         /// Selected videos, which nothing is pasted to.
         videos: usize,
     },
@@ -298,7 +301,7 @@ fn write_auto(
 }
 
 /// [`write_auto`] for the straighten angle alone. A photo that has a crop, angle or perspective, or no clear horizon,
-/// is left alone; one that cannot be read is reported.
+/// is left alone and counted in `left`; one that cannot be read is reported.
 fn write_level(
     source: &dyn EditSource,
     previews: &PreviewImageService,
@@ -306,6 +309,7 @@ fn write_level(
     photos: &[String],
     cancel: &CancelToken,
     progress: &dyn Fn(usize),
+    left: &AtomicUsize,
 ) -> Result<Option<EditBatch>, String> {
     let mut angles = HashMap::new();
     let mut measured = Vec::new();
@@ -320,6 +324,7 @@ fn write_level(
             continue;
         };
         if !can_level(&handle.recipe) {
+            left.fetch_add(1, Ordering::SeqCst);
             continue;
         }
         let look = EditLook::of(&handle.recipe);
@@ -331,7 +336,10 @@ fn write_level(
                 angles.insert(photo.clone(), upright.straighten);
                 measured.push(photo.clone());
             }
-            Some(Err(AutoUprightError::Weak | AutoUprightError::Straight)) => {}
+            Some(Err(AutoUprightError::Straight)) => {}
+            Some(Err(AutoUprightError::Weak)) => {
+                left.fetch_add(1, Ordering::SeqCst);
+            }
             Some(Err(AutoUprightError::Canceled)) => return Ok(None),
             Some(Err(AutoUprightError::Unreadable)) | None => {
                 unread.push((photo.clone(), EditFailure::Unreadable));
@@ -535,13 +543,14 @@ impl MainViewModel {
         self.active_gate_turn = turn;
         let files: Vec<String> = photos.iter().map(|(_, file)| file.clone()).collect();
         let database = matches!(&change, Change::Lens(lens) if lens.database > 0);
-        let level = matches!(&change, Change::Level(_));
+        let level = matches!(&change, Change::Level(_)).then(|| Arc::new(AtomicUsize::new(0)));
         // Both measure each photo first: a window close may stop them.
-        let auto = level || matches!(&change, Change::Auto(_));
+        let auto = level.is_some() || matches!(&change, Change::Auto(_));
         let kind = RunKind::Apply {
             photos,
             database,
             auto,
+            level: level.clone(),
             videos,
         };
         if !auto {
@@ -551,9 +560,10 @@ impl MainViewModel {
         }
         let previews = Arc::clone(&self.preview_service);
         let sensor = self.batch_edit.sensor.clone();
-        if level {
+        if let Some(left) = level {
             return self.start_edit_job(kind, move |cancel, progress| {
-                write_level(source.as_ref(), &previews, sensor.as_ref(), &files, cancel, progress)
+                let sensor = sensor.as_ref();
+                write_level(source.as_ref(), &previews, sensor, &files, cancel, progress, &left)
             });
         }
         self.start_edit_job(kind, move |cancel, progress| {
@@ -578,6 +588,7 @@ impl MainViewModel {
             self.edit_written_elsewhere(file);
         }
         let auto = matches!(&kind, RunKind::Apply { auto: true, .. });
+        let level = matches!(&kind, RunKind::Apply { level: Some(_), .. });
         let cancel = CancelToken::new();
         self.batch_edit.run = Some(EditRun {
             ticket,
@@ -596,7 +607,9 @@ impl MainViewModel {
             }),
         );
         let text = self.edit_text(|code| {
-            if auto {
+            if level {
+                cull_action_texts::measuring_level(code, 1, files.len())
+            } else if auto {
                 batch_edit_texts::measuring(code, 1, files.len())
             } else {
                 batch_edit_texts::writing(code, files.len())
@@ -638,19 +651,27 @@ impl MainViewModel {
 
     /// The line of an Auto that measures; not over another folder or a stopped job.
     fn show_measuring(&mut self, ticket: u64, done: usize) -> ChangeSet {
-        let total = match &self.batch_edit.run {
+        let (total, level) = match &self.batch_edit.run {
             Some(EditRun {
                 ticket: running,
                 epoch,
                 cancel,
-                kind: RunKind::Apply { photos, .. },
-            }) if *running == ticket && *epoch == self.folder_load_epoch && !cancel.is_canceled() => photos.len(),
+                kind: RunKind::Apply { photos, level, .. },
+            }) if *running == ticket && *epoch == self.folder_load_epoch && !cancel.is_canceled() => {
+                (photos.len(), level.is_some())
+            }
             _ => return ChangeSet::default(),
         };
         if self.is_closed {
             return ChangeSet::default();
         }
-        let text = self.edit_text(|code| batch_edit_texts::measuring(code, done + 1, total));
+        let text = self.edit_text(|code| {
+            if level {
+                cull_action_texts::measuring_level(code, done + 1, total)
+            } else {
+                batch_edit_texts::measuring(code, done + 1, total)
+            }
+        });
         self.set_status_text(&text)
     }
 
@@ -718,6 +739,7 @@ impl MainViewModel {
                 photos,
                 database,
                 auto,
+                level,
                 videos,
             } => {
                 if batch.updates.is_empty() {
@@ -730,13 +752,21 @@ impl MainViewModel {
                     });
                 }
                 let unchanged = photos.len().saturating_sub(written + failed.len());
-                let title = self.edit_text(if auto {
+                let title = self.edit_text(if level.is_some() {
+                    cull_action_texts::level_selected
+                } else if auto {
                     batch_edit_texts::auto_title
                 } else {
                     batch_edit_texts::paste_title
                 });
-                let mut summary =
-                    self.edit_text(|code| batch_edit_texts::summary(code, written, unchanged, failed.len()));
+                let mut summary = self.edit_text(|code| match &level {
+                    Some(left) => {
+                        let left = left.load(Ordering::SeqCst);
+                        let already = unchanged.saturating_sub(left);
+                        cull_action_texts::level_summary(code, written, already, left, failed.len())
+                    }
+                    None => batch_edit_texts::summary(code, written, unchanged, failed.len()),
+                });
                 if database && written + unchanged > 0 {
                     summary.push(' ');
                     summary.push_str(&self.edit_text(batch_edit_texts::lens_database_note));

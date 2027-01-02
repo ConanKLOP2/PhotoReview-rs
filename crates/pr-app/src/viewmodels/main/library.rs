@@ -887,6 +887,21 @@ impl MainViewModel {
         Some(RejectedPhotos { shown, hidden })
     }
 
+    /// See [`MetadataIndex::no_longer_rejected`]; `None` without an index.
+    pub(super) fn rejected_recheck(&self) -> Option<impl FnOnce(&[String]) -> Vec<String> + Send + 'static + use<>> {
+        self.library.index.as_ref().map(MetadataIndex::no_longer_rejected)
+    }
+
+    /// The flags of `photos` are not what was read: forget them, also what this window noted and wrote, and read again.
+    /// Only with no metadata write waiting.
+    pub(super) fn reread_changed_flags(&mut self, photos: &[String]) {
+        for photo in photos {
+            self.library.forget_removed(photo, false);
+        }
+        self.reread_sidecars_of(photos);
+        self.request_flags();
+    }
+
     /// Asks the index for the sidecar of every photo, shown or hidden. False without an index.
     pub(super) fn request_flags(&mut self) -> bool {
         let Some(index) = self.library.index.as_mut() else {

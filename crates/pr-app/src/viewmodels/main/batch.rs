@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_l10n::keys;
 use pr_l10n::template::LocArg;
@@ -73,6 +73,8 @@ struct FileRun {
     from: BatchPhotos,
     /// Rejected photos a filter or a stack hides: the batch leaves them and the question says so.
     hidden: usize,
+    /// Rejected photos of `selected` whose flag the planning worker no longer found on disk.
+    unflagged: Arc<Mutex<Vec<String>>>,
     cancel: CancelToken,
     /// `None` until the question was answered with yes.
     progress: Option<Progress>,
@@ -373,6 +375,7 @@ impl MainViewModel {
             stacks_left: self.stacks_left(&selected),
             from,
             hidden,
+            unflagged: Arc::default(),
             selected,
             cancel: CancelToken::new(),
             progress: None,
@@ -397,10 +400,18 @@ impl MainViewModel {
             self.drop_batch();
             return ChangeSet::default();
         };
+        // Rust-only: the rejected photos were picked from values read earlier, so the disk is asked again.
+        let recheck = (run.from == BatchPhotos::Rejected)
+            .then(|| self.rejected_recheck())
+            .flatten()
+            .map(|check| (check, run.selected.clone(), Arc::clone(&run.unflagged)));
         let inbox = self.inbox.clone();
         self.runner.run(
             WORKER,
             Box::new(move || {
+                if let Some((check, selected, unflagged)) = recheck {
+                    *unflagged.lock().unwrap_or_else(PoisonError::into_inner) = check(&selected);
+                }
                 let event = batch_files::plan(executor.as_ref(), ticket, targets, operation, destination, &cancel);
                 inbox.send(MainEvent::BatchFiles(event));
             }),
@@ -478,10 +489,17 @@ impl MainViewModel {
         };
         let (epoch, list, selected, cancel) = (run.epoch, run.list, run.selected.clone(), run.cancel.clone());
         let (from, hidden) = (run.from, run.hidden);
+        let unflagged = std::mem::take(&mut *run.unflagged.lock().unwrap_or_else(PoisonError::into_inner));
         let (operation, destination) = (run.operation, run.destination.clone().unwrap_or_default());
         if cancel.is_canceled() || self.is_closed {
             self.drop_batch();
             return self.set_status_text("");
+        }
+        if !unflagged.is_empty() {
+            self.drop_batch();
+            self.reread_changed_flags(&unflagged);
+            let text = self.language_text(|code| cull_action_texts::flags_changed(code, unflagged.len()));
+            return self.set_failure_status(&text);
         }
         let plan = match plan {
             Ok(plan) => plan,

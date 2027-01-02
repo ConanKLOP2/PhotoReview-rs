@@ -869,6 +869,25 @@ impl MainViewModel {
         result
     }
 
+    /// Opens every stack that folds one of `paths` away.
+    pub(super) fn stacks_open_for(&mut self, paths: &[String]) -> ChangeSet {
+        let wanted: HashSet<String> = paths.iter().map(|path| ignore_case_key(path)).collect();
+        let folded: Vec<String> = self
+            .catalog
+            .stack_groups()
+            .iter()
+            .flat_map(|group| &group.others)
+            .map(|other| ignore_case_key(other))
+            .filter(|key| wanted.contains(key))
+            .collect();
+        if folded.is_empty() {
+            return ChangeSet::default();
+        }
+        self.features.stacks.open_for_now.extend(folded);
+        self.features.stacks.dirty = true;
+        self.sync_stacks()
+    }
+
     /// Rust-only: the layer folds something of the list now.
     pub(super) fn stacks_folding(&self) -> bool {
         self.features.stacks.applied

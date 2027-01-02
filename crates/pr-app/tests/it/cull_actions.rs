@@ -5,7 +5,7 @@ use crate::support;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
@@ -154,6 +154,49 @@ fn a_rejected_photo_hidden_by_a_filter_stays_and_the_question_says_so() {
     );
     assert_eq!(recycled(&env), ["1.jpg"]);
     assert!(Path::new(&folder).join("3.jpg").exists());
+}
+
+/// [`TwoRejected`] whose flag of 1.jpg another program can take back.
+struct TakenBack(Arc<AtomicBool>);
+
+impl MetadataSource for TakenBack {
+    fn exif(&self, _photo: &str) -> Option<ExifMeta> {
+        None
+    }
+
+    fn label_names(&self) -> LabelNames {
+        LabelNames::default()
+    }
+
+    fn xmp(&self, photo: &str, names: &LabelNames) -> XmpMeta {
+        if self.0.load(Ordering::SeqCst) && MainEnv::leaf(photo) == "1.jpg" {
+            return XmpMeta::default();
+        }
+        TwoRejected.xmp(photo, names)
+    }
+}
+
+#[test]
+fn a_flag_taken_back_on_disk_since_it_was_read_keeps_the_photo() {
+    let taken_back = Arc::new(AtomicBool::new(false));
+    let (mut env, _) = open();
+    env.vm
+        .set_metadata_index(Arc::new(TakenBack(Arc::clone(&taken_back))), Arc::new(IdleGate));
+    env.vm.apply_feature(RECYCLE);
+    env.settle();
+    taken_back.store(true, Ordering::SeqCst);
+
+    env.vm.apply_feature(RECYCLE);
+    env.settle();
+
+    assert!(lock(&env.dialog.confirmations).is_empty());
+    assert!(recycled(&env).is_empty());
+    assert_eq!(env.vm.status_text(), cull_action_texts::flags_changed("en", 1));
+
+    env.vm.apply_feature(RECYCLE);
+    env.settle();
+
+    assert_eq!(recycled(&env), ["3.jpg"]);
 }
 
 #[test]

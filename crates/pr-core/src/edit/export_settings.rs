@@ -20,7 +20,8 @@
 //! reads as an unknown format does. `"keywords_rating":true` keeps rating, label and keywords in the file.
 //!
 //! `"keep_location":true` keeps the position of the photo in the file. Only a preset holds it: `last` never does, so
-//! that a location is not given away by an export that did not ask for it.
+//! that a choice of one run of the app does not give a location away in a later one. Within the run it stays chosen,
+//! as every option does.
 //!
 //! An entry may hold a watermark (E5); switched off it keeps its values:
 //!

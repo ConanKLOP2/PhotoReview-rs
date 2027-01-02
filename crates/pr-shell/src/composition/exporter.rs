@@ -58,6 +58,8 @@ use pr_imaging::raw_linear::{
 };
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_imaging::watermark::{WatermarkRaster, stamp, stamp16};
+use pr_imaging_raw::InMemoryRawHeaderSource;
+use pr_imaging_raw::location::read_raw_location;
 use pr_platform_win::wic::export::{
     ExportContent, ExportError, PublishTarget, encode_export_jpeg, is_available_folder, publish_export_to,
 };
@@ -237,17 +239,20 @@ struct Sidecar {
     bytes: Option<Vec<u8>>,
 }
 
-/// The position to keep: that of the sidecar, else that of the photo file `source` (a JPEG or a TIFF-structured one;
-/// of other containers only a sidecar is read). A position that cannot be read refuses the export: the file may hold
-/// one the sidecar replaced.
-fn location_of(sidecar: Option<&[u8]>, source: &[u8]) -> Result<Option<GeoPoint>, ExportFailure> {
+/// The position to keep: that of the sidecar, else that of the photo file `source` at `path` (a RAW as the places
+/// panel reads it, a JPEG or a TIFF-structured one; of other containers only a sidecar is read). A position that
+/// cannot be read refuses the export: the file may hold one the sidecar replaced.
+fn location_of(path: &str, sidecar: Option<&[u8]>, source: &[u8]) -> Result<Option<GeoPoint>, ExportFailure> {
     let failed = |reason: &str| ExportFailure::PhotoInfo(format!("the location cannot be read: {reason}"));
     if let Some(text) = sidecar
         && let Some(point) = location_from_xmp(text).map_err(|error| failed(&error.to_string()))?
     {
         return Ok(Some(point));
     }
-    let read = if source.starts_with(&[0xFF, 0xD8]) {
+    let read = if is_raw_path(path) {
+        // RAF is no TIFF, RW2 and CR3 keep the position outside IFD0.
+        read_raw_location(&mut InMemoryRawHeaderSource::new(source))
+    } else if source.starts_with(&[0xFF, 0xD8]) {
         from_jpeg_bytes(source)
     } else {
         let mut block = source_exif_block(source);
@@ -751,7 +756,7 @@ impl WicJpegExporter {
             XmpMetadata::default()
         };
         let location = if keep_location {
-            location_of(sidecar.bytes.as_deref(), source)?
+            location_of(path, sidecar.bytes.as_deref(), source)?
         } else {
             None
         };

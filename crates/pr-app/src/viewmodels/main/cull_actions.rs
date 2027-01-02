@@ -54,7 +54,8 @@ impl MainViewModel {
             items.push(item("RecycleRejected", texts::recycle_rejected(&code, count), enabled));
             items.push(item("MoveRejected", texts::move_rejected(&code, count), enabled));
         }
-        if !self.workspace_layout_on() && !self.basic_mode() && self.filter_applied() {
+        // A selection is of two photos or more.
+        if !self.workspace_layout_on() && !self.basic_mode() && self.filter_applied() && self.catalog.count() > 1 {
             let text = texts::select_shown(&code, self.catalog.count());
             items.push(item("SelectShown", text, true));
         }
@@ -99,10 +100,13 @@ impl MainViewModel {
             return self.show_operation_busy();
         }
         let mut result = ChangeSet::default();
+        let shown = self.catalog.paths().to_vec();
         if !self.workspace_layout_on() {
             result.merge(self.switch_layout());
         }
         result.merge(self.show_view(WorkspaceView::Grid));
+        // The workspace layout folds the stacks: a folded photo would be left out of what is done to the selection.
+        result.merge(self.stacks_open_for(&shown));
         result.merge(self.select_all_shown());
         result
     }
