@@ -387,6 +387,9 @@ impl MainViewModel {
             | EditAction::Turn(_)
             | EditAction::Copy
             | EditAction::SavePreset
+            | EditAction::UpdatePreset(_)
+            | EditAction::RenamePreset(_)
+            | EditAction::DeletePreset(_)
             | EditAction::Merge(_)
             | EditAction::ToggleSettingsXmp
             | EditAction::SaveSettingsXmp

@@ -26,7 +26,7 @@ use pr_core::abstractions::UiAction;
 use pr_core::catalog::types::{is_raw_path, is_video_path};
 use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::Point;
-use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
+use pr_core::edit::preset::{EditClipboard, Preset, PresetChange, PresetStore, PresetValues, SaveOutcome, preset_name};
 use pr_core::edit::recipe::{
     AI_NOISE_STRENGTH_MAX, AiNoise, CropRecipe, CropRect, DevelopTone, EditRecipe, Geometry, LensRecipe, RawRecipe,
     Vignette,
@@ -130,6 +130,22 @@ enum PresetJob {
         /// The preset the user agreed to replace. Boxed to keep the job small.
         replacing: Option<Box<Preset>>,
     },
+    Delete {
+        expected: Box<Preset>,
+    },
+    Rename {
+        expected: Box<Preset>,
+        new_name: String,
+    },
+}
+
+/// What a preset job that writes did.
+#[derive(Debug)]
+// One short-lived result; a box would only add noise at every match.
+#[allow(clippy::large_enum_variant)]
+pub enum PresetDone {
+    Saved(SaveOutcome),
+    Changed(PresetChange),
 }
 
 /// What the Lens corrections panel shows of the lens database.
@@ -192,7 +208,7 @@ pub enum EditEvent {
     /// The running preset job ended.
     Presets {
         /// What the save did; `None` for a job that only reads.
-        saved: Option<Result<SaveOutcome, StoreError>>,
+        saved: Option<Result<PresetDone, StoreError>>,
         /// The presets after it.
         list: Result<Vec<Preset>, StoreError>,
     },
@@ -728,6 +744,9 @@ impl MainViewModel {
                 Some(recipe) => self.save_preset_as(PresetValues::of(&recipe)),
                 None => ChangeSet::default(),
             },
+            EditAction::UpdatePreset(preset) => self.update_preset(preset),
+            EditAction::RenamePreset(preset) => self.rename_preset(preset),
+            EditAction::DeletePreset(preset) => self.delete_preset(preset),
             EditAction::Merge(action) => self.apply_merge_action(*action),
             EditAction::ToggleSettingsXmp => self.toggle_settings_xmp(),
             EditAction::SaveSettingsXmp => self.save_settings_xmp(),
@@ -3182,6 +3201,79 @@ impl MainViewModel {
         ChangeSet::default()
     }
 
+    /// Asks, then queues the values of the photo as the new values of `preset`. Refused by the store (and asked again)
+    /// when the preset changed meanwhile.
+    fn update_preset(&mut self, preset: &Preset) -> ChangeSet {
+        if self.edit.preset_store.is_none() {
+            return ChangeSet::default();
+        }
+        let Some(recipe) = self.edit_recipe() else {
+            return ChangeSet::default();
+        };
+        let values = PresetValues::of(&recipe);
+        let (title, question) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                develop_texts::manage_presets(code),
+                develop_texts::update_question(code, &preset.name),
+            )
+        });
+        if self.dialog_service.show_confirmation(&title, &question) {
+            self.queue_preset_job(PresetJob::Save {
+                name: preset.name.clone(),
+                values,
+                replacing: Some(Box::new(preset.clone())),
+            });
+        }
+        ChangeSet::default()
+    }
+
+    fn rename_preset(&mut self, preset: &Preset) -> ChangeSet {
+        if self.edit.preset_store.is_none() {
+            return ChangeSet::default();
+        }
+        let (title, label) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                develop_texts::manage_presets(code),
+                text_for(code, FeatureText::PresetNameLabel),
+            )
+        });
+        let Some(typed) = self.dialog_service.prompt_text(&title, &label, &preset.name) else {
+            return ChangeSet::default();
+        };
+        let Some(new_name) = preset_name(&typed) else {
+            let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid));
+            return self.set_failure_status(&text);
+        };
+        if new_name != preset.name {
+            self.queue_preset_job(PresetJob::Rename {
+                expected: Box::new(preset.clone()),
+                new_name,
+            });
+        }
+        ChangeSet::default()
+    }
+
+    fn delete_preset(&mut self, preset: &Preset) -> ChangeSet {
+        if self.edit.preset_store.is_none() {
+            return ChangeSet::default();
+        }
+        let (title, question) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                develop_texts::manage_presets(code),
+                develop_texts::delete_question(code, &preset.name),
+            )
+        });
+        if self.dialog_service.show_confirmation(&title, &question) {
+            self.queue_preset_job(PresetJob::Delete {
+                expected: Box::new(preset.clone()),
+            });
+        }
+        ChangeSet::default()
+    }
+
     fn queue_preset_job(&mut self, job: PresetJob) {
         if self.edit.preset_store.is_none() {
             return;
@@ -3205,7 +3297,7 @@ impl MainViewModel {
             return;
         };
         self.edit.preset_running = Some(job.clone());
-        let is_save = matches!(job, PresetJob::Save { .. });
+        let writes = !matches!(job, PresetJob::Load);
         let inbox = self.inbox.clone();
         self.runner.run(
             PRESET_THREAD,
@@ -3218,13 +3310,21 @@ impl MainViewModel {
                                 name,
                                 values,
                                 replacing,
-                            } => Some(store.save(name, values.clone(), replacing.as_deref())),
+                            } => Some(
+                                store
+                                    .save(name, values.clone(), replacing.as_deref())
+                                    .map(PresetDone::Saved),
+                            ),
+                            PresetJob::Delete { expected } => Some(store.delete(expected).map(PresetDone::Changed)),
+                            PresetJob::Rename { expected, new_name } => {
+                                Some(store.rename(expected, new_name).map(PresetDone::Changed))
+                            }
                         };
                         (saved, store.load())
                     },
                     |text| {
                         let error = || StoreError::Io(std::io::Error::other(text.clone()));
-                        (is_save.then(|| Err(error())), Err(error()))
+                        (writes.then(|| Err(error())), Err(error()))
                     },
                 );
                 inbox.send(MainEvent::Edit(EditEvent::Presets { saved, list }));
@@ -3234,7 +3334,7 @@ impl MainViewModel {
 
     fn on_presets_done(
         &mut self,
-        saved: Option<Result<SaveOutcome, StoreError>>,
+        saved: Option<Result<PresetDone, StoreError>>,
         list: Result<Vec<Preset>, StoreError>,
     ) -> ChangeSet {
         let Some(job) = self.edit.preset_running.take() else {
@@ -3252,19 +3352,14 @@ impl MainViewModel {
                 }
             }
         }
-        if let (PresetJob::Save { name, values, .. }, Some(result)) = (job, saved) {
-            changes = match result {
-                Ok(SaveOutcome::Saved | SaveOutcome::Unchanged) => {
-                    let text =
-                        self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetSaved { name: &name }));
-                    self.set_edit_status(text)
+        if let Some(result) = saved {
+            changes = match job {
+                PresetJob::Load => changes,
+                PresetJob::Save { name, values, .. } => self.on_preset_saved(name, values, result),
+                PresetJob::Delete { expected } => self.on_preset_changed(&expected.name, None, result),
+                PresetJob::Rename { expected, new_name } => {
+                    self.on_preset_changed(&expected.name, Some(&new_name), result)
                 }
-                Ok(SaveOutcome::InvalidName) => {
-                    let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid));
-                    self.set_failure_status(&text)
-                }
-                Ok(SaveOutcome::NameTaken(old)) => self.ask_to_replace(name, values, old),
-                Err(error) => self.preset_not_saved(&name, &error.to_string()),
             };
         }
         // Rust-only (W9): the panel lists the new presets.
@@ -3277,6 +3372,67 @@ impl MainViewModel {
         self.show_close_failures();
         self.release_idle_waiters();
         changes
+    }
+
+    fn on_preset_saved(
+        &mut self,
+        name: String,
+        values: PresetValues,
+        result: Result<PresetDone, StoreError>,
+    ) -> ChangeSet {
+        match result {
+            Ok(PresetDone::Saved(SaveOutcome::Saved | SaveOutcome::Unchanged)) => {
+                let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetSaved { name: &name }));
+                self.set_edit_status(text)
+            }
+            Ok(PresetDone::Saved(SaveOutcome::InvalidName)) => {
+                let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid));
+                self.set_failure_status(&text)
+            }
+            Ok(PresetDone::Saved(SaveOutcome::NameTaken(old))) => self.ask_to_replace(name, values, old),
+            // A save answers with the outcome of a save only.
+            Ok(PresetDone::Changed(_)) => ChangeSet::default(),
+            Err(error) => self.preset_not_saved(&name, &error.to_string()),
+        }
+    }
+
+    /// The answer to a delete (`new_name` is `None`) or a rename of the preset `name`.
+    fn on_preset_changed(
+        &mut self,
+        name: &str,
+        new_name: Option<&str>,
+        result: Result<PresetDone, StoreError>,
+    ) -> ChangeSet {
+        let detail = match result {
+            Ok(PresetDone::Changed(PresetChange::Done)) => {
+                let text = self.with_ctx(|ctx| {
+                    let code = ctx.texts.code();
+                    new_name.map_or_else(
+                        || develop_texts::preset_deleted(code, name),
+                        |new_name| develop_texts::preset_renamed(code, new_name),
+                    )
+                });
+                return self.set_edit_status(text);
+            }
+            Ok(PresetDone::Changed(PresetChange::Changed)) => {
+                self.with_ctx(|ctx| develop_texts::preset_changed_meanwhile(ctx.texts.code()))
+            }
+            Ok(PresetDone::Changed(PresetChange::NameTaken)) => {
+                self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameTaken))
+            }
+            Ok(PresetDone::Changed(PresetChange::InvalidName)) => {
+                self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid))
+            }
+            // A delete or a rename answers with the outcome of one only.
+            Ok(PresetDone::Saved(_)) => return ChangeSet::default(),
+            Err(error) => error.to_string(),
+        };
+        let text = self.with_ctx(|ctx| develop_texts::preset_not_changed(ctx.texts.code(), name, &detail));
+        self.log.error(&text, None);
+        if self.close_deferred.get() {
+            self.close_failures.push(text.clone());
+        }
+        self.set_failure_status(&text)
     }
 
     fn presets_not_read(&mut self, detail: &str) -> ChangeSet {
@@ -3329,7 +3485,7 @@ impl MainViewModel {
             .preset_running
             .iter()
             .chain(&self.edit.preset_queue)
-            .any(|job| matches!(job, PresetJob::Save { .. }))
+            .any(|job| !matches!(job, PresetJob::Load))
     }
 
     /// Another picture is at `photo`: a session on it forgets its values and reads them anew.
