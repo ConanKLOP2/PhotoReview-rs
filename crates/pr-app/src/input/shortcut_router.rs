@@ -709,6 +709,12 @@ impl ShortcutRouter {
             {
                 Some(None)
             }
+            // So would the fine step.
+            KeyId::OEM_OPEN_BRACKETS | KeyId::OEM_CLOSE_BRACKETS
+                if modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT && self.is_free(key) =>
+            {
+                Some(None)
+            }
             KeyId::O if bare && self.over_default(key) => Some(Some(ReviewCommand::MASK_OVERLAY)),
             KeyId::E if bare && self.is_free(key) => Some(Some(ReviewCommand::MASK_ERASE)),
             _ => None,
