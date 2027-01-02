@@ -6,7 +6,8 @@
 //! ([`PresetValues::perspective`]). Applying or pasting never changes the crop, the turns,
 //! the straighten angle, the lens corrections, the sensor development of a RAW, its AI noise reduction (the denoised
 //! picture is one of that photo alone) or the local adjustments. A copy also
-//! keeps the lens corrections of its photo, which only a paste of their own gives to another ([`EditClipboard::lens`]).
+//! keeps the lens corrections of its photo, which only a paste of their own gives to another ([`EditClipboard::lens`]),
+//! and its crop and straighten angle, likewise ([`EditClipboard::geometry`]).
 //!
 //! ```json
 //! {"version": 1, "presets": [{"name": "Warm", "exposure": 20, "temperature": 15, "tint": 0, "contrast": 5,
@@ -32,8 +33,8 @@ use serde_json::{Map, Value};
 
 use super::develop_json;
 use super::recipe::{
-    ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Grading, Grain, LensRecipe, Perspective, Presence,
-    Vignette,
+    ColorMix, CropRecipe, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Grading, Grain, LensRecipe,
+    Perspective, Presence, Vignette,
 };
 use super::store::slider;
 use crate::abstractions::FileSystem;
@@ -162,23 +163,65 @@ impl PresetValues {
     }
 }
 
+/// The crop and the straighten angle of a copied photo, which only a paste of their own gives to another. The turns,
+/// the perspective and everything else of the target stay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CopiedGeometry {
+    /// As the copied photo showed it on screen (after its quarter turns); `None`: not cropped.
+    pub crop: Option<CropRecipe>,
+    /// Hundredths of a degree, positive is clockwise on screen.
+    pub straighten: i32,
+}
+
+impl CopiedGeometry {
+    #[must_use]
+    pub fn of(recipe: &EditRecipe) -> Self {
+        let turns = recipe.geometry.clamped().turns;
+        Self {
+            crop: recipe.crop.map(|crop| crop.turned(turns)),
+            straighten: recipe.geometry.straighten,
+        }
+    }
+
+    /// `recipe` with this crop and straighten angle. The crop ratio, size and place are those seen on the copied photo,
+    /// so a landscape ratio stays a landscape ratio on a portrait photo. A source without a crop takes the crop away.
+    #[must_use]
+    pub fn apply_to(&self, recipe: &EditRecipe) -> EditRecipe {
+        let turns = recipe.geometry.clamped().turns;
+        let mut next = recipe.clone();
+        next.crop = self.crop.map(|crop| crop.turned(4 - turns));
+        next.geometry.straighten = self.straighten;
+        next.clamped()
+    }
+}
+
 /// What was copied from a photo, kept in memory by its owner; neither the Windows clipboard nor a file.
 #[derive(Debug, Clone, Default)]
 pub struct EditClipboard {
-    copied: Option<(PresetValues, LensRecipe)>,
+    copied: Option<(PresetValues, LensRecipe, CopiedGeometry)>,
 }
 
 impl EditClipboard {
     /// Replaces what was copied. An unedited photo is copied too: pasting it resets tone and colour. AI noise reduction
     /// is not copied: its picture is one of this photo.
     pub fn copy(&mut self, recipe: &EditRecipe) {
-        self.copied = Some((PresetValues::of(recipe), recipe.lens.clamped()));
+        self.copied = Some((
+            PresetValues::of(recipe),
+            recipe.lens.clamped(),
+            CopiedGeometry::of(recipe),
+        ));
     }
 
     /// The lens corrections of the copied photo, which [`Self::paste`] leaves out: they fit a lens, not a picture.
     #[must_use]
     pub fn lens(&self) -> Option<LensRecipe> {
-        self.copied.as_ref().map(|(_, lens)| *lens)
+        self.copied.as_ref().map(|(_, lens, _)| *lens)
+    }
+
+    /// The crop and straighten angle of the copied photo, which [`Self::paste`] leaves out.
+    #[must_use]
+    pub fn geometry(&self) -> Option<CopiedGeometry> {
+        self.copied.as_ref().map(|(_, _, geometry)| *geometry)
     }
 
     /// Whether nothing has been copied yet.
@@ -190,7 +233,7 @@ impl EditClipboard {
     /// corrections, sensor development and local adjustments); `None` when nothing has been copied.
     #[must_use]
     pub fn paste(&self, target: &EditRecipe) -> Option<EditRecipe> {
-        self.copied.as_ref().map(|(values, _)| values.apply_to(target))
+        self.copied.as_ref().map(|(values, ..)| values.apply_to(target))
     }
 }
 
@@ -222,6 +265,35 @@ pub enum SaveOutcome {
     NameTaken(Preset),
     /// See [`preset_name`].
     InvalidName,
+}
+
+/// What [`PresetStore::delete`] or [`PresetStore::rename`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresetChange {
+    Done,
+    /// The preset is not stored as the caller saw it any more (changed or gone); nothing was written.
+    Changed,
+    /// Another preset has the new name; nothing was written.
+    NameTaken,
+    /// See [`preset_name`].
+    InvalidName,
+}
+
+/// The place of `expected` in the file. `Ok(None)`: it is not stored like that any more. A preset of a newer build is
+/// [`StoreError::Newer`].
+fn place_of(stored: &[Stored], expected: &Preset) -> Result<Option<usize>, StoreError> {
+    let key = ignore_case_key(&expected.name);
+    let Some((at, found)) = stored
+        .iter()
+        .enumerate()
+        .find(|(_, stored)| ignore_case_key(&stored.preset.name) == key)
+    else {
+        return Ok(None);
+    };
+    if !found.readable {
+        return Err(StoreError::Newer);
+    }
+    Ok((found.preset == *expected).then_some(at))
 }
 
 /// The four first values of a preset, or of the stamp that repeats them.
@@ -542,6 +614,66 @@ impl PresetStore {
                     list.push(Value::Object(item));
                 }
             }
+            Ok(true)
+        })?;
+        Ok(outcome)
+    }
+
+    /// Removes the preset `expected`, with the same compare-before-write rule as [`Self::save`]: only when it is stored
+    /// exactly so. Every other entry and unknown key stays, those this build cannot read included.
+    pub fn delete(&self, expected: &Preset) -> Result<PresetChange, StoreError> {
+        let mut outcome = PresetChange::Done;
+        self.store.update(|fields| {
+            let stored = parse(fields)?;
+            let Some(at) = place_of(&stored, expected)? else {
+                outcome = PresetChange::Changed;
+                return Ok(false);
+            };
+            let list = fields
+                .get_mut(PRESETS)
+                .and_then(Value::as_array_mut)
+                .ok_or(StoreError::Damaged)?;
+            if at >= list.len() {
+                return Err(StoreError::Damaged);
+            }
+            list.remove(at);
+            Ok(true)
+        })?;
+        Ok(outcome)
+    }
+
+    /// Gives the preset `expected` the name `new_name`; its values and unknown keys stay. A change of the case only is
+    /// allowed.
+    pub fn rename(&self, expected: &Preset, new_name: &str) -> Result<PresetChange, StoreError> {
+        let Some(new_name) = preset_name(new_name) else {
+            return Ok(PresetChange::InvalidName);
+        };
+        let key = ignore_case_key(&new_name);
+        let mut outcome = PresetChange::Done;
+        self.store.update(|fields| {
+            let stored = parse(fields)?;
+            let Some(at) = place_of(&stored, expected)? else {
+                outcome = PresetChange::Changed;
+                return Ok(false);
+            };
+            let taken = stored
+                .iter()
+                .enumerate()
+                .any(|(other, stored)| other != at && ignore_case_key(&stored.preset.name) == key);
+            if taken && key != ignore_case_key(&expected.name) {
+                outcome = PresetChange::NameTaken;
+                return Ok(false);
+            }
+            if expected.name == new_name {
+                return Ok(false);
+            }
+            let item = fields
+                .get_mut(PRESETS)
+                .and_then(Value::as_array_mut)
+                .and_then(|list| list.get_mut(at))
+                .and_then(Value::as_object_mut)
+                .ok_or(StoreError::Damaged)?;
+            item.insert(NAME.into(), new_name.clone().into());
             Ok(true)
         })?;
         Ok(outcome)

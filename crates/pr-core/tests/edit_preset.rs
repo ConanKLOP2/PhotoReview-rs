@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use pr_core::edit::preset::{
-    EditClipboard, MAX_NAME_CHARS, Preset, PresetStore, PresetValues, SaveOutcome, preset_name,
+    EditClipboard, MAX_NAME_CHARS, Preset, PresetChange, PresetStore, PresetValues, SaveOutcome, preset_name,
 };
 use pr_core::edit::recipe::{
     Calibration, ColorMix, CropRecipe, Curves, Detail, DevelopTone, EditRecipe, Geometry, Grading, Grain, Perspective,
@@ -1355,4 +1355,75 @@ fn a_replacement_without_a_perspective_removes_the_stored_one() {
     assert!(!f.text().contains("persp_"), "{}", f.text());
     assert!(!f.text().contains("process"), "{}", f.text());
     assert_eq!(store.load().expect("load"), [preset("a", developed(9))]);
+}
+
+#[test]
+fn delete_removes_only_that_preset_and_keeps_unknown_keys() {
+    let fixture = Fixture::new();
+    fixture.put(
+        br#"{"version": 1, "extra": 7, "presets": [
+            {"name": "Warm", "exposure": 20, "temperature": 15, "tint": 0, "contrast": 5},
+            {"name": "Dark", "exposure": -30, "temperature": 0, "tint": 0, "contrast": 0, "note": "keep"}]}"#,
+    );
+    let store = fixture.store();
+
+    let outcome = store.delete(&preset("Warm", values(20, 15, 0, 5))).expect("delete");
+
+    assert_eq!(outcome, PresetChange::Done);
+    assert_eq!(store.load().expect("load"), [preset("Dark", values(-30, 0, 0, 0))]);
+    let written = json(&fixture.text());
+    assert_eq!(written["extra"], 7);
+    assert_eq!(written["presets"][0]["note"], "keep");
+}
+
+#[test]
+fn delete_and_rename_refuse_a_preset_that_changed_meanwhile() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    save(&store, "Warm", values(20, 15, 0, 5));
+    let before = fixture.text();
+    let stale = preset("Warm", values(1, 0, 0, 0));
+
+    assert_eq!(store.delete(&stale).expect("delete"), PresetChange::Changed);
+    assert_eq!(store.rename(&stale, "Hot").expect("rename"), PresetChange::Changed);
+    assert_eq!(fixture.text(), before);
+}
+
+#[test]
+fn rename_keeps_the_values_and_refuses_a_taken_or_invalid_name() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    save(&store, "Warm", developed(20));
+    save(&store, "Dark", values(-30, 0, 0, 0));
+    let warm = preset("Warm", developed(20));
+
+    assert_eq!(store.rename(&warm, "dark").expect("rename"), PresetChange::NameTaken);
+    assert_eq!(store.rename(&warm, "   ").expect("rename"), PresetChange::InvalidName);
+    assert_eq!(store.rename(&warm, "warm").expect("rename"), PresetChange::Done);
+    assert_eq!(
+        store.load().expect("load"),
+        [preset("warm", developed(20)), preset("Dark", values(-30, 0, 0, 0))]
+    );
+}
+
+#[test]
+fn pasting_crop_and_straighten_keeps_everything_else_and_follows_the_screen() {
+    let mut source = recipe(20, 0, 0, 0, Some(CROP));
+    source.geometry.straighten = 150;
+    let mut clipboard = EditClipboard::default();
+    clipboard.copy(&source);
+    let geometry = clipboard.geometry().expect("copied");
+    let mut target = recipe(-10, 0, 0, 0, None);
+    target.geometry.turns = 1;
+
+    let pasted = geometry.apply_to(&target);
+
+    assert_eq!(pasted.exposure, -10);
+    assert_eq!(pasted.geometry.turns, 1);
+    assert_eq!(pasted.geometry.straighten, 150);
+    // As seen on the target's screen it is the crop seen on the source's.
+    assert_eq!(pasted.crop.map(|crop| crop.turned(1)), Some(CROP));
+    // A source without a crop takes the crop away.
+    clipboard.copy(&recipe(0, 0, 0, 0, None));
+    assert_eq!(clipboard.geometry().expect("copied").apply_to(&pasted).crop, None);
 }
