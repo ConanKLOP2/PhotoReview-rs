@@ -104,7 +104,7 @@ pub fn question(code: &str, question: &AnalysisQuestion<'_>, again: usize, month
             format!(
                 "Send {n} {photos} to Anthropic ({host}) for analysis?{again}\n\nSent: a reduced copy of each photo (up to \
                  {edge} px, with your edits). No file names, dates or location. Everything visible in the pictures is \
-                 sent, faces and documents included.\nMô hình: {model}.\nPaid with: {paid}.\nEstimated cost: \
+                 sent, faces and documents included.\nModel: {model}.\nPaid with: {paid}.\nEstimated cost: \
                  {estimate}.{cheaper} The run stops before it can cost more than {limit}. A request that was sent is billed \
                  even if you stop.\nAnthropic may keep what is sent for up to 30 days, and up to 2 years if its safety \
                  systems flag it. Your organisation's agreement may differ.{month}"

@@ -1129,6 +1129,7 @@ fn settings_whose_swap_fails_keep_the_old_file_and_no_temp_file() {
 #[test]
 fn the_auto_advance_switch_is_off_by_default_and_kept_once_used() {
     let disk = FakeFileSystem::new();
+    disk.add_dir(r"C:\data");
     let path = Path::new(r"C:\data\metadata.json");
     let mut loaded = MetadataSettingsFile::load(&disk, path);
     assert!(!loaded.settings.auto_advance);

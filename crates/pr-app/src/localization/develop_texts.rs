@@ -91,7 +91,7 @@ pub fn rename_preset(code: &str) -> String {
 }
 
 pub fn delete_preset(code: &str) -> String {
-    pick(code, || "Delete…".to_owned(), || "Xoá…".to_owned())
+    pick(code, || "Delete…".to_owned(), || "Xóa…".to_owned())
 }
 
 pub fn update_question(code: &str, name: &str) -> String {
@@ -106,7 +106,7 @@ pub fn delete_question(code: &str, name: &str) -> String {
     pick(
         code,
         || format!("Delete the preset \"{name}\"? This cannot be undone."),
-        || format!("Xoá mẫu \"{name}\"? Không hoàn tác được."),
+        || format!("Xóa mẫu \"{name}\"? Không hoàn tác được."),
     )
 }
 
@@ -114,7 +114,7 @@ pub fn preset_deleted(code: &str, name: &str) -> String {
     pick(
         code,
         || format!("Preset \"{name}\" deleted."),
-        || format!("Đã xoá mẫu \"{name}\"."),
+        || format!("Đã xóa mẫu \"{name}\"."),
     )
 }
 

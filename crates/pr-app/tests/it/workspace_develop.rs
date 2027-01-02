@@ -1777,7 +1777,11 @@ mod crop_frame {
         env.vm.toggle_before_after();
         assert!(!env.vm.is_cropping());
         assert!(env.vm.is_before_shown());
-        assert_eq!(shown_tone(&env), None);
+        // Before keeps the crop, so it is a render of its own: the unedited tone in the cropped frame.
+        settle(&mut env);
+        assert_eq!(shown_tone(&env), Some(ToneRecipe::default()));
+        let (width, height) = shown_size(&env);
+        assert_eq!(width, height, "the square crop");
     }
 
     #[test]

@@ -204,11 +204,16 @@ impl MainViewModel {
             state,
             ReviewCommand::OPEN_FOLDER,
         );
+        // The window reads the tips at start and after a settings change, not for each photo: the key is the one that
+        // fits the photo on screen, also while none is open yet.
         let fit_key = routed_key(
             &router,
             &settings.shortcuts.toggle_fit,
             KeyModifiers::NONE,
-            state,
+            RouteState {
+                has_image: true,
+                ..state
+            },
             ReviewCommand::TOGGLE_FIT,
         );
         ToolbarTips {

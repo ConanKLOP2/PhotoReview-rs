@@ -170,8 +170,24 @@ pub fn build_shared_view_model(
     connect_ai(&mut view_model, services);
     super::analysis::connect_analysis(&mut view_model, services);
     connect_assistant(&mut view_model, services);
+    connect_stored_views(&mut view_model, services);
     super::features::connect_features(&mut view_model, services);
     Ok(Rc::new(RefCell::new(view_model)))
+}
+
+/// Rust-only: "Keep sort and filter for every folder" and "Recent folders". One small read each, and only when the file
+/// is there. The window needs them before the first key; building the view model alone does not read them.
+fn connect_stored_views(view_model: &mut MainViewModel, services: &SharedServices) {
+    use pr_core::library::{kept_view::KeptViewStore, recent_folders::RecentFoldersStore};
+
+    view_model.set_kept_view_store(Arc::new(KeptViewStore::new(
+        services.file_system(),
+        services.paths().kept_view_file(),
+    )));
+    view_model.set_recent_store(Arc::new(RecentFoldersStore::new(
+        services.file_system(),
+        services.paths().recent_folders_file(),
+    )));
 }
 
 /// Rust-only: assistant access to chosen folders. The settings file is read on a worker, here and each time its panel

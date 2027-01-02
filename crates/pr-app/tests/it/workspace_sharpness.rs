@@ -507,7 +507,11 @@ fn a_drag_ends_when_its_panel_is_closed() {
 fn the_note_is_no_slider_and_does_nothing() {
     let mut env = editing_with(EditRecipe::default());
     let shown = snapshot(&env, PanelKind::Sharpness);
-    let note = items(&shown, PanelKind::Sharpness, "en").pop().expect("the note");
+    // "Reset section" follows the note.
+    let note = items(&shown, PanelKind::Sharpness, "en")
+        .into_iter()
+        .rfind(|item| matches!(item.kind, ItemKind::Label { .. }))
+        .expect("the note");
     assert!(
         matches!(&note.kind, ItemKind::Label { text } if text == "Best judged at 100%"),
         "{note:?}"
