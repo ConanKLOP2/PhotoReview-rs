@@ -29,6 +29,8 @@ pub struct Snapshot {
     /// The sliders of the grain.
     pub grain: Vec<LookRow>,
     pub target: Option<Target>,
+    /// A slider of the panel is away from where it changes nothing.
+    pub resettable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +59,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         chosen: vm.chosen_param(),
         grain: look_rows::rows(vm, &recipe, &GRAIN),
         target: Some(target),
+        resettable: edit_rows::cleared_section(recipe.clone(), PanelKind::Effects) != recipe,
     }
 }
 
@@ -76,6 +79,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     for row in &snapshot.grain {
         look_rows::push(out, target, row);
     }
+    develop::reset_button(out, target, snapshot.resettable);
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
@@ -88,7 +92,8 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
     }
     Some(Action::Vignette(develop::Action {
         target: target.clone(),
-        command: develop::row_command(code, *outcome, item)?,
+        command: develop::reset_command(code, *outcome, PanelKind::Effects)
+            .or_else(|| develop::row_command(code, *outcome, item))?,
     }))
 }
 

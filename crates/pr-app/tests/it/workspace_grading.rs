@@ -408,6 +408,7 @@ fn the_tabs_mark_edited_ranges_and_the_shown_one_stays_on_the_next_photo() {
             "Luminance 0",
             "Blending 70",
             "Balance -40",
+            "Reset section",
         ]
     );
     click_tab(&mut env, "Global");
@@ -426,6 +427,7 @@ fn the_tabs_mark_edited_ranges_and_the_shown_one_stays_on_the_next_photo() {
             "Độ sáng -10",
             "Hoà trộn 70",
             "Cân bằng -40",
+            "Đặt lại mục này",
         ]
     );
 
@@ -440,12 +442,12 @@ fn the_grain_rows_follow_the_vignette_and_wait_for_an_amount() {
     let (mut env, _) = editing_with(EditRecipe::default());
     assert_eq!(
         texts(&env, PanelKind::Effects, "en")[4..],
-        ["Grain", "Amount 0", "Size 25", "Roughness 50"]
+        ["Grain", "Amount 0", "Size 25", "Roughness 50", "Reset section"]
     );
     env.format.use_language(true);
     assert_eq!(
         texts(&env, PanelKind::Effects, "vi")[4..],
-        ["Hạt phim", "Lượng 0", "Cỡ 25", "Độ thô 50"]
+        ["Hạt phim", "Lượng 0", "Cỡ 25", "Độ thô 50", "Đặt lại mục này"]
     );
     let enabled = |env: &MainEnv| -> Vec<bool> {
         items(&snapshot(env, PanelKind::Effects), PanelKind::Effects, "en")

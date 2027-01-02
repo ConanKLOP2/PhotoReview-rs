@@ -1143,6 +1143,16 @@ impl MainViewModel {
         result
     }
 
+    /// Resets the sliders of one panel, as one step ("Reset section"); refused like [`Self::edit_drag`].
+    pub fn edit_reset_section(&mut self, photo: &str, folder_epoch: i64, panel: PanelKind) -> ChangeSet {
+        if !self.takes_commands_for(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, move |_, recipe| {
+            edit_rows::cleared_section(recipe, panel)
+        })
+    }
+
     /// Turns the photo by `turns` quarter turns clockwise, as one step; refused like [`Self::edit_drag`]. The chosen
     /// parameter stays.
     pub fn edit_turn(&mut self, photo: &str, folder_epoch: i64, turns: i32) -> ChangeSet {

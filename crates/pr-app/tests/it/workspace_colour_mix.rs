@@ -179,6 +179,8 @@ fn tabs(snapshot: &PanelSnapshot, language: &str) -> Vec<SceneItem> {
     items(snapshot, language)
         .into_iter()
         .filter(|item| matches!(item.kind, ItemKind::Button { .. }))
+        // The tabs, not "Reset section".
+        .filter(|item| (136..139).contains(&(item.id.index & 0xFF)))
         .collect()
 }
 
