@@ -174,15 +174,15 @@ pub fn text(code: &str, sentence: SearchText<'_>) -> String {
         T::Cancel => pick(code, "Cancel", "Huỷ"),
         T::Rename => pick(code, "Rename", "Đổi tên"),
         T::Edit => pick(code, "Edit conditions", "Sửa điều kiện"),
-        T::Delete => pick(code, "Delete", "Xoá"),
+        T::Delete => pick(code, "Delete", "Xóa"),
         T::SaveTitle => pick(code, "Save filter", "Lưu bộ lọc"),
         T::RenameTitle => pick(code, "Rename filter", "Đổi tên bộ lọc"),
         T::NameLabel => pick(code, "Filter name", "Tên bộ lọc"),
-        T::DeleteTitle => pick(code, "Delete saved filter", "Xoá bộ lọc đã lưu"),
+        T::DeleteTitle => pick(code, "Delete saved filter", "Xóa bộ lọc đã lưu"),
         T::DeleteQuestion { name } => pick(
             code,
             &format!("Delete the saved filter \"{name}\"? No photo is deleted."),
-            &format!("Xoá bộ lọc đã lưu \"{name}\"? Không ảnh nào bị xoá."),
+            &format!("Xóa bộ lọc đã lưu \"{name}\"? Không ảnh nào bị xóa."),
         ),
         T::ReplaceTitle => pick(code, "Replace saved filter", "Thay bộ lọc đã lưu"),
         T::ReplaceQuestion { name } => pick(
@@ -236,7 +236,7 @@ pub fn text(code: &str, sentence: SearchText<'_>) -> String {
         T::Full => pick(
             code,
             "There are too many saved filters. Delete one first.",
-            "Đã đủ số bộ lọc. Hãy xoá bớt.",
+            "Đã đủ số bộ lọc. Hãy xóa bớt.",
         ),
         T::NotSaved { detail } => pick(
             code,
@@ -276,7 +276,7 @@ pub fn text(code: &str, sentence: SearchText<'_>) -> String {
         T::RemoveRootQuestion { folder } => pick(
             code,
             &format!("Remove \"{folder}\" from the library? No photo is deleted."),
-            &format!("Bỏ \"{folder}\" khỏi thư viện? Không ảnh nào bị xoá."),
+            &format!("Bỏ \"{folder}\" khỏi thư viện? Không ảnh nào bị xóa."),
         ),
         T::LibraryNotChanged { detail } => pick(
             code,

@@ -539,6 +539,33 @@ impl MetadataIndex {
         self.start();
     }
 
+    /// A check for a worker: which of the photos it is given are not flagged as rejected on disk now. A command that
+    /// removes the rejected photos asks it, as another program may have taken a flag back since the values were read.
+    /// A sidecar that cannot be read counts as not rejected.
+    pub fn no_longer_rejected(&self) -> impl FnOnce(&[String]) -> Vec<String> + Send + 'static + use<> {
+        let worker = self.worker();
+        move |photos| {
+            catch_job(
+                || {
+                    let names = worker.source.label_names();
+                    photos
+                        .iter()
+                        .filter(|photo| {
+                            let xmp = if worker.reads_itself(photo) {
+                                worker.source.xmp_embedded(photo, &names)
+                            } else {
+                                worker.source.xmp(photo, &names)
+                            };
+                            xmp.flag != FlagValue::Reject
+                        })
+                        .cloned()
+                        .collect()
+                },
+                |_| photos.to_vec(),
+            )
+        }
+    }
+
     /// The photos whose badges are on screen: reads the sidecar values that are not known. Replaces the badge reads that
     /// have not started. Not counted by [`is_busy`](Self::is_busy).
     pub fn request_badges<'a>(&mut self, photos: impl IntoIterator<Item = &'a str>) {

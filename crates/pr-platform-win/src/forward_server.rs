@@ -571,6 +571,8 @@ mod native_pipe {
             let result = match connect {
                 Ok(()) => Ok(()),
                 Err(error) if error.code().0 == hresult_from_win32(ERROR_PIPE_CONNECTED.0) => Ok(()),
+                // The client connected and hung up before this call: an ordinary empty request, not a listener failure.
+                Err(error) if error.code().0 == hresult_from_win32(ERROR_NO_DATA.0) => Ok(()),
                 Err(error) if error.code().0 == hresult_from_win32(ERROR_IO_PENDING.0) => {
                     self.await_io(event, &overlapped, None).map(|_| ())
                 }
@@ -598,6 +600,7 @@ mod native_pipe {
                     .await_io(event, &overlapped, Some(deadline))
                     .map(|read| read as usize),
                 Err(error) if error.code().0 == hresult_from_win32(ERROR_BROKEN_PIPE.0) => Ok(0),
+                Err(error) if error.code().0 == hresult_from_win32(ERROR_NO_DATA.0) => Ok(0),
                 Err(error) => Err(ForwardPipeError::Failed(error.to_string())),
             };
             // SAFETY: event was created by begin_io and pending work has completed or was drained on cancellation.
@@ -651,7 +654,7 @@ mod native_pipe {
         }
     }
 
-    use windows::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_CONNECTED};
+    use windows::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_CONNECTED};
 
     pub(super) use NativeForwardPipeFactory as Factory;
 }

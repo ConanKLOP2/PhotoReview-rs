@@ -77,6 +77,7 @@ pub const FOLDER_HINT_ID: i32 = 166;
 pub const SHARPEN_LABEL_ID: i32 = 167;
 pub const SHARPEN_ID: i32 = 168;
 pub const METADATA_ID: i32 = 169;
+pub const KEEP_LOCATION_ID: i32 = 170;
 pub const ERROR_ID: i32 = 150;
 /// The default button.
 pub const EXPORT_ID: i32 = ID_OK;
@@ -188,6 +189,7 @@ pub fn build_items(language: &str, scope: &str) -> Vec<DialogItem> {
         label(SHARPEN_LABEL_ID, texts::sharpening_label(l)),
         list(SHARPEN_ID),
         button(METADATA_ID, texts::keywords_rating(l), BS_AUTOCHECKBOX),
+        button(KEEP_LOCATION_ID, texts::keep_location(l), BS_AUTOCHECKBOX),
         label(ERROR_ID, String::new()),
         button(EXPORT_ID, texts::run(l), n::BS_DEFPUSHBUTTON),
         button(SAVE_SETTINGS_ID, texts::save_settings(l), n::BS_PUSHBUTTON),
@@ -420,6 +422,8 @@ pub fn layout_plan(m: &dyn DialogMeasure) -> ExportLayoutPlan {
     y += row_height + m.dy(3);
     placements.push(Placement::new(METADATA_ID, target_x, y, target_width, row_height));
     y += row_height + m.dy(3);
+    placements.push(Placement::new(KEEP_LOCATION_ID, target_x, y, target_width, row_height));
+    y += row_height + m.dy(3);
 
     let mut y = left.y.max(right.y).max(y);
     placements.push(Placement::new(ERROR_ID, margin_x, y, content, m.line_height()));
@@ -534,6 +538,7 @@ impl ExportOptionsContent {
         let shadow = ButtonStateControl::is_checked(dialog.item(SHADOW_ID));
         let sharpening = Sharpening::ALL.get(chosen(dialog, SHARPEN_ID)).copied();
         let keywords_rating = ButtonStateControl::is_checked(dialog.item(METADATA_ID));
+        let keep_location = ButtonStateControl::is_checked(dialog.item(KEEP_LOCATION_ID));
         let [name_pattern, folder] = [PATTERN_ID, FOLDER_ID].map(|id| dialog.get_item_text(id));
         let [name, quality, side_other, text, picture, size, opacity, margin] = [
             NAME_ID,
@@ -556,6 +561,7 @@ impl ExportOptionsContent {
         form.shadow = shadow;
         form.sharpening = sharpening.unwrap_or(form.sharpening);
         form.keywords_rating = keywords_rating;
+        form.keep_location = keep_location;
         form.name = name;
         form.quality = quality;
         form.side_other = side_other;
@@ -596,6 +602,7 @@ impl ExportOptionsContent {
             Sharpening::ALL.iter().position(|s| *s == form.sharpening),
         );
         ButtonStateControl::set_checked(dialog.item(METADATA_ID), form.keywords_rating);
+        ButtonStateControl::set_checked(dialog.item(KEEP_LOCATION_ID), form.keep_location);
         dialog.set_item_text(NAME_ID, &form.name);
         dialog.set_item_text(QUALITY_ID, &form.quality);
         dialog.set_item_text(SIDE_OTHER_ID, &form.side_other);
@@ -840,6 +847,7 @@ impl DialogContent for ExportOptionsContent {
                     | DELETE_PRESET_ID
                     | SHADOW_ID
                     | METADATA_ID
+                    | KEEP_LOCATION_ID
                     | BROWSE_ID
                     | FOLDER_BROWSE_ID
                     | SAVE_SETTINGS_ID

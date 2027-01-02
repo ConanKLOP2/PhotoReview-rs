@@ -283,7 +283,8 @@ impl Rule {
 }
 
 impl Query {
-    /// The query that decides every photo like `filter` does.
+    /// The query that decides every photo like `filter` does. Several name parts cannot be said in one query (they are
+    /// alternatives): only a single one is taken over, and the caller refuses more.
     pub fn from_filter(filter: &Filter) -> Query {
         let mut rules = Vec::new();
         if !filter.cameras.is_empty() {
@@ -312,6 +313,9 @@ impl Query {
         }
         if !filter.keywords.is_empty() {
             rules.push(Rule::Keyword(filter.keywords.clone()));
+        }
+        if let [part] = filter.names.as_slice() {
+            rules.push(Rule::NameContains(part.clone()));
         }
         Query {
             match_mode: MatchMode::All,

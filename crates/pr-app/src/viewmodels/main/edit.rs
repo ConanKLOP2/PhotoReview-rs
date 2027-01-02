@@ -26,7 +26,9 @@ use pr_core::abstractions::UiAction;
 use pr_core::catalog::types::{is_raw_path, is_video_path};
 use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::Point;
-use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
+use pr_core::edit::preset::{
+    CopiedGeometry, EditClipboard, Preset, PresetChange, PresetStore, PresetValues, SaveOutcome, preset_name,
+};
 use pr_core::edit::recipe::{
     AI_NOISE_STRENGTH_MAX, AiNoise, CropRecipe, CropRect, DevelopTone, EditRecipe, Geometry, LensRecipe, RawRecipe,
     Vignette,
@@ -68,18 +70,21 @@ use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indica
 use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::batch_edit_texts;
+use crate::localization::cull_texts;
 use crate::localization::curve_texts::{self, CurveText};
+use crate::localization::develop_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::look_texts::{self, LookText};
 use crate::localization::proof_texts;
 use crate::localization::range_texts;
+use crate::localization::store_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::edit_panel::ROW_IDS;
 use crate::overlay::model::EditPanelModel;
 use crate::viewmodels::edit::{
     AutoKind, CurveChannel, CurvePoint, EDIT_SAVE_DELAY, EditParam, GradeRange, KeyValue, LookField, MixAxis,
-    PendingSave, RawField, SaveQueue,
+    PendingSave, RawField, SaveQueue, TypedValue,
 };
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
@@ -129,6 +134,22 @@ enum PresetJob {
         /// The preset the user agreed to replace. Boxed to keep the job small.
         replacing: Option<Box<Preset>>,
     },
+    Delete {
+        expected: Box<Preset>,
+    },
+    Rename {
+        expected: Box<Preset>,
+        new_name: String,
+    },
+}
+
+/// What a preset job that writes did.
+#[derive(Debug)]
+// One short-lived result; a box would only add noise at every match.
+#[allow(clippy::large_enum_variant)]
+pub enum PresetDone {
+    Saved(SaveOutcome),
+    Changed(PresetChange),
 }
 
 /// What the Lens corrections panel shows of the lens database.
@@ -191,7 +212,7 @@ pub enum EditEvent {
     /// The running preset job ended.
     Presets {
         /// What the save did; `None` for a job that only reads.
-        saved: Option<Result<SaveOutcome, StoreError>>,
+        saved: Option<Result<PresetDone, StoreError>>,
         /// The presets after it.
         list: Result<Vec<Preset>, StoreError>,
     },
@@ -314,6 +335,8 @@ pub(super) struct Session {
     auto: Option<AutoJob>,
     /// The guided upright tool and its lines.
     pub(super) guides: Guides,
+    /// What "Apply previous" held when the photo was changed first in this session.
+    recent_base: Option<RecentBase>,
     /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
     frame: Cell<Option<(CropRect, (i32, i32))>>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
@@ -360,6 +383,8 @@ pub(super) struct EditMode {
     preset_running: Option<PresetJob>,
     /// Rust-only (W4): the steps Ctrl+Z takes back in Develop.
     history: EditHistory,
+    /// For "Apply previous".
+    recent: RecentEdits,
     /// A drag of the crop frame changes its shape too (W15); kept while the window lives.
     crop_free: bool,
     /// The red picture of the selected mask, as last made.
@@ -375,6 +400,74 @@ pub(super) struct EditMode {
     shown_raw: Option<RawState>,
     /// [`MainViewModel::noise_waits`] as the panels last saw it.
     shown_noise_waits: bool,
+}
+
+/// The values of the last two photos whose tone or colour was changed in the folder load on screen, newest first: two
+/// are enough to name one that is not the photo shown.
+#[derive(Debug, Default)]
+struct RecentEdits {
+    epoch: i64,
+    photos: Vec<(String, PresetValues)>,
+}
+
+/// The values a photo had before its session changed them, and the list as it was then.
+#[derive(Debug)]
+struct RecentBase {
+    epoch: i64,
+    values: PresetValues,
+    photos: Vec<(String, PresetValues)>,
+}
+
+impl RecentEdits {
+    /// The recipe of `photo` went from `before` to `after`. A change of nothing a preset carries (a crop) is not kept.
+    /// A change taken back (undo, Esc) puts the list back as `base` holds it; values that change nothing are not
+    /// offered, or "Apply previous" would clear the photo they are given to.
+    fn note(
+        &mut self,
+        epoch: i64,
+        photo: &str,
+        base: &mut Option<RecentBase>,
+        before: &EditRecipe,
+        after: &EditRecipe,
+    ) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.photos.clear();
+        }
+        let values = PresetValues::of(after);
+        let old = PresetValues::of(before);
+        if values == old {
+            return;
+        }
+        if base.as_ref().is_none_or(|base| base.epoch != epoch) {
+            *base = Some(RecentBase {
+                epoch,
+                values: old,
+                photos: self.photos.clone(),
+            });
+        }
+        if let Some(base) = base.as_ref().filter(|base| base.values == values) {
+            self.photos.clone_from(&base.photos);
+            return;
+        }
+        self.photos.retain(|(other, _)| !eq_ignore_case(other, photo));
+        if values == PresetValues::of(&EditRecipe::default()) {
+            return;
+        }
+        self.photos.insert(0, (photo.to_owned(), values));
+        self.photos.truncate(2);
+    }
+
+    /// The values of the newest changed photo that is not `photo`.
+    fn other_than(&self, epoch: i64, photo: &str) -> Option<PresetValues> {
+        if self.epoch != epoch {
+            return None;
+        }
+        self.photos
+            .iter()
+            .find(|(other, _)| !eq_ignore_case(other, photo))
+            .map(|(_, values)| values.clone())
+    }
 }
 
 impl Default for EditMode {
@@ -396,6 +489,7 @@ impl Default for EditMode {
             preset_queue: VecDeque::new(),
             preset_running: None,
             history: EditHistory::default(),
+            recent: RecentEdits::default(),
             crop_free: false,
             mask_picture: PictureCache::default(),
             brush: BrushSettings::default(),
@@ -531,15 +625,14 @@ pub(super) fn with_auto_tone(recipe: EditRecipe, tone: AutoTone) -> EditRecipe {
     }
 }
 
-/// What Before shows: the unedited photo, in the same quarter turn. It has no lens correction; that keeps the size of
-/// the picture, so Before and After share their frame and only what the correction moves differs.
+/// What Before shows: the unedited photo, in the same frame: quarter turn, straighten, perspective and crop stay, so
+/// that both pictures line up. It has no lens correction; that keeps the size of the picture, so Before and After share
+/// their frame and only what the correction moves differs.
 fn before_look(recipe: &EditRecipe) -> EditLook {
     let look = EditLook::of(recipe);
     EditLook {
-        geometry: Geometry {
-            turns: look.geometry.turns,
-            ..Geometry::default()
-        },
+        geometry: look.geometry,
+        crop: look.crop,
         // A RAW developed from its sensor data keeps that base, with its denoised picture: another one would take a
         // decode and replace the thumbnail of the edited photo.
         raw: RawRecipe { profile: 0, ..look.raw },
@@ -651,6 +744,13 @@ impl MainViewModel {
         })
     }
 
+    /// What "Apply previous" gives the photo on screen: the values of the photo changed last, other than this one, in
+    /// this folder load.
+    pub fn previous_edit_values(&self) -> Option<PresetValues> {
+        let photo = self.presenter.current_presented_path()?;
+        self.edit.recent.other_than(self.folder_load_epoch, photo)
+    }
+
     /// An entry of that submenu was chosen, for the `photo` and the folder load it was built from.
     pub fn apply_edit_action(&mut self, photo: &str, folder_epoch: i64, action: &EditAction) -> ChangeSet {
         if folder_epoch != self.folder_load_epoch || self.is_closed {
@@ -668,6 +768,7 @@ impl MainViewModel {
             action,
             EditAction::Paste
                 | EditAction::PasteLens
+                | EditAction::PasteGeometry
                 | EditAction::ApplyPreset(_)
                 | EditAction::Auto
                 | EditAction::Turn(_)
@@ -683,6 +784,7 @@ impl MainViewModel {
         }
         match action {
             EditAction::Toggle => self.toggle_edit_mode(),
+            EditAction::BeforeAfter => self.toggle_before_after(),
             EditAction::Auto => self.auto_adjust(photo, folder_epoch, AutoKind::Tone),
             EditAction::Turn(turns) => self.edit_turn(photo, folder_epoch, *turns),
             EditAction::Copy => {
@@ -719,6 +821,15 @@ impl MainViewModel {
                 }
                 result
             }
+            EditAction::PasteGeometry => {
+                let Some(geometry) = self.edit.clipboard.geometry() else {
+                    return ChangeSet::default();
+                };
+                // An open crop frame is closed first: its Esc would put the old crop back.
+                let mut result = self.close_crop();
+                result.merge(self.change_edit(Gesture::Step, move |_, recipe| geometry.apply_to(&recipe)));
+                result
+            }
             EditAction::ApplyPreset(values) => {
                 let values = values.clone();
                 self.change_edit(Gesture::Step, move |_, recipe| values.apply_to(&recipe))
@@ -728,6 +839,9 @@ impl MainViewModel {
                 Some(recipe) => self.save_preset_as(PresetValues::of(&recipe)),
                 None => ChangeSet::default(),
             },
+            EditAction::UpdatePreset(preset) => self.update_preset(preset),
+            EditAction::RenamePreset(preset) => self.rename_preset(preset),
+            EditAction::DeletePreset(preset) => self.delete_preset(preset),
             EditAction::Merge(action) => self.apply_merge_action(*action),
             EditAction::ToggleSettingsXmp => self.toggle_settings_xmp(),
             EditAction::SaveSettingsXmp => self.save_settings_xmp(),
@@ -739,6 +853,11 @@ impl MainViewModel {
     pub(super) fn copied_values(&self) -> Option<PresetValues> {
         let pasted = self.edit.clipboard.paste(&EditRecipe::default())?;
         Some(PresetValues::of(&pasted))
+    }
+
+    /// What "Paste crop and straighten" would give now; `None` when nothing was copied.
+    pub(super) fn copied_geometry(&self) -> Option<CopiedGeometry> {
+        self.edit.clipboard.geometry()
     }
 
     /// What "Paste lens correction" would give now; `None` when nothing was copied.
@@ -815,6 +934,9 @@ impl MainViewModel {
             ReviewCommandType::ToggleEdit => self.toggle_edit_mode(),
             ReviewCommandType::EditSelect if command.force_picker => self.edit_select_group(command.action_index),
             ReviewCommandType::EditSelect => self.edit_select(command.action_index),
+            ReviewCommandType::EditAdjust if command.action_index.unsigned_abs() > 1 => {
+                self.edit_adjust_fine(command.action_index)
+            }
             ReviewCommandType::EditAdjust => self.edit_adjust(command.action_index, command.force_picker),
             ReviewCommandType::EditReset => self.edit_reset(command.force_picker),
             ReviewCommandType::EditTurn => match self.edit_photo().map(str::to_owned) {
@@ -913,6 +1035,16 @@ impl MainViewModel {
                 field.stepped(recipe, delta, large)
             }),
             None => self.change_edit(Gesture::Step, |param, recipe| param.stepped(recipe, delta, large)),
+        }
+    }
+
+    /// The smallest step of the chosen value, as one history step.
+    pub fn edit_adjust_fine(&mut self, delta: i32) -> ChangeSet {
+        match self.chosen_look() {
+            Some(field) => self.change_held(Gesture::Step, Held::Look(field), move |_, recipe| {
+                field.fine_stepped(recipe, delta)
+            }),
+            None => self.change_edit(Gesture::Step, |param, recipe| param.fine_stepped(recipe, delta)),
         }
     }
 
@@ -1073,6 +1205,44 @@ impl MainViewModel {
         self.change_edit(Gesture::Step, |param, recipe| param.set_to(recipe, value))
     }
 
+    /// Asks for the value of a slider and sets it as one step (double click on its value text). Refused like
+    /// [`Self::edit_drag`], also when the photo changed while the box was open.
+    pub fn edit_type(&mut self, photo: &str, folder_epoch: i64, value: TypedValue) -> ChangeSet {
+        if !self.takes_commands_for(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let (Some(scale), Some(recipe)) = (value.scale(), self.edit_recipe()) else {
+            return ChangeSet::default();
+        };
+        let current = value.value(&recipe);
+        let (min, max) = value.range();
+        let (title, label) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            let title = match value {
+                TypedValue::Param(param) => text_for(code, FeatureText::EditPanelRow { param, value: current }),
+                TypedValue::Look(field) => look_texts::text_for(code, LookText::Named { field, value: current }),
+                TypedValue::Raw(field) => text_for(code, FeatureText::RawRow { field, value: current }),
+            };
+            let label = develop_texts::value_range(code, &scale.show(min), &scale.show(max));
+            (title, label)
+        });
+        let Some(typed) = self.dialog_service.prompt_text(&title, &label, &scale.show(current)) else {
+            return ChangeSet::default();
+        };
+        let Some(stored) = scale.parse(&typed, (min, max)) else {
+            let text = self.with_ctx(|ctx| develop_texts::value_not_a_number(ctx.texts.code()));
+            return self.set_failure_status(&text);
+        };
+        if stored == current {
+            return ChangeSet::default();
+        }
+        match value {
+            TypedValue::Param(param) => self.edit_set(photo, folder_epoch, param, stored),
+            TypedValue::Look(field) => self.look_set(photo, folder_epoch, field, stored),
+            TypedValue::Raw(field) => self.raw_set(photo, folder_epoch, field, stored),
+        }
+    }
+
     /// Puts `param` back where it changes nothing (double click on a slider).
     pub fn edit_clear(&mut self, photo: &str, folder_epoch: i64, param: EditParam) -> ChangeSet {
         if !self.choose_param(photo, folder_epoch, param) {
@@ -1090,6 +1260,16 @@ impl MainViewModel {
         let mut result = self.drop_pending_for_reset();
         result.merge(self.change_edit(Gesture::Step, move |_, recipe| reset_recipe(recipe, keeps_masks)));
         result
+    }
+
+    /// Resets the sliders of one panel, as one step ("Reset section"); refused like [`Self::edit_drag`].
+    pub fn edit_reset_section(&mut self, photo: &str, folder_epoch: i64, panel: PanelKind) -> ChangeSet {
+        if !self.takes_commands_for(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, move |_, recipe| {
+            edit_rows::cleared_section(recipe, panel)
+        })
     }
 
     /// Turns the photo by `turns` quarter turns clockwise, as one step; refused like [`Self::edit_drag`]. The chosen
@@ -2053,6 +2233,9 @@ impl MainViewModel {
                 inbox.send(MainEvent::Edit(EditEvent::AutoMeasured { id, found }));
             }),
         );
+        // A slow measurement (sensor data, upright) must not look like a dead button.
+        let text = self.with_ctx(|ctx| develop_texts::auto_measuring(ctx.texts.code()));
+        result.merge(self.set_edit_status(text));
         result
     }
 
@@ -2066,7 +2249,8 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         if self.edit_recipe().as_ref() != Some(&job.recipe) || self.is_edit_dragging() || !self.deferred.is_empty() {
-            return ChangeSet::default();
+            let text = self.with_ctx(|ctx| develop_texts::auto_discarded(ctx.texts.code()));
+            return self.set_edit_status(text);
         }
         let refusal = match found {
             Some(AutoFound::Tone(tone)) => {
@@ -2427,8 +2611,15 @@ impl MainViewModel {
                 // The unedited photo stays on screen, and so does the line that says it.
                 None if self.is_before_shown() => self.show_before_status(),
                 None => {
-                    let text =
-                        self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo));
+                    // Classic: Ctrl+Z stays with the edit here, so the line says how to reach the file undo.
+                    let classic = !self.workspace_layout_on();
+                    let text = self.with_ctx(|ctx| {
+                        if classic {
+                            cull_texts::nothing_to_undo_classic(ctx.texts.code())
+                        } else {
+                            workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo)
+                        }
+                    });
                     self.set_edit_status(text)
                 }
             },
@@ -2587,6 +2778,13 @@ impl MainViewModel {
         {
             session.blemishes = Blemishes::default();
         }
+        self.edit.recent.note(
+            self.folder_load_epoch,
+            &session.photo,
+            &mut session.recent_base,
+            &handle.recipe,
+            &recipe,
+        );
         handle.recipe = recipe.clone();
         session.dirty = true;
         let dragging = session.drag.is_some();
@@ -2687,6 +2885,7 @@ impl MainViewModel {
             picking: None,
             auto: None,
             guides: Guides::default(),
+            recent_base: None,
             frame: Cell::new(None),
             gesture: open_id,
             area_gesture: open_id,
@@ -3087,7 +3286,12 @@ impl MainViewModel {
         if is_noise_picture_gone(error) {
             return self.with_ctx(|ctx| workspace_texts::noise_picture_gone(ctx.texts.code()));
         }
-        error.to_string()
+        self.store_detail(&error.to_string(), "edits.json")
+    }
+
+    /// The text of a store error in the UI language, with what to do about it.
+    pub(super) fn store_detail(&self, detail: &str, file: &str) -> String {
+        self.with_ctx(|ctx| store_texts::detail(ctx.texts.code(), detail, file))
     }
 
     /// Asks for a name and queues the save of `values` under it.
@@ -3117,6 +3321,79 @@ impl MainViewModel {
         ChangeSet::default()
     }
 
+    /// Asks, then queues the values of the photo as the new values of `preset`. Refused by the store (and asked again)
+    /// when the preset changed meanwhile.
+    fn update_preset(&mut self, preset: &Preset) -> ChangeSet {
+        if self.edit.preset_store.is_none() {
+            return ChangeSet::default();
+        }
+        let Some(recipe) = self.edit_recipe() else {
+            return ChangeSet::default();
+        };
+        let values = PresetValues::of(&recipe);
+        let (title, question) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                develop_texts::manage_presets(code),
+                develop_texts::update_question(code, &preset.name),
+            )
+        });
+        if self.dialog_service.show_confirmation(&title, &question) {
+            self.queue_preset_job(PresetJob::Save {
+                name: preset.name.clone(),
+                values,
+                replacing: Some(Box::new(preset.clone())),
+            });
+        }
+        ChangeSet::default()
+    }
+
+    fn rename_preset(&mut self, preset: &Preset) -> ChangeSet {
+        if self.edit.preset_store.is_none() {
+            return ChangeSet::default();
+        }
+        let (title, label) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                develop_texts::manage_presets(code),
+                text_for(code, FeatureText::PresetNameLabel),
+            )
+        });
+        let Some(typed) = self.dialog_service.prompt_text(&title, &label, &preset.name) else {
+            return ChangeSet::default();
+        };
+        let Some(new_name) = preset_name(&typed) else {
+            let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid));
+            return self.set_failure_status(&text);
+        };
+        if new_name != preset.name {
+            self.queue_preset_job(PresetJob::Rename {
+                expected: Box::new(preset.clone()),
+                new_name,
+            });
+        }
+        ChangeSet::default()
+    }
+
+    fn delete_preset(&mut self, preset: &Preset) -> ChangeSet {
+        if self.edit.preset_store.is_none() {
+            return ChangeSet::default();
+        }
+        let (title, question) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                develop_texts::manage_presets(code),
+                develop_texts::delete_question(code, &preset.name),
+            )
+        });
+        if self.dialog_service.show_confirmation(&title, &question) {
+            self.queue_preset_job(PresetJob::Delete {
+                expected: Box::new(preset.clone()),
+            });
+        }
+        ChangeSet::default()
+    }
+
     fn queue_preset_job(&mut self, job: PresetJob) {
         if self.edit.preset_store.is_none() {
             return;
@@ -3140,7 +3417,7 @@ impl MainViewModel {
             return;
         };
         self.edit.preset_running = Some(job.clone());
-        let is_save = matches!(job, PresetJob::Save { .. });
+        let writes = !matches!(job, PresetJob::Load);
         let inbox = self.inbox.clone();
         self.runner.run(
             PRESET_THREAD,
@@ -3153,13 +3430,21 @@ impl MainViewModel {
                                 name,
                                 values,
                                 replacing,
-                            } => Some(store.save(name, values.clone(), replacing.as_deref())),
+                            } => Some(
+                                store
+                                    .save(name, values.clone(), replacing.as_deref())
+                                    .map(PresetDone::Saved),
+                            ),
+                            PresetJob::Delete { expected } => Some(store.delete(expected).map(PresetDone::Changed)),
+                            PresetJob::Rename { expected, new_name } => {
+                                Some(store.rename(expected, new_name).map(PresetDone::Changed))
+                            }
                         };
                         (saved, store.load())
                     },
                     |text| {
                         let error = || StoreError::Io(std::io::Error::other(text.clone()));
-                        (is_save.then(|| Err(error())), Err(error()))
+                        (writes.then(|| Err(error())), Err(error()))
                     },
                 );
                 inbox.send(MainEvent::Edit(EditEvent::Presets { saved, list }));
@@ -3169,7 +3454,7 @@ impl MainViewModel {
 
     fn on_presets_done(
         &mut self,
-        saved: Option<Result<SaveOutcome, StoreError>>,
+        saved: Option<Result<PresetDone, StoreError>>,
         list: Result<Vec<Preset>, StoreError>,
     ) -> ChangeSet {
         let Some(job) = self.edit.preset_running.take() else {
@@ -3183,23 +3468,19 @@ impl MainViewModel {
             Err(error) => {
                 self.log.error(&format!("Presets could not be read: {error}"), None);
                 if saved.is_none() {
-                    changes = self.presets_not_read(&error.to_string());
+                    let detail = self.store_detail(&error.to_string(), "presets.json");
+                    changes = self.presets_not_read(&detail);
                 }
             }
         }
-        if let (PresetJob::Save { name, values, .. }, Some(result)) = (job, saved) {
-            changes = match result {
-                Ok(SaveOutcome::Saved | SaveOutcome::Unchanged) => {
-                    let text =
-                        self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetSaved { name: &name }));
-                    self.set_edit_status(text)
+        if let Some(result) = saved {
+            changes = match job {
+                PresetJob::Load => changes,
+                PresetJob::Save { name, values, .. } => self.on_preset_saved(name, values, result),
+                PresetJob::Delete { expected } => self.on_preset_changed(&expected.name, None, result),
+                PresetJob::Rename { expected, new_name } => {
+                    self.on_preset_changed(&expected.name, Some(&new_name), result)
                 }
-                Ok(SaveOutcome::InvalidName) => {
-                    let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid));
-                    self.set_failure_status(&text)
-                }
-                Ok(SaveOutcome::NameTaken(old)) => self.ask_to_replace(name, values, old),
-                Err(error) => self.preset_not_saved(&name, &error.to_string()),
             };
         }
         // Rust-only (W9): the panel lists the new presets.
@@ -3212,6 +3493,70 @@ impl MainViewModel {
         self.show_close_failures();
         self.release_idle_waiters();
         changes
+    }
+
+    fn on_preset_saved(
+        &mut self,
+        name: String,
+        values: PresetValues,
+        result: Result<PresetDone, StoreError>,
+    ) -> ChangeSet {
+        match result {
+            Ok(PresetDone::Saved(SaveOutcome::Saved | SaveOutcome::Unchanged)) => {
+                let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetSaved { name: &name }));
+                self.set_edit_status(text)
+            }
+            Ok(PresetDone::Saved(SaveOutcome::InvalidName)) => {
+                let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid));
+                self.set_failure_status(&text)
+            }
+            Ok(PresetDone::Saved(SaveOutcome::NameTaken(old))) => self.ask_to_replace(name, values, old),
+            // A save answers with the outcome of a save only.
+            Ok(PresetDone::Changed(_)) => ChangeSet::default(),
+            Err(error) => {
+                let detail = self.store_detail(&error.to_string(), "presets.json");
+                self.preset_not_saved(&name, &detail)
+            }
+        }
+    }
+
+    /// The answer to a delete (`new_name` is `None`) or a rename of the preset `name`.
+    fn on_preset_changed(
+        &mut self,
+        name: &str,
+        new_name: Option<&str>,
+        result: Result<PresetDone, StoreError>,
+    ) -> ChangeSet {
+        let detail = match result {
+            Ok(PresetDone::Changed(PresetChange::Done)) => {
+                let text = self.with_ctx(|ctx| {
+                    let code = ctx.texts.code();
+                    new_name.map_or_else(
+                        || develop_texts::preset_deleted(code, name),
+                        |new_name| develop_texts::preset_renamed(code, new_name),
+                    )
+                });
+                return self.set_edit_status(text);
+            }
+            Ok(PresetDone::Changed(PresetChange::Changed)) => {
+                self.with_ctx(|ctx| develop_texts::preset_changed_meanwhile(ctx.texts.code()))
+            }
+            Ok(PresetDone::Changed(PresetChange::NameTaken)) => {
+                self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameTaken))
+            }
+            Ok(PresetDone::Changed(PresetChange::InvalidName)) => {
+                self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid))
+            }
+            // A delete or a rename answers with the outcome of one only.
+            Ok(PresetDone::Saved(_)) => return ChangeSet::default(),
+            Err(error) => self.store_detail(&error.to_string(), "presets.json"),
+        };
+        let text = self.with_ctx(|ctx| develop_texts::preset_not_changed(ctx.texts.code(), name, &detail));
+        self.log.error(&text, None);
+        if self.close_deferred.get() {
+            self.close_failures.push(text.clone());
+        }
+        self.set_failure_status(&text)
     }
 
     fn presets_not_read(&mut self, detail: &str) -> ChangeSet {
@@ -3264,7 +3609,7 @@ impl MainViewModel {
             .preset_running
             .iter()
             .chain(&self.edit.preset_queue)
-            .any(|job| matches!(job, PresetJob::Save { .. }))
+            .any(|job| !matches!(job, PresetJob::Load))
     }
 
     /// Another picture is at `photo`: a session on it forgets its values and reads them anew.
@@ -3281,6 +3626,8 @@ impl MainViewModel {
         session.stop_timer();
         session.dirty = false;
         session.handle = None;
+        // The recipe read anew is the one to compare with.
+        session.recent_base = None;
         // It started from the values that are gone.
         session.drag = None;
         session.keep_status = true;
@@ -3465,6 +3812,31 @@ mod before_look_tests {
         let before = before_look(&recipe);
 
         assert_eq!(BaseValues::of(&before), BaseValues::of(&EditLook::of(&recipe)));
+        assert_eq!(before.tone, EditLook::default().tone);
+    }
+
+    #[test]
+    fn before_keeps_the_frame_of_a_cropped_and_straightened_photo() {
+        let recipe = EditRecipe {
+            exposure: 50,
+            crop: Some(CropRecipe {
+                ratio_width: 1,
+                ratio_height: 1,
+                ..CropRecipe::default()
+            }),
+            geometry: Geometry {
+                turns: 1,
+                straighten: 200,
+                ..Geometry::default()
+            },
+            ..EditRecipe::default()
+        };
+
+        let before = before_look(&recipe);
+        let after = EditLook::of(&recipe);
+
+        assert_eq!((before.crop, before.geometry), (after.crop, after.geometry));
+        assert_eq!(before.size(6000, 4000), after.size(6000, 4000));
         assert_eq!(before.tone, EditLook::default().tone);
     }
 }

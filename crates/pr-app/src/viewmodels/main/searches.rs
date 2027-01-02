@@ -618,6 +618,10 @@ impl MainViewModel {
     /// What the view filters by now, as one query; `None` when nothing is filtered or one query cannot say it.
     fn current_query(&self) -> Option<Query> {
         let (filter, _) = self.library_view()?;
+        // Several names are alternatives: one query cannot say it.
+        if filter.names.len() > 1 {
+            return None;
+        }
         let mut query = Query::from_filter(filter);
         if let Some(name) = self.library_collection() {
             query.rules.push(Rule::Collection(name.to_owned()));
@@ -1062,9 +1066,10 @@ impl MainViewModel {
                     .error(&format!("Saved filters could not be read: {detail}"), None);
             }
             Err(detail) => {
+                let shown = self.store_detail(&detail, "searches.json");
                 let text =
-                    self.with_ctx(|ctx| search_texts::text(ctx.texts.code(), SearchText::NotSaved { detail: &detail }));
-                self.log.error(&text, None);
+                    self.with_ctx(|ctx| search_texts::text(ctx.texts.code(), SearchText::NotSaved { detail: &shown }));
+                self.log.error(&format!("{text} [{detail}]"), None);
                 if self.close_deferred.get() {
                     self.close_failures.push(text.clone());
                 }

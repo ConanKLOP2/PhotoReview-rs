@@ -9,11 +9,14 @@ use std::sync::Arc;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::RouteState;
 use pr_app::menus::collections::{CollectionAction, CollectionMenuState};
+use pr_app::menus::command_menu::CommandMenuState;
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
+use pr_app::menus::keywords::KeywordMenuState;
 use pr_app::menus::library::{LibraryAction, LibraryMenuState};
 use pr_app::menus::model::MenuItemModel;
-use pr_app::viewmodels::main::{ChangeSet, MainViewModel, SettingsSource};
+use pr_app::menus::recent::{RecentAction, RecentMenuState};
+use pr_app::viewmodels::main::{ChangeSet, KeywordTarget, MainViewModel, SettingsSource};
 use pr_core::abstractions::Log;
 use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
@@ -281,6 +284,21 @@ impl ContextMenuActions for MainWindowMenuActions {
             .with_view_model(&mut |vm| vm.apply_library_action(folder_epoch, action));
         Ok(())
     }
+    fn keyword_menu(&self) -> Option<KeywordMenuState> {
+        self.read(MainViewModel::keyword_menu_state)
+    }
+    fn set_keyword(&self, target: &KeywordTarget, word: &str, on: bool) -> ActionResult {
+        self.services
+            .with_view_model(&mut |vm| vm.set_keyword(target, word, on));
+        Ok(())
+    }
+    fn recent_menu(&self) -> Option<RecentMenuState> {
+        self.read(MainViewModel::recent_menu_state)
+    }
+    fn apply_recent_action(&self, action: &RecentAction) -> ActionResult {
+        self.services.with_view_model(&mut |vm| vm.apply_recent_action(action));
+        Ok(())
+    }
     fn collection_menu(&self) -> Option<CollectionMenuState> {
         self.read(MainViewModel::collection_menu_state)
     }
@@ -319,6 +337,22 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn switch_layout(&self) -> ActionResult {
         self.services.with_view_model(&mut MainViewModel::switch_layout);
         Ok(())
+    }
+    fn auto_advance(&self) -> Option<bool> {
+        self.read(|vm| vm.rating_enabled().then(|| vm.auto_advance()))
+    }
+    fn toggle_auto_advance(&self) -> ActionResult {
+        self.services.with_view_model(&mut MainViewModel::toggle_auto_advance);
+        Ok(())
+    }
+    fn command_menu(&self) -> Option<CommandMenuState> {
+        self.read(MainViewModel::command_menu_state)
+    }
+    fn key_hints(&self) -> bool {
+        true
+    }
+    fn before_after(&self) -> Option<bool> {
+        self.read(MainViewModel::before_after_menu_state)
     }
     fn feature_menu(&self) -> Vec<MenuItemModel> {
         self.read(MainViewModel::feature_menu)

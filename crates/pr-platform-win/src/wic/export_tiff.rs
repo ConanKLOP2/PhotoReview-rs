@@ -16,7 +16,7 @@ use pr_imaging::pixels::PixelBuffer;
 use crate::wic::cache_image::EncodeError;
 use crate::wic::export::{ExportContent, ExportError};
 use crate::wic::export_exif::{
-    BYTE, ExportExif, Field, Fields, LONG, RATIONAL, SHORT, TAG_EXIF_IFD, UNDEFINED, ifd_size, write_ifd,
+    BYTE, ExportExif, Field, Fields, LONG, RATIONAL, SHORT, TAG_EXIF_IFD, TAG_GPS_IFD, UNDEFINED, ifd_size, write_ifd,
 };
 
 /// A strip holds whole rows, about this many bytes of them (one row when a row is longer).
@@ -126,6 +126,7 @@ impl TiffContent {
             .collect();
 
         let xmp = exif.xmp();
+        let gps = exif.gps();
         let (mut main, exif) = exif.fields(width, height);
         if let Some(packet) = xmp {
             main.insert(
@@ -160,6 +161,9 @@ impl TiffContent {
         main.insert(TAG_PLANAR_CONFIGURATION, Field::short(1)); // chunky
         main.insert(TAG_RESOLUTION_UNIT, Field::short(2)); // inch
         main.insert(TAG_EXIF_IFD, Field::long(0));
+        if gps.is_some() {
+            main.insert(TAG_GPS_IFD, Field::long(0));
+        }
         let profile = srgb_icc();
         main.insert(
             TAG_ICC_PROFILE,
@@ -169,7 +173,7 @@ impl TiffContent {
                 bytes: profile,
             },
         );
-        let (head, strips_end) = header(main, &exif, &counts, image_bytes)?;
+        let (head, strips_end) = header(main, &exif, gps, &counts, image_bytes)?;
         Ok(Self {
             head,
             pixels,
@@ -181,9 +185,16 @@ impl TiffContent {
 }
 
 /// The header and directories of a file whose strips of `counts` bytes follow them, and where the last strip ends.
-fn header(mut main: Fields, exif: &Fields, counts: &[u32], image_bytes: u64) -> Result<(Vec<u8>, u64), ExportError> {
+fn header(
+    mut main: Fields,
+    exif: &Fields,
+    gps: Option<&Fields>,
+    counts: &[u32],
+    image_bytes: u64,
+) -> Result<(Vec<u8>, u64), ExportError> {
     let exif_offset = 8 + ifd_size(&main);
-    let start = (exif_offset + ifd_size(exif)) as u64;
+    let gps_offset = exif_offset + ifd_size(exif);
+    let start = (gps_offset + gps.map_or(0, ifd_size)) as u64;
     let total = start.saturating_add(image_bytes);
     if total > u64::from(u32::MAX) {
         return Err(too_large(total));
@@ -200,10 +211,16 @@ fn header(mut main: Fields, exif: &Fields, counts: &[u32], image_bytes: u64) -> 
         .collect();
     main.insert(TAG_STRIP_OFFSETS, longs(&offsets));
     main.insert(TAG_EXIF_IFD, Field::long(exif_offset as u32));
+    if gps.is_some() {
+        main.insert(TAG_GPS_IFD, Field::long(gps_offset as u32));
+    }
 
     let mut head = b"II*\0\x08\0\0\0".to_vec();
     write_ifd(&mut head, &main);
     write_ifd(&mut head, exif);
+    if let Some(gps) = gps {
+        write_ifd(&mut head, gps);
+    }
     Ok((head, end))
 }
 

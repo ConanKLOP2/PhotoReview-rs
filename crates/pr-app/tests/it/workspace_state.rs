@@ -914,3 +914,19 @@ fn without_a_settings_store_there_is_no_low_resource_switch() {
     assert!(env.vm.toggle_low_resource().is_empty());
     assert!(env.preload.events().is_empty());
 }
+
+#[test]
+fn ctrl_z_in_the_classic_quick_edit_leaves_the_file_undo_alone() {
+    let mut rig = Rig::new(LayoutChoice::Classic);
+    let moved = rig.files[0].clone();
+    rig.env.vm.run_action(0);
+    rig.settle();
+    assert!(!Path::new(&moved).exists());
+
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+    rig.run(ReviewCommand::EDIT_UNDO);
+
+    assert!(!Path::new(&moved).exists(), "the move was not undone");
+    assert!(rig.env.vm.status_text().contains("press E, then Ctrl+Z"));
+}

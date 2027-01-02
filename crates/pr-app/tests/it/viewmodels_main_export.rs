@@ -678,6 +678,7 @@ fn chosen_quality_and_longest_side_reach_the_next_request() {
             target: Default::default(),
             sharpening: Default::default(),
             keywords_rating: false,
+            keep_location: false,
         }
     );
 }
@@ -813,6 +814,7 @@ fn a_quality_chosen_before_the_read_keeps_the_stored_format() {
         target: Default::default(),
         sharpening: Default::default(),
         keywords_rating: false,
+        keep_location: false,
     };
     assert_eq!(rig.options(), expected);
     let file = settings_file(&rig.env);
@@ -983,6 +985,7 @@ fn a_preset_becomes_the_options_by_its_name_and_an_unknown_name_does_nothing() {
         target: Default::default(),
         sharpening: Default::default(),
         keywords_rating: false,
+        keep_location: false,
     };
     let mut rig = Rig::with_settings(|file| {
         store_at(file).save_preset("Web", web.clone(), None).expect("save");
@@ -1059,4 +1062,28 @@ fn the_texts_of_the_enlargement_name_the_factor_in_both_languages() {
         }
     }
     assert_ne!(export_texts::upscale_memory("en"), export_texts::upscale_memory("vi"));
+}
+
+#[test]
+fn explorer_gets_the_photo_and_the_export_folder_is_offered_after_an_export() {
+    let mut rig = Rig::new();
+    let started = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&started);
+    rig.env.vm.set_explorer_opener(Box::new(move |arguments: &str| {
+        lock(&seen).push(arguments.to_owned());
+        Ok(())
+    }));
+    let state = rig.env.vm.export_menu_state().expect("menu");
+    assert!(state.explorer && !state.export_folder);
+
+    rig.env.vm.apply_export_action(ExportMenuAction::ShowPhoto);
+    let arguments = lock(&started).clone();
+    assert!(
+        arguments[0].starts_with("/select,\"") && arguments[0].ends_with("1.jpg\""),
+        "{arguments:?}"
+    );
+
+    rig.env.vm.apply_export_action(ExportMenuAction::Run);
+    rig.env.settle();
+    assert!(rig.env.vm.export_menu_state().expect("menu").export_folder);
 }

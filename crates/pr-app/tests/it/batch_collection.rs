@@ -517,7 +517,11 @@ fn an_undo_that_could_not_be_written_stays_on_offer() {
     assert_eq!(
         rig.env.vm.status_text(),
         feature_texts::english(FeatureText::CollectionsNotSaved {
-            detail: &StoreError::Damaged.to_string(),
+            detail: &pr_app::localization::store_texts::detail(
+                "en",
+                &StoreError::Damaged.to_string(),
+                "collections.json"
+            ),
         })
     );
 

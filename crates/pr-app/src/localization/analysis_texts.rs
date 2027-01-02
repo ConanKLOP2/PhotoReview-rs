@@ -114,7 +114,7 @@ pub fn question(code: &str, question: &AnalysisQuestion<'_>, again: usize, month
             format!(
                 "Gửi {n} ảnh tới Anthropic ({host}) để phân tích?{again}\n\nĐược gửi: bản thu nhỏ của từng ảnh (tối đa \
                  {edge} px, đã áp dụng chỉnh sửa). Không gửi tên tệp, ngày giờ hay vị trí. Mọi thứ nhìn thấy trong ảnh \
-                 đều được gửi, kể cả khuôn mặt và giấy tờ.\nModel: {model}.\nTrả bằng: {paid}.\nChi phí ước tính: \
+                 đều được gửi, kể cả khuôn mặt và giấy tờ.\nMô hình: {model}.\nTrả bằng: {paid}.\nChi phí ước tính: \
                  {estimate}.{cheaper} Lượt chạy dừng trước khi có thể tốn hơn {limit}. Yêu cầu đã gửi vẫn bị tính tiền \
                  dù bạn bấm dừng.\nAnthropic có thể giữ dữ liệu đã gửi tới 30 ngày, và tới 2 năm nếu hệ thống an toàn \
                  gắn cờ. Thoả thuận của tổ chức bạn có thể khác.{month}"
@@ -200,7 +200,7 @@ pub fn not_deleted(code: &str) -> String {
     fixed(
         code,
         "The stored results were not deleted. What can still be read is shown again.",
-        "Chưa xoá được kết quả đã lưu. Những gì còn đọc được sẽ hiện lại.",
+        "Chưa xóa được kết quả đã lưu. Những gì còn đọc được sẽ hiện lại.",
     )
 }
 
@@ -387,7 +387,7 @@ pub fn item_failure(code: &str, failure: ItemFailure) -> String {
         ItemFailure::Unreadable | ItemFailure::Missing => {
             fixed(code, "The photo cannot be read.", "Không đọc được ảnh.")
         }
-        ItemFailure::Refused => fixed(code, "The model declined this photo.", "Model từ chối ảnh này."),
+        ItemFailure::Refused => fixed(code, "The model declined this photo.", "Mô hình từ chối ảnh này."),
         ItemFailure::CutOff | ItemFailure::BadAnswer => {
             fixed(code, "The answer could not be used.", "Không dùng được câu trả lời.")
         }
@@ -431,7 +431,7 @@ fn api_problem(code: &str, problem: ApiProblem) -> String {
         ApiProblem::Permission => fixed(
             code,
             "This key may not use the model.",
-            "Khoá này không được dùng model đó.",
+            "Khoá này không được dùng mô hình đó.",
         ),
         ApiProblem::ModelMissing => fixed(
             code,
@@ -446,7 +446,7 @@ fn api_problem(code: &str, problem: ApiProblem) -> String {
              retention, which Claude Opus 5.6 needs. Try another model. If ANTHROPIC_WORKSPACE_ID is set, check it, or \
              remove it for a key of one workspace.",
             "Yêu cầu bị từ chối. Có thể do hết tín dụng, chạm hạn mức chi tiêu, hoặc tài khoản không lưu dữ liệu trong \
-             khi Claude Opus 5.6 cần điều đó. Hãy thử model khác. Nếu đã đặt ANTHROPIC_WORKSPACE_ID, hãy kiểm tra, hoặc \
+             khi Claude Opus 5.6 cần điều đó. Hãy thử mô hình khác. Nếu đã đặt ANTHROPIC_WORKSPACE_ID, hãy kiểm tra, hoặc \
              bỏ biến này nếu khoá chỉ thuộc một workspace.",
         ),
         ApiProblem::TooLarge => item_failure(code, ItemFailure::TooLarge),
@@ -469,7 +469,7 @@ fn results_problem(code: &str, problem: ResultsProblem) -> String {
         ResultsProblem::Damaged => fixed(
             code,
             "The file analysis-results.json is damaged, so nothing was sent. Rename or remove it first.",
-            "Tệp analysis-results.json bị hỏng nên chưa gửi gì. Hãy đổi tên hoặc xoá tệp đó trước.",
+            "Tệp analysis-results.json bị hỏng nên chưa gửi gì. Hãy đổi tên hoặc xóa tệp đó trước.",
         ),
         ResultsProblem::Newer => fixed(
             code,
@@ -545,7 +545,7 @@ fn spending_reason(problem: ResultsProblem) -> (&'static str, &'static str) {
         ResultsProblem::Busy => ("is kept busy by another window", "đang bị cửa sổ khác giữ"),
         ResultsProblem::Damaged => (
             "is damaged; rename or remove it first",
-            "bị hỏng; hãy đổi tên hoặc xoá tệp trước",
+            "bị hỏng; hãy đổi tên hoặc xóa tệp trước",
         ),
         ResultsProblem::Newer => ("is from a newer version", "thuộc phiên bản mới hơn"),
         ResultsProblem::Unreadable => ("cannot be read or written", "không đọc hoặc ghi được"),
@@ -568,7 +568,7 @@ pub fn stop(code: &str, reason: StopReason, limit: u64) -> Option<String> {
         StopReason::Off => fixed(
             code,
             "The analysis was switched off or its model was changed, so the run stopped.",
-            "Tính năng phân tích đã bị tắt hoặc model đã đổi nên lượt chạy đã dừng.",
+            "Tính năng phân tích đã bị tắt hoặc mô hình đã đổi nên lượt chạy đã dừng.",
         ),
         StopReason::Secret(problem) => secret_problem(code, problem),
         StopReason::Api(problem) => api_problem(code, problem),
@@ -738,7 +738,7 @@ pub fn panel(code: &str, text: PanelText) -> String {
         ),
         PanelText::ModelTip => (
             "Price per million tokens. A click takes the next model.",
-            "Giá cho mỗi triệu token. Bấm để đổi sang model kế tiếp.",
+            "Giá cho mỗi triệu token. Bấm để đổi sang mô hình kế tiếp.",
         ),
         PanelText::Stop => ("Stop", "Dừng"),
         PanelText::Suggestions => (
@@ -753,7 +753,7 @@ pub fn panel(code: &str, text: PanelText) -> String {
             "Turn on ratings first (panel Rating).",
             "Hãy bật xếp hạng trước (mục Xếp hạng).",
         ),
-        PanelText::DeleteResult => ("Delete this result", "Xoá kết quả này"),
+        PanelText::DeleteResult => ("Delete this result", "Xóa kết quả này"),
         PanelText::AllKeywords => ("Add keywords to all analysed…", "Thêm từ khoá cho mọi ảnh…"),
         PanelText::AllKeywordsTip => (
             "Add the keywords to all analysed photos…",
@@ -775,11 +775,11 @@ pub fn panel(code: &str, text: PanelText) -> String {
             "Numbers in the text are the ones in brackets.",
             "Số ảnh trong lời nhận xét là số trong ngoặc vuông.",
         ),
-        PanelText::DeleteAll => ("Delete all stored results", "Xoá mọi kết quả đã lưu"),
-        PanelText::DeleteAllTitle => ("Delete stored results", "Xoá kết quả đã lưu"),
+        PanelText::DeleteAll => ("Delete all stored results", "Xóa mọi kết quả đã lưu"),
+        PanelText::DeleteAllTitle => ("Delete stored results", "Xóa kết quả đã lưu"),
         PanelText::DeleteAllQuestion => (
             "Delete the stored analysis results? Ratings and keywords already written stay.",
-            "Xoá các kết quả phân tích đã lưu? Sao và từ khoá đã ghi vẫn giữ nguyên.",
+            "Xóa các kết quả phân tích đã lưu? Sao và từ khoá đã ghi vẫn giữ nguyên.",
         ),
     };
     fixed(code, english, vietnamese)

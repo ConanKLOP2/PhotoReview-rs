@@ -507,7 +507,7 @@ fn the_lock_ends_when_the_photo_or_the_folder_goes() {
 }
 
 /// Every command kind, and whether it would change a photo.
-fn every_kind() -> [(ReviewCommandType, bool); 72] {
+fn every_kind() -> [(ReviewCommandType, bool); 73] {
     use ReviewCommandType as C;
     [
         (C::Fullscreen, false),
@@ -582,7 +582,15 @@ fn every_kind() -> [(ReviewCommandType, bool); 72] {
         (C::AutoTone, true),
         (C::ToggleSpot, true),
         (C::Feature, false),
+        (C::AppKey, false),
     ]
+}
+
+#[test]
+fn the_list_of_keys_names_the_feature_keys_that_work_now() {
+    let (env, _, _) = opened(MainEnv::new(), &["a.png"]);
+    let text = env.vm.shortcut_help_text();
+    assert!(text.contains("F12: Second screen"), "{text}");
 }
 
 #[test]

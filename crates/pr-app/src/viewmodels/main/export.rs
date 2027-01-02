@@ -15,7 +15,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pr_core::abstractions::{FileStat, FileSystem, UiAction};
@@ -170,8 +170,14 @@ fn without_paths(error: &StoreError) -> String {
 }
 
 /// The exporter of one window and what it is doing.
+/// Starts Explorer with these arguments, passed raw.
+pub type ExplorerOpener = Box<dyn FnMut(&str) -> io::Result<()>>;
+
 #[derive(Default)]
 pub(super) struct ExportState {
+    explorer: Option<ExplorerOpener>,
+    /// The file written by the last export of this window.
+    last_export: Option<PathBuf>,
     exporter: Option<Arc<dyn JpegExporter>>,
     running: Option<Running>,
     /// The job of `running`, not started yet: it waits for the metadata writes of its photo.
@@ -191,6 +197,53 @@ impl MainViewModel {
     /// Connect the exporter. Without one there is no export command.
     pub fn set_exporter(&mut self, exporter: Arc<dyn JpegExporter>) {
         self.export.exporter = Some(exporter);
+    }
+
+    /// Connects Explorer for "Show in Explorer" and "Open export folder". Without one there are no such entries.
+    pub fn set_explorer_opener(&mut self, opener: ExplorerOpener) {
+        self.export.explorer = Some(opener);
+    }
+
+    /// Rust-only: `/select` for the photo on screen.
+    fn show_photo_in_explorer(&mut self) -> ChangeSet {
+        let Some(path) = self.current_file_path() else {
+            return ChangeSet::default();
+        };
+        // A quote would end the argument early.
+        if path.contains('"') || !self.file_system.file_exists(Path::new(&path)) {
+            let text = export_texts::explorer_failed(&self.language_code());
+            return self.set_failure_status(&text);
+        }
+        self.start_explorer(&format!("/select,\"{path}\""))
+    }
+
+    fn open_export_folder(&mut self) -> ChangeSet {
+        let folder = self
+            .export
+            .last_export
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|folder| folder.to_string_lossy().into_owned());
+        let Some(folder) = folder.filter(|folder| !folder.contains('"')) else {
+            return ChangeSet::default();
+        };
+        if !self.file_system.directory_exists(Path::new(&folder)) {
+            let text = export_texts::explorer_failed(&self.language_code());
+            return self.set_failure_status(&text);
+        }
+        self.start_explorer(&format!("\"{folder}\""))
+    }
+
+    fn start_explorer(&mut self, arguments: &str) -> ChangeSet {
+        let Some(opener) = self.export.explorer.as_mut() else {
+            return ChangeSet::default();
+        };
+        if let Err(error) = opener(arguments) {
+            self.log.error("Explorer could not be started", Some(&error));
+            let text = export_texts::explorer_failed(&self.language_code());
+            return self.set_failure_status(&text);
+        }
+        ChangeSet::default()
     }
 
     /// Connects `export.json`. Once, before the first photo; nothing is read until one is on screen.
@@ -1021,6 +1074,8 @@ impl MainViewModel {
             presets: self.export.remembered.presets.clone(),
             watermark_set_up: self.export.options.watermark.is_some() || self.export.remembered.mark.is_some(),
             running: self.is_exporting(),
+            explorer: self.export.explorer.is_some(),
+            export_folder: self.export.last_export.is_some(),
         })
     }
 
@@ -1047,6 +1102,8 @@ impl MainViewModel {
             ExportMenuAction::Cancel => {
                 self.cancel_export();
             }
+            ExportMenuAction::ShowPhoto => return self.show_photo_in_explorer(),
+            ExportMenuAction::OpenFolder => return self.open_export_folder(),
             ExportMenuAction::Format(format) => self.change_export_options(ExportChanges {
                 format: Some(format),
                 ..ExportChanges::default()
@@ -1073,8 +1130,13 @@ impl MainViewModel {
 
     pub(super) fn handle_export_event(&mut self, event: ExportEvent) -> ChangeSet {
         match event {
-            ExportEvent::Planned { id, stats, options } => {
-                let changes = self.on_batch_export_planned(id, stats, options);
+            ExportEvent::Planned {
+                id,
+                stats,
+                options,
+                folder_missing,
+            } => {
+                let changes = self.on_batch_export_planned(id, stats, options, folder_missing);
                 self.release_export_waiters();
                 changes
             }
@@ -1090,6 +1152,9 @@ impl MainViewModel {
                 let Some(running) = self.export.running.take_if(|running| running.id == id) else {
                     return ChangeSet::default();
                 };
+                if let Ok(exported) = &result {
+                    self.export.last_export = Some(exported.path.clone());
+                }
                 let changes = if self.export.batch.is_some() {
                     self.on_batch_export_done(&running.source, result, line.as_deref())
                 } else {
@@ -1111,6 +1176,9 @@ impl MainViewModel {
 
     /// One file is reported like any export; more get one summary, and a dialog that names what failed.
     fn finish_version_export(&mut self, source: &str, mut results: Vec<VersionExport>) -> ChangeSet {
+        if let Some(exported) = results.iter().rev().find_map(|one| one.result.as_ref().ok()) {
+            self.export.last_export = Some(exported.path.clone());
+        }
         if results.len() <= 1 {
             return match results.pop() {
                 Some(only) => self.finish_export(source, only.result),

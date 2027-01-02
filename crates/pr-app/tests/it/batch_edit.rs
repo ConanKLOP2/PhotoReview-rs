@@ -16,13 +16,13 @@ use pr_app::coordinators::develop::{
 };
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::localization::{batch_edit_texts, batch_texts, video_texts};
+use pr_app::localization::{batch_edit_texts, batch_texts, cull_action_texts, video_texts};
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{AppBackupHost, SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::local::Locals;
 use pr_core::edit::preset::PresetValues;
-use pr_core::edit::recipe::{DevelopTone, EditRecipe, Geometry, Grain, LensRecipe, Perspective, RawRecipe};
+use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Geometry, Grain, LensRecipe, Perspective, RawRecipe};
 use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
@@ -1017,6 +1017,38 @@ fn paste_lens_correction_changes_only_the_lens_part_and_is_taken_back() {
 }
 
 #[test]
+fn paste_crop_and_straighten_changes_only_those_and_is_taken_back() {
+    let mut rig = Rig::uncopied();
+    let mut source = copied();
+    source.geometry.turns = 0;
+    source.geometry.straighten = 250;
+    source.crop = Some(CropRecipe {
+        ratio_width: 1,
+        ratio_height: 1,
+        ..CropRecipe::default()
+    });
+    rig.edits.set("0.jpg", source.clone());
+    rig.env.vm.toggle_edit_mode();
+    rig.env.settle();
+    rig.apply(&EditAction::Copy);
+    rig.env.vm.show_view(WorkspaceView::Grid);
+    rig.env.settle();
+    rig.select_three();
+
+    rig.apply(&EditAction::PasteGeometry);
+
+    let mut expected = second();
+    expected.geometry.straighten = 250;
+    // 1.jpg is turned twice; a centred square is the same crop either way.
+    expected.crop = source.crop;
+    assert_eq!(rig.edits.recipe("1.jpg"), expected);
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+}
+
+#[test]
 fn a_pasted_database_switch_turns_the_file_profile_of_each_photo_off() {
     let mut rig = Rig::uncopied();
     let database = LensRecipe {
@@ -1178,4 +1210,30 @@ fn the_undo_of_a_paste_waits_for_another_heavy_job() {
     rig.env.settle_holding("the undo", &["app-backup"], |_| false);
 
     assert_eq!(rig.questions().len(), asked);
+}
+
+#[test]
+fn level_counts_the_photos_it_leaves_alone_and_says_so_in_its_own_words() {
+    let mut rig = Rig::uncopied();
+    // Each was straightened before.
+    for name in ["0.jpg", "1.jpg", "2.jpg"] {
+        rig.edits.set(name, second());
+    }
+    rig.select_three();
+
+    rig.env.vm.apply_feature("Feature.File.Cull.Level");
+    rig.env.settle();
+
+    assert_eq!(
+        rig.questions(),
+        [(
+            cull_action_texts::level_selected("en"),
+            cull_action_texts::confirm_level("en", 3)
+        )]
+    );
+    assert_eq!(
+        rig.env.vm.status_text(),
+        cull_action_texts::level_summary("en", 0, 0, 3, 0)
+    );
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
 }

@@ -1124,3 +1124,25 @@ fn settings_whose_swap_fails_keep_the_old_file_and_no_temp_file() {
         assert_eq!(rig.photo_files(), both());
     }
 }
+
+// Rust-only: the auto-advance switch is written once it was used, and off by default.
+#[test]
+fn the_auto_advance_switch_is_off_by_default_and_kept_once_used() {
+    let disk = FakeFileSystem::new();
+    disk.add_dir(r"C:\data");
+    let path = Path::new(r"C:\data\metadata.json");
+    let mut loaded = MetadataSettingsFile::load(&disk, path);
+    assert!(!loaded.settings.auto_advance);
+    loaded.save(&disk, path).unwrap();
+    let text = String::from_utf8(disk.file_content(path).unwrap()).unwrap();
+    assert!(!text.contains("autoAdvance"), "{text}");
+
+    loaded.settings.auto_advance = true;
+    loaded.save(&disk, path).unwrap();
+    let mut kept = MetadataSettingsFile::load(&disk, path);
+    assert!(kept.settings.auto_advance);
+
+    kept.settings.auto_advance = false;
+    kept.save(&disk, path).unwrap();
+    assert!(!MetadataSettingsFile::load(&disk, path).settings.auto_advance);
+}

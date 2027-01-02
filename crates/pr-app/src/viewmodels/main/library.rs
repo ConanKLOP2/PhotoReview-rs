@@ -22,7 +22,7 @@ use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::LibraryFollow;
-use pr_core::library::meta::{PhotoMeta, XmpMeta};
+use pr_core::library::meta::{FlagValue, PhotoMeta, XmpMeta};
 use pr_core::library::query::{CollectionIndex, Query, Rule};
 use pr_core::library::view::{Filter, MatchState, SortKey, SortSpec, facet_counts_of, plan_view};
 use pr_core::metadata::{Label, LabelNames, XmpChange, metadata_key};
@@ -34,9 +34,25 @@ use super::state::{ChangeSet, EventStatus, MainEvent, MainProperty, MainViewMode
 use crate::coordinators::metadata_index::{IndexEvent, MetadataIndex, MetadataSource, Needs, PreloadGate};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::zoom_detail::catch_job;
+use crate::input::feature_keys::FeatureKey;
+use crate::input::key_id::KeyId;
+use crate::input::primitives::KeyModifiers;
+use crate::input::review_command::ReviewCommand;
+use crate::input::shortcut_router::{RouteState, ShortcutRouter};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::find_texts;
 use crate::localization::search_texts::{self, SearchText};
-use crate::menus::library::{LibraryAction, LibraryMenuState};
+use crate::menus::collections::display_name;
+use crate::menus::library::{LibraryAction, LibraryMenuState, shorten};
+
+/// The rejected photos of the folder or list.
+#[derive(Debug)]
+pub(super) struct RejectedPhotos {
+    /// Those the list shows, in shown order.
+    pub(super) shown: Vec<String>,
+    /// How many a filter or a collapsed stack hides.
+    pub(super) hidden: usize,
+}
 
 #[derive(Debug)]
 struct ViewRequest {
@@ -145,6 +161,20 @@ fn has_keywords(index: &MetadataIndex, photo: &str) -> bool {
         .xmp
         .ready()
         .is_some_and(|xmp| !xmp.keywords.is_empty())
+}
+
+/// Most name parts one search keeps: a pasted list of a client's picks.
+const MAX_NAME_PARTS: usize = 500;
+
+/// The typed text as name parts: cut at white space, commas and semicolons, each once.
+fn name_parts(typed: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for part in typed.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+        if !part.is_empty() && parts.len() < MAX_NAME_PARTS && !parts.iter().any(|known| eq_ignore_case(known, part)) {
+            parts.push(part.to_owned());
+        }
+    }
+    parts
 }
 
 /// The filter panel is told about the reading after this many photos: each time it walks the whole folder.
@@ -463,6 +493,27 @@ impl MainViewModel {
         });
     }
 
+    /// Rust-only: like [`Self::sort_opened_list`] for the view kept across folders. True when values must be read
+    /// first.
+    pub(super) fn queue_kept_view(&mut self, filter: Filter, sort: Option<SortSpec>) -> bool {
+        if self.library.index.is_none() || self.library.view.is_some() || (filter.is_empty() && sort.is_none()) {
+            return false;
+        }
+        let request = ViewRequest {
+            filter,
+            sort,
+            collection: None,
+            previous: None,
+            search: None,
+            applied: false,
+            restore: None,
+            keep_status: false,
+        };
+        let needs = request.needs();
+        self.library.view = Some(request);
+        needs.exif || needs.xmp
+    }
+
     /// The saved filter the view shows, or waits to show.
     pub fn library_search(&self) -> Option<&str> {
         self.active_search().map(|search| search.name.as_str())
@@ -622,7 +673,21 @@ impl MainViewModel {
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             folder_epoch: self.folder_load_epoch,
             collection_active: self.library_collection().is_some() || self.library_search().is_some(),
+            keep: self.keep_view_switch(),
+            pick_key: self.pick_filter_key_free(),
         })
+    }
+
+    /// Ctrl+L still shows the picks (no binding of the user took it): the menu names it.
+    fn pick_filter_key_free(&self) -> bool {
+        let settings = self.settings.current();
+        let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
+        let state = RouteState {
+            features: self.feature_keys(),
+            ..self.route_state()
+        };
+        let routed = router.try_resolve(KeyId::L, KeyId::NONE, KeyModifiers::CONTROL, state);
+        routed == Some(ReviewCommand::feature(FeatureKey::PickFilter))
     }
 
     /// An entry of that submenu was chosen. `folder_epoch` is the one of the state the menu was built from: after
@@ -635,18 +700,28 @@ impl MainViewModel {
             .library_view()
             .map(|(filter, sort)| (filter.clone(), sort))
             .unwrap_or_default();
+        let shown = filter.clone();
+        // A sort the user chose here; `None` leaves the kept one.
+        let mut chosen_sort = None;
         match action {
             LibraryAction::Toggle(value) => value.toggle(&mut filter),
             LibraryAction::Sort(key) => {
                 let descending = sort.is_some_and(|sort| sort.descending);
                 sort = key.map(|key| SortSpec { key, descending });
+                chosen_sort = Some(sort);
             }
             LibraryAction::Descending => {
                 if let Some(sort) = sort.as_mut() {
                     sort.descending = !sort.descending;
+                    chosen_sort = Some(Some(*sort));
                 }
             }
-            LibraryAction::Clear => return self.clear_library_view(),
+            LibraryAction::Clear => {
+                self.forget_kept_view();
+                return self.clear_library_view();
+            }
+            LibraryAction::FindName => return self.find_by_name(),
+            LibraryAction::KeepView => return self.toggle_keep_view(),
             LibraryAction::Read => {
                 let needs = Needs {
                     exif: true,
@@ -663,7 +738,55 @@ impl MainViewModel {
                 return result;
             }
         }
+        self.remember_view(&shown, &filter, chosen_sort);
         self.apply_library_view(filter, sort)
+    }
+
+    pub(super) fn pick_filter_takes(&self, key: FeatureKey) -> bool {
+        key == FeatureKey::PickFilter && self.rating_enabled() && self.library_available() && !self.is_list_view()
+    }
+
+    /// Shows only the picks, under the rest of the view; pressed again it takes that condition back.
+    pub(super) fn toggle_pick_filter(&mut self) -> ChangeSet {
+        let (mut filter, sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        let shown = filter.clone();
+        if filter.flags == [FlagValue::Pick] {
+            filter.flags.clear();
+        } else {
+            filter.flags = vec![FlagValue::Pick];
+        }
+        self.remember_view(&shown, &filter, None);
+        self.apply_library_view(filter, sort)
+    }
+
+    /// Asks for parts of file names and shows the photos that have one of them, under the rest of the view.
+    fn find_by_name(&mut self) -> ChangeSet {
+        let (filter, _) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        let initial = filter.names.join(" ");
+        let epoch = self.folder_load_epoch;
+        let code = self.language_code();
+        // Rust-only: a slideshow ends before the box covers it.
+        let mut result = self.slideshow_stop_for_dialog();
+        let typed =
+            self.dialog_service
+                .prompt_text_allow_empty(&find_texts::title(&code), &find_texts::label(&code), &initial);
+        // The box ran a message loop: another folder may be open, or the view changed.
+        let Some(typed) = typed.filter(|_| epoch == self.folder_load_epoch) else {
+            return result;
+        };
+        let (mut filter, sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        filter.names = name_parts(&typed);
+        result.merge(self.apply_library_view(filter, sort));
+        result
     }
 
     /// The keywords the index read in the folder, each with how many photos have it, in natural order.
@@ -741,6 +864,56 @@ impl MainViewModel {
             let needs = Needs { exif: false, xmp: true };
             index.request(selected.iter().map(String::as_str), needs);
         }
+        true
+    }
+
+    /// The photos of the folder or list that are flagged as rejected; `None` while a flag is not read yet.
+    pub(super) fn rejected_photos(&self) -> Option<RejectedPhotos> {
+        let index = self.library.index.as_ref()?;
+        let mut rejected = 0_usize;
+        for entry in self.catalog.base_entry_refs() {
+            let meta = index.meta_cow(entry.path());
+            if meta.xmp.ready()?.flag == FlagValue::Reject {
+                rejected += 1;
+            }
+        }
+        let shown: Vec<String> = self
+            .catalog
+            .paths()
+            .iter()
+            .filter(|path| {
+                let meta = index.meta_cow(path);
+                meta.xmp.ready().is_some_and(|xmp| xmp.flag == FlagValue::Reject)
+            })
+            .cloned()
+            .collect();
+        let hidden = rejected.saturating_sub(shown.len());
+        Some(RejectedPhotos { shown, hidden })
+    }
+
+    /// See [`MetadataIndex::no_longer_rejected`]; `None` without an index.
+    pub(super) fn rejected_recheck(&self) -> Option<impl FnOnce(&[String]) -> Vec<String> + Send + 'static + use<>> {
+        self.library.index.as_ref().map(MetadataIndex::no_longer_rejected)
+    }
+
+    /// The flags of `photos` are not what was read: forget them, also what this window noted and wrote, and read again.
+    /// Only with no metadata write waiting.
+    pub(super) fn reread_changed_flags(&mut self, photos: &[String]) {
+        for photo in photos {
+            self.library.forget_removed(photo, false);
+        }
+        self.reread_sidecars_of(photos);
+        self.request_flags();
+    }
+
+    /// Asks the index for the sidecar of every photo, shown or hidden. False without an index.
+    pub(super) fn request_flags(&mut self) -> bool {
+        let Some(index) = self.library.index.as_mut() else {
+            return false;
+        };
+        let entries = self.catalog.base_entry_refs();
+        let needs = Needs { exif: false, xmp: true };
+        index.request(entries.into_iter().map(CatalogEntry::path), needs);
         true
     }
 
@@ -905,7 +1078,7 @@ impl MainViewModel {
                 .filter_map(|path| by_path.get(path.as_str()).copied())
                 .filter(|entry| {
                     let meta = values.get(entry.path());
-                    request.filter.matches(meta) == MatchState::Match
+                    request.filter.matches_entry(entry, meta) == MatchState::Match
                         && request
                             .collection
                             .as_deref()
@@ -997,7 +1170,7 @@ impl MainViewModel {
             .is_some_and(|query| query.needs().collections)
             .then(|| self.collections.index())
             .flatten();
-        let visible: Vec<String> = plan
+        let mut visible: Vec<String> = plan
             .visible
             .iter()
             .filter(|&&at| {
@@ -1015,6 +1188,26 @@ impl MainViewModel {
             })
             .map(|&at| entries[at].path().to_owned())
             .collect();
+        // Rust-only: conditions that match nothing are dropped, the order asked for stays.
+        let relaxed = visible.is_empty()
+            && !entries.is_empty()
+            && request.search.is_none()
+            && request.sort.is_some()
+            && (!request.filter.is_empty() || request.collection.is_some());
+        if relaxed {
+            request.filter = Filter::default();
+            request.collection = None;
+            visible = plan_view(
+                &entries,
+                |entry| values.get(entry.path()),
+                &request.filter,
+                request.sort,
+            )
+            .visible
+            .iter()
+            .map(|&at| entries[at].path().to_owned())
+            .collect();
+        }
         let previous = request.previous.take();
         if visible.is_empty() && request.search.is_some() {
             self.library.view = previous.map(|previous| *previous);
@@ -1038,10 +1231,14 @@ impl MainViewModel {
         let order = arranged.as_ref().map_or(&visible, |arranged| &arranged.order);
         let mut result = match self.catalog.apply_view(order) {
             ViewOutcome::Applied { .. } => {
-                self.library.no_match = false;
+                self.library.no_match = relaxed;
                 self.stacks_adopt(arranged, current);
                 self.features.stacks.filtered = Some(visible);
-                self.present_changed_view()
+                let mut result = self.present_changed_view();
+                if relaxed {
+                    result.merge(self.show_filter_dropped());
+                }
+                result
             }
             ViewOutcome::Dropped => {
                 self.features.stacks.forget_filter();
@@ -1085,10 +1282,12 @@ impl MainViewModel {
         // A request that still waits is not the view that ran empty: it stays.
         let waiting = self.is_library_view_pending();
         let discarded = self.discard_waiting_commands();
+        let title = self.update_folder_title(None);
         let mut result = ChangeSet {
             catalog_changed: true,
             ..ChangeSet::default()
         };
+        result.merge(title);
         if !waiting && hidden_by_place {
             // The view did not run empty: it is applied again, and the switch then turns itself off.
             if let Some(request) = self.library.view.as_mut() {
@@ -1185,7 +1384,44 @@ impl MainViewModel {
             result.merge(self.present_request(PresentRequest::new(self.catalog.current_index())));
         }
         result.merge(self.notify_navigation_state_changed());
+        // Rust-only: the title says when only a part of the folder is shown.
+        result.merge(self.update_folder_title(None));
         result
+    }
+
+    /// Rust-only: "Showing 34/500 (name)" while a filter, a collection or a saved filter hides photos; a sort alone
+    /// hides none. Counts the photos a collapsed stack folds away as shown, as the menu does.
+    pub(super) fn filter_title_suffix(&self) -> Option<String> {
+        if !self.catalog.view_active() {
+            return None;
+        }
+        let asked = self.library.view.as_ref()?;
+        // While a newer request waits, the one before it is still on screen.
+        let request = if asked.applied {
+            asked
+        } else {
+            asked.previous.as_deref()?
+        };
+        if request.filter.is_empty() && request.collection.is_none() && request.search.is_none() {
+            return None;
+        }
+        let total = self.catalog.count() + self.catalog.hidden_entries().len();
+        let shown = self
+            .catalog
+            .stack_groups()
+            .iter()
+            .fold(self.catalog.count(), |shown, group| shown + group.others.len());
+        let code = self.language_code();
+        let text = text_for(&code, FeatureText::Shown { shown, total });
+        let name = match (&request.collection, &request.search) {
+            (Some(collection), _) => Some(display_name(collection, &code)),
+            (None, Some(search)) => Some(shorten(&search.name)),
+            (None, None) => None,
+        };
+        Some(match name {
+            Some(name) => format!("{text} ({name})"),
+            None => text,
+        })
     }
 
     fn show_filter_dropped(&mut self) -> ChangeSet {

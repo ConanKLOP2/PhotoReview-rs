@@ -18,11 +18,13 @@ pub enum FeatureKey {
     VideoBack = 10,
     VideoForward = 11,
     VideoMute = 12,
+    /// Only the picks, or every flag again (Classic).
+    PickFilter = 13,
 }
 
 impl FeatureKey {
     /// In the order of [`code`](Self::code).
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::SecondToggle,
         Self::SecondMode,
         Self::SecondLock,
@@ -36,6 +38,7 @@ impl FeatureKey {
         Self::VideoBack,
         Self::VideoForward,
         Self::VideoMute,
+        Self::PickFilter,
     ];
 
     pub const fn code(self) -> i32 {
@@ -94,7 +97,7 @@ mod tests {
             assert_eq!(FeatureKey::from_code(code), Some(key));
         }
         assert_eq!(FeatureKey::from_code(-1), None);
-        assert_eq!(FeatureKey::from_code(13), None);
+        assert_eq!(FeatureKey::from_code(14), None);
     }
 
     #[test]

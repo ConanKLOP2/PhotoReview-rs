@@ -21,7 +21,9 @@ use std::io;
 use std::path::Path;
 
 use crate::abstractions::FileSystem;
-use crate::catalog::types::{extension_in, get_extension, is_raw_path, is_supported_with, is_video_path};
+use crate::catalog::types::{
+    JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path, is_supported_with, is_video_path,
+};
 use crate::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
 use crate::text::eq_ignore_case;
 
@@ -75,6 +77,26 @@ pub fn stem_is_claimed(file_system: &dyn FileSystem, target: &Path) -> io::Resul
             eq_ignore_case(entry, &qualified)
                 || ((is_sidecar_owning_raw(entry) || is_companion_path(entry))
                     && eq_ignore_case(get_file_name_without_extension(entry), stem))
+        }))
+}
+
+/// Whether a new RAW or DNG at `target` would be paired with a JPEG of the same base name that is already in its folder
+/// (capture grouping files one JPEG and one RAW of a name as one photo). Rust-only; asked of the disk.
+pub fn jpeg_claims_stem(file_system: &dyn FileSystem, target: &Path) -> io::Result<bool> {
+    let (Some(folder), Some(name)) = (target.parent(), target.file_name().and_then(|name| name.to_str())) else {
+        return Ok(false);
+    };
+    if !is_raw_path(name) {
+        return Ok(false);
+    }
+    let stem = get_file_name_without_extension(name);
+    Ok(file_system
+        .enumerate_files(folder, &format!("{stem}.*"))?
+        .iter()
+        .filter_map(|entry| entry.file_name().and_then(|entry| entry.to_str()))
+        .any(|entry| {
+            extension_in(JPEG_EXTENSIONS, get_extension(entry))
+                && eq_ignore_case(get_file_name_without_extension(entry), stem)
         }))
 }
 

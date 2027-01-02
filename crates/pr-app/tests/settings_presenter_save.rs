@@ -846,6 +846,26 @@ fn save_store_failure_is_save_failed_and_keeps_the_dialog_state() {
 }
 
 #[test]
+fn save_over_an_unreadable_config_says_the_settings_are_for_this_session_only() {
+    // New test
+    let env = Env::new();
+    let rig = StoreRig::new();
+    rig.fs
+        .fail(FsOp::ReadText, &rig.paths.config_file, ErrorKind::PermissionDenied);
+    rig.store.load(None).expect("load");
+    let mut presenter = rig.presenter(&default_settings());
+    let mut state = presenter.load_fields();
+    state.click_zoom_percent_text = "250".to_owned();
+
+    let result = presenter.try_save(&state, &env.ctx());
+
+    assert_eq!(result.outcome, SettingsSaveOutcome::Saved);
+    assert!(!text_of(&result).trim().is_empty());
+    assert_eq!(rig.store.current().click_zoom_percent, 250);
+    assert_eq!(rig.fs.file_content(&rig.paths.config_file), None);
+}
+
+#[test]
 fn save_does_not_write_anything_after_a_refusal() {
     // New test
     let env = Env::new();

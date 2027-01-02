@@ -76,6 +76,8 @@ pub(super) enum SinkAction {
     LateFailure(String),
     /// Rust-only: latches the "journal not saved" warning.
     JournalNotSaved,
+    /// Rust-only: what a finished Move or Delete did.
+    ActionNote(String),
     CatalogChanged {
         removed_path: Option<String>,
     },
@@ -103,6 +105,8 @@ pub(super) enum SinkAction {
 pub struct SinkLog {
     actions: Vec<SinkAction>,
     rename_keep: bool,
+    /// The Undo key edits instead of undoing files.
+    undo_key_edits: bool,
 }
 
 impl SinkLog {
@@ -114,6 +118,11 @@ impl SinkLog {
     /// Snapshot the synchronous C# keep decision before borrowing the catalog for a controller step.
     pub(super) fn prepare_rename_keep(&mut self, kept: bool) {
         self.rename_keep = kept;
+    }
+
+    /// Snapshot of what the Undo key does, before a controller step.
+    pub(super) fn prepare_undo_hint(&mut self, reverts_files: bool) {
+        self.undo_key_edits = !reverts_files;
     }
 
     /// Takes the recorded calls in call order.
@@ -202,6 +211,14 @@ impl IFolderLoadSink for SinkLog {
 }
 
 impl IFileActionSink for SinkLog {
+    fn note_done(&mut self, note: &str) {
+        self.record(SinkAction::ActionNote(note.to_owned()));
+    }
+
+    fn undo_key_reverts_files(&self) -> bool {
+        !self.undo_key_edits
+    }
+
     fn on_files_renamed(&mut self, renames: &pr_core::file_actions::rename::PathKeyMap) -> bool {
         self.record(SinkAction::FilesRenamed(
             renames.iter().map(|(old, new)| (old.clone(), new.clone())).collect(),
@@ -425,6 +442,9 @@ impl MainViewModel {
                 self.end_list_view();
                 self.current_session = Some(session); // loaded once by FolderLoadCoordinator (APP-02)
                 self.on_folder_shown(&folder);
+                self.features.recent.empty_with_subfolders = false;
+                self.note_recent_folder(&folder);
+                self.apply_kept_view();
                 if !self.skipped_entries.is_empty() {
                     result.merge(self.set_skipped_entries(Vec::new())); // a new load; OnFilesSkipped follows if needed
                 }
@@ -445,9 +465,11 @@ impl MainViewModel {
                     .take_notice()
                     .map_or_else(EventStatus::default, EventStatus::info);
                 result.merge(self.present_request(PresentRequest::new(index)));
+                result.merge(self.announce_kept_view());
             }
             SinkAction::Empty { folder, session } => {
                 let text = self.with_ctx(status::no_supported_images);
+                self.features.recent.empty_with_subfolders = false;
                 result.merge(self.apply_empty(&folder, session, &text));
             }
             SinkAction::EmptyWithSubfolders {
@@ -456,6 +478,7 @@ impl MainViewModel {
                 subfolder_count,
             } => {
                 let text = self.with_ctx(|ctx| status::no_supported_images_but_subfolders(subfolder_count, ctx));
+                self.features.recent.empty_with_subfolders = true;
                 result.merge(self.apply_empty(&folder, session, &text));
             }
             SinkAction::OrderApplied {
@@ -513,6 +536,12 @@ impl MainViewModel {
             SinkAction::LateFailure(text) => {
                 if self.event_status.text.is_empty() {
                     result.merge(self.set_failure_status(&text));
+                }
+            }
+            SinkAction::ActionNote(note) => {
+                // An event text of the folder is more important than this.
+                if self.event_status.text.is_empty() {
+                    result.merge(self.add_action_note(&note));
                 }
             }
             SinkAction::JournalNotSaved => {

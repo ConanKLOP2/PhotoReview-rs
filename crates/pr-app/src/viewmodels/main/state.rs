@@ -929,6 +929,9 @@ pub struct MainViewModel {
     pub(super) explorer_order_applied: bool,
     /// C# `_statusText` (event text; empty = "show the presenter's line").
     pub(super) event_status: EventStatus,
+    /// Rust-only: what the last command did, shown behind the presenter's line, with the folder load it is about.
+    /// Cleared by the next presentation.
+    pub(super) action_note: (i64, String),
     /// Sticky "could not open the folder" message (divergence from C#): unlike `status_text` it survives
     /// navigation and is cleared only when the next folder open starts.
     pub(super) folder_open_error: String,
@@ -994,6 +997,11 @@ pub struct MainViewModel {
     /// `None` until `set_metadata_writer`.
     pub(super) metadata: Option<MetadataCoordinator>,
     pub(super) rating_enabled: bool,
+    /// Rust-only: a rating key shows the next photo; its switch shares the save lock of `rating_switch`.
+    pub(super) auto_advance: bool,
+    pub(super) auto_advance_switch: RatingSwitch,
+    /// The photo on screen when Undo was last pressed.
+    pub(super) undo_pressed_on: Option<String>,
     /// Rust-only (R5b): where the switch is kept (`set_rating_store`), and what is on its way.
     pub(super) rating_switch: RatingSwitch,
     /// Rust-only (R7b): ratings are also written into JPEG files; its switch shares the save lock of `rating_switch`.
@@ -1127,6 +1135,7 @@ impl MainViewModel {
             folder_text_count: 0,
             explorer_order_applied: false,
             event_status: EventStatus::default(),
+            action_note: (0, String::new()),
             folder_open_error: String::new(),
             journal_warning: false,
             current_session: None,
@@ -1159,6 +1168,9 @@ impl MainViewModel {
             file_undo_ticket: None,
             metadata: None,
             rating_enabled: false,
+            auto_advance: false,
+            auto_advance_switch: RatingSwitch::default(),
+            undo_pressed_on: None,
             rating_switch: RatingSwitch::default(),
             jpeg_xmp: false,
             jpeg_switch: RatingSwitch::default(),
@@ -1247,11 +1259,12 @@ impl MainViewModel {
         self.presenter.multi_view_visible()
     }
 
-    /// Rust-only: what the shortcut router is told when a menu or a sentence names a key. The compare pair, capture
-    /// pair and full screen flags keep their defaults: nothing that asks names those keys.
+    /// Rust-only: what the shortcut router is told when a menu or a sentence names a key. The compare pair and full
+    /// screen flags keep their defaults: the compare key is then named on every photo.
     pub fn route_state(&self) -> RouteState {
         RouteState {
             is_compare_visible: self.multi_view_visible(),
+            has_capture_pair: self.current_has_capture_pair(),
             rating_enabled: self.rating_enabled(),
             collections_enabled: self.collections_enabled(),
             survey: SurveyKeys::of(Some(self.survey().cells().len())),
@@ -1259,6 +1272,8 @@ impl MainViewModel {
             workspace: self.workspace_keys(),
             curve_point: self.curve_point_armed(),
             basic: self.basic_mode(),
+            rating_hint: self.rating_off_hint_wanted(),
+            app_keys: !self.basic_mode(),
             ..RouteState::new(false, self.has_images())
         }
     }
@@ -1426,7 +1441,15 @@ impl MainViewModel {
         if self.presenter.zoom_detail().is_raw_decode_indicator_visible() && !self.presenter.status_needs_attention() {
             return self.with_ctx(crate::viewmodels::format::status::decoding_raw);
         }
-        self.presenter.status_text().to_owned()
+        let line = self.presenter.status_text().to_owned();
+        let (epoch, note) = &self.action_note;
+        if note.is_empty() || *epoch != self.folder_load_epoch || self.presenter.status_needs_attention() {
+            line
+        } else if line.is_empty() {
+            note.clone()
+        } else {
+            format!("{line} · {note}")
+        }
     }
 
     /// C# `StatusText` setter (`SetProperty`): stores the event text as information; `main.StatusText` is in the result only when the stored
@@ -1441,6 +1464,10 @@ impl MainViewModel {
     }
 
     fn set_event_status(&mut self, status: EventStatus) -> ChangeSet {
+        // An event text is newer than what the last command did.
+        if !status.text.is_empty() {
+            self.action_note.1.clear();
+        }
         if self.event_status == status {
             return ChangeSet::default();
         }
@@ -1617,6 +1644,7 @@ impl MainViewModel {
             && self.rating_switch.is_idle()
             && self.jpeg_switch.is_idle()
             && self.settings_xmp_switch.is_idle()
+            && self.auto_advance_switch.is_idle()
             && !self.library.index_busy()
             && self.collections.idle()
             && self.searches.idle()
@@ -1915,7 +1943,8 @@ impl MainViewModel {
             edit_panel: self.edit_panel_model(),
             center_message_text: self.center_message_text(),
             status_is_error,
-            status_wraps: status_is_error || !self.event_status.text.is_empty(),
+            // Rust-only: every line wraps, so that the end of a long file name is never cut off.
+            status_wraps: true,
         }
     }
 
@@ -1933,16 +1962,26 @@ impl MainViewModel {
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention();
         if has_event_message {
-            return self.status_text();
+            let mut text = self.status_text();
+            if let Some(hint) = self.subfolder_hint() {
+                text.push('\n');
+                text.push_str(&hint);
+            }
+            return text;
         }
         if !self.has_images() && self.current_session.is_none() && self.folder_text_folder.is_none() {
-            return self.with_ctx(|ctx| {
+            let mut text = self.with_ctx(|ctx| {
                 format!(
                     "{}\n{}",
                     ctx.texts.get(pr_l10n::keys::MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP),
                     crate::overlay::center_message::drop_hint(ctx.texts.code())
                 )
             });
+            if let Some(line) = self.recent_hint() {
+                text.push('\n');
+                text.push_str(&line);
+            }
+            return text;
         }
         String::new()
     }
@@ -1987,6 +2026,7 @@ impl MainViewModel {
         &mut self,
         request: crate::coordinators::presenter::state::PresentRequest,
     ) -> ChangeSet {
+        self.action_note.1.clear();
         let changes = self.with_presenter(|presenter, env| presenter.present(env, request));
         match changes {
             Ok(changes) => {

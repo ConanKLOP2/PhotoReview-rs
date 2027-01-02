@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use pr_app::overlay::model::OverlayModel;
 use pr_app::startup::error_log;
+use pr_app::viewmodels::main::ToolbarTips;
 use pr_core::abstractions::Log;
 use pr_core::settings::app_settings::AppSettings;
 use pr_platform_win::host::main_window::MainWindow;
@@ -296,6 +297,11 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
         }
     }
 
+    /// A shared borrow; `None` while a modal command holds the view model.
+    fn toolbar_tips(&self) -> Option<ToolbarTips> {
+        Some(self.view_model.try_borrow().ok()?.toolbar_tips())
+    }
+
     /// `view_model.borrow().basic_switch_state()`.
     fn basic_switch(&self) -> Option<(bool, String)> {
         self.view_model.try_borrow().ok()?.basic_switch_state()
@@ -305,6 +311,19 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
     fn toggle_basic(&self) {
         if let Some(window) = self.window() {
             window.update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_basic_mode);
+            self.apply_deferred();
+        }
+    }
+
+    /// `view_model.borrow().assistant_off_switch()`.
+    fn assistant_off_switch(&self) -> Option<String> {
+        self.view_model.try_borrow().ok()?.assistant_off_switch()
+    }
+
+    /// `window.update_view_model(|vm| vm.turn_assistant_off())`.
+    fn turn_assistant_off(&self) {
+        if let Some(window) = self.window() {
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::turn_assistant_off);
             self.apply_deferred();
         }
     }

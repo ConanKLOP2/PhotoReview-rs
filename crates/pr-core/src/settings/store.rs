@@ -237,6 +237,12 @@ impl SettingsStore {
         Arc::clone(&lock(&self.state).current)
     }
 
+    /// Rust-only: `config.json` could not be read or backed up at load, so a save keeps the settings in memory only.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        lock(&self.state).keep_corrupt_file
+    }
+
     /// `KeyNames`.
     pub fn key_names(&self) -> Arc<dyn KeyNameValidator> {
         Arc::clone(&self.key_names)

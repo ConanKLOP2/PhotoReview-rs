@@ -34,6 +34,8 @@ pub struct Filter {
     pub labels: Vec<Option<String>>,
     /// A photo needs one of them; `None` selects the photos without a keyword.
     pub keywords: Vec<Option<String>>,
+    /// A file of the photo needs one of these in its name (OrdinalIgnoreCase). Needs no metadata.
+    pub names: Vec<String>,
 }
 
 /// Outcome of a filter for one photo.
@@ -46,7 +48,7 @@ pub enum MatchState {
 
 impl Filter {
     pub fn is_empty(&self) -> bool {
-        !self.needs_exif() && !self.needs_xmp()
+        !self.needs_exif() && !self.needs_xmp() && self.names.is_empty()
     }
 
     /// True when a selected group needs EXIF values.
@@ -63,6 +65,33 @@ impl Filter {
         !self.ratings.is_empty() || !self.flags.is_empty() || !self.labels.is_empty() || !self.keywords.is_empty()
     }
 
+    /// [`Self::matches`] and the file names of `entry`, either file of a RAW+JPEG pair.
+    pub fn matches_entry(&self, entry: &CatalogEntry, meta: Option<&PhotoMeta>) -> MatchState {
+        if !self.matches_name(entry) {
+            return MatchState::NoMatch;
+        }
+        self.matches(meta)
+    }
+
+    fn matches_name(&self, entry: &CatalogEntry) -> bool {
+        if self.names.is_empty() {
+            return true;
+        }
+        let raw = entry
+            .capture_group
+            .as_ref()
+            .map(crate::catalog::types::CaptureGroup::raw_path);
+        let files: Vec<String> = std::iter::once(entry.path())
+            .chain(raw)
+            .map(|path| ignore_case_key(get_file_name(path)))
+            .collect();
+        self.names.iter().any(|part| {
+            let part = ignore_case_key(part);
+            files.iter().any(|file| file.contains(&part))
+        })
+    }
+
+    /// The metadata facets only; see [`Self::matches_entry`] for the names.
     pub fn matches(&self, meta: Option<&PhotoMeta>) -> MatchState {
         let mut pending = false;
         if self.needs_exif() {
@@ -236,7 +265,7 @@ pub fn plan_view<'m>(
     };
     let mut plan = ViewPlan::default();
     for index in indices {
-        let state = filter.matches(meta_of(&entries[index]));
+        let state = filter.matches_entry(&entries[index], meta_of(&entries[index]));
         if state != MatchState::NoMatch && unread[index] {
             plan.sort_pending += 1;
         }
@@ -385,4 +414,25 @@ pub fn facet_counts_of<M: Borrow<PhotoMeta>>(metas: impl IntoIterator<Item = Opt
         .keywords
         .extend(keywords.into_sorted().into_iter().map(|(word, n)| (Some(word), n)));
     counts
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_part_selects_without_any_metadata() {
+        let entries = [
+            CatalogEntry::new("C:\\p\\IMG_4512.jpg").expect("entry"),
+            CatalogEntry::new("C:\\p\\IMG_0001.jpg").expect("entry"),
+        ];
+        let filter = Filter {
+            names: vec!["4512".to_owned(), "nothing".to_owned()],
+            ..Filter::default()
+        };
+        assert!(!filter.is_empty());
+        let plan = plan_view(&entries, |_| None, &filter, None);
+        assert_eq!(plan.visible, [0]);
+        assert_eq!(plan.hidden, [1]);
+    }
 }

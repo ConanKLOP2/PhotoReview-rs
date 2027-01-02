@@ -1254,7 +1254,12 @@ fn has_unknown_progress(scene: &Scene) -> bool {
 
 /// The hover texts of the items on screen. Of the thumbnails only the `hovered` one has its file name: a grid of them
 /// would register hundreds of tools at every scroll step.
-fn tooltips(on_screen: &OnScreen, info: &FrameInfo, hovered: Option<WidgetId>) -> Vec<OverlayTooltip> {
+fn tooltips(
+    on_screen: &OnScreen,
+    info: &FrameInfo,
+    hovered: Option<WidgetId>,
+    keys: &[(WidgetId, String)],
+) -> Vec<OverlayTooltip> {
     on_screen
         .scene
         .items()
@@ -1270,6 +1275,8 @@ fn tooltips(on_screen: &OnScreen, info: &FrameInfo, hovered: Option<WidgetId>) -
                 _ => None,
             };
             let text = file_name
+                // Rust-only: the frame items that name their key.
+                .or_else(|| keys.iter().find(|(id, _)| *id == item.id).map(|(_, text)| text.clone()))
                 .or_else(|| frame::tooltip(item.id, info))
                 .or_else(|| {
                     let key = match frame::action(item.id)? {
@@ -1511,7 +1518,13 @@ impl MainWindowFeature for WorkspaceFeature {
         let unchanged = self.tooltips_for.borrow().as_ref().is_some_and(|old| old.matches(&key));
         if !unchanged {
             let regions = if live {
-                tooltips(&on_screen, &info, key.hovered)
+                let mut keys = Vec::new();
+                if let Some(inner) = self.inner.upgrade()
+                    && let Ok(view_model) = inner.view_model().try_borrow()
+                {
+                    keys = view_model.frame_key_tips();
+                }
+                tooltips(&on_screen, &info, key.hovered, &keys)
             } else {
                 Vec::new()
             };

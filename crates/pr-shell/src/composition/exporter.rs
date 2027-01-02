@@ -38,6 +38,7 @@ use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::{DATE_TOKEN, is_name_pattern};
 use pr_core::edit::export_settings::Watermark;
 use pr_core::edit::store::identify;
+use pr_core::metadata::gps::{GeoPoint, location_from_xmp};
 use pr_core::metadata::{TextValues, XmpError, XmpMetadata, export_marks, export_sidecar, merge_export_text};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
@@ -47,6 +48,7 @@ use pr_imaging::develop::raw_base::{
 };
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{LensProfile, Look, ProfileState, RawRecipe, RenderScale};
+use pr_imaging::gps::{LocationRead, from_jpeg_bytes, from_tiff};
 use pr_imaging::metadata_reader::ExifReader;
 use pr_imaging::output_sharpen::{sharpen, sharpen16};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
@@ -56,10 +58,12 @@ use pr_imaging::raw_linear::{
 };
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_imaging::watermark::{WatermarkRaster, stamp, stamp16};
+use pr_imaging_raw::InMemoryRawHeaderSource;
+use pr_imaging_raw::location::read_raw_location;
 use pr_platform_win::wic::export::{
     ExportContent, ExportError, PublishTarget, encode_export_jpeg, is_available_folder, publish_export_to,
 };
-use pr_platform_win::wic::export_exif::ExportExif;
+use pr_platform_win::wic::export_exif::{ExportExif, source_exif_block};
 use pr_platform_win::wic::export_png::PngContent;
 use pr_platform_win::wic::export_tiff::TiffContent;
 use pr_platform_win::wic::scaler::resize;
@@ -184,6 +188,8 @@ struct Decoded {
     file: Option<SourceBytes>,
     preview_only: bool,
     profile: Option<Arc<LensProfile>>,
+    /// The camera match the base of sensor data was developed with; the render of the edit needs it too.
+    base_exposure: Option<i32>,
 }
 
 /// What [`WicJpegExporter::render_reduced`] gives.
@@ -221,6 +227,8 @@ struct Loaded {
     preview_only: bool,
     /// Of a picture developed from sensor data whose edit asks for it.
     profile: Option<Arc<LensProfile>>,
+    /// See [`Decoded::base_exposure`].
+    base_exposure: Option<i32>,
     /// What the lens database says about the photo, when a request asks and a database is connected.
     lens: Option<LensFound>,
 }
@@ -229,6 +237,35 @@ struct Loaded {
 struct Sidecar {
     texts: TextValues,
     bytes: Option<Vec<u8>>,
+}
+
+/// The position to keep: that of the sidecar, else that of the photo file `source` at `path` (a RAW as the places
+/// panel reads it, a JPEG or a TIFF-structured one; of other containers only a sidecar is read). A position that
+/// cannot be read refuses the export: the file may hold one the sidecar replaced.
+fn location_of(path: &str, sidecar: Option<&[u8]>, source: &[u8]) -> Result<Option<GeoPoint>, ExportFailure> {
+    let failed = |reason: &str| ExportFailure::PhotoInfo(format!("the location cannot be read: {reason}"));
+    if let Some(text) = sidecar
+        && let Some(point) = location_from_xmp(text).map_err(|error| failed(&error.to_string()))?
+    {
+        return Ok(Some(point));
+    }
+    let read = if is_raw_path(path) {
+        // RAF is no TIFF, RW2 and CR3 keep the position outside IFD0.
+        read_raw_location(&mut InMemoryRawHeaderSource::new(source))
+    } else if source.starts_with(&[0xFF, 0xD8]) {
+        from_jpeg_bytes(source)
+    } else {
+        let mut block = source_exif_block(source);
+        if block.is_empty() {
+            return Ok(None);
+        }
+        from_tiff(&mut block)
+    };
+    match read {
+        LocationRead::Found(point) => Ok(Some(point)),
+        LocationRead::Absent => Ok(None),
+        LocationRead::Failed(reason) => Err(failed(reason)),
+    }
 }
 
 /// The watermark overlay drawn last, for pictures of `size`.
@@ -288,6 +325,17 @@ fn render_failure(error: LookError) -> ExportFailure {
     }
 }
 
+/// `edit` with the camera match its base was developed with, when the edit does not store one: a range mask reads the
+/// recipe to take the development out of the picture, and must see the values of the base.
+fn with_camera_match(edit: &Look, base_exposure: Option<i32>) -> Cow<'_, Look> {
+    if base_exposure.is_none() || !edit.raw.needs_camera_match() {
+        return Cow::Borrowed(edit);
+    }
+    let mut look = edit.clone();
+    look.raw.base_exposure = base_exposure;
+    Cow::Owned(look)
+}
+
 /// `picture` with its longer side at most `limit`; the picture itself when it fits.
 fn reduced(picture: Arc<PixelBuffer>, limit: Option<i32>) -> Result<Arc<PixelBuffer>, ExportFailure> {
     let Some((width, height)) = fit_longest_side(picture.width(), picture.height(), limit) else {
@@ -314,8 +362,8 @@ pub struct WicJpegExporter {
     dates: Option<Arc<dyn ExifReader>>,
 }
 
-/// The pixels of a photo, its bytes when they were asked for, and the lens profile of its sensor data.
-type ReadPixels = (PixelBuffer, Option<SourceBytes>, Option<Arc<LensProfile>>);
+/// The pixels of a photo, its bytes when they were asked for, and the lens profile and camera match of its sensor data.
+type ReadPixels = (PixelBuffer, Option<SourceBytes>, Option<Arc<LensProfile>>, Option<i32>);
 
 impl std::fmt::Debug for WicJpegExporter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -668,7 +716,7 @@ impl WicJpegExporter {
         } else {
             None
         };
-        Ok((base, bytes, profile))
+        Ok((base, bytes, profile, recipe.base_exposure))
     }
 
     /// The sidecar, asked before the decode: a file command does not wait for an export, and takes the sidecar along
@@ -690,13 +738,15 @@ impl WicJpegExporter {
     }
 
     /// What an export of the photo at `path`, whose file holds `source`, keeps beside the pixels: the camera EXIF, the
-    /// texts, `sidecar` being that of [`Self::sidecar_of`], and with `keep_marks` the rating, label and keywords.
+    /// texts, `sidecar` being that of [`Self::sidecar_of`], with `keep_marks` the rating, label and keywords, and with
+    /// `keep_location` the position ([`location_of`]).
     fn exif_of(
         &self,
         path: &str,
         sidecar: &Sidecar,
         source: &[u8],
         keep_marks: bool,
+        keep_location: bool,
     ) -> Result<ExportExif, ExportFailure> {
         let unreadable = |error: std::io::Error| ExportFailure::PhotoInfo(error.to_string());
         let texts = merge_export_text(path, &sidecar.texts, source).map_err(unreadable)?;
@@ -705,13 +755,22 @@ impl WicJpegExporter {
         } else {
             XmpMetadata::default()
         };
-        ExportExif::of(source).with_metadata(texts, &marks).map_err(|error| {
+        let location = if keep_location {
+            location_of(path, sidecar.bytes.as_deref(), source)?
+        } else {
+            None
+        };
+        let exif = ExportExif::of(source).with_metadata(texts, &marks).map_err(|error| {
             ExportFailure::Process(match error {
                 XmpError::TooLarge => {
                     "the title, caption, keywords and other texts do not fit in the exported file".to_owned()
                 }
                 other => other.to_string(),
             })
+        })?;
+        Ok(match location {
+            Some(point) => exif.with_location(point),
+            None => exif,
         })
     }
 
@@ -755,6 +814,7 @@ impl WicJpegExporter {
             file,
             preview_only,
             profile,
+            base_exposure,
         } = self.decode_photo(path, sensor, requests, true, cancel)?;
         let Some(source) = file else {
             return Err(ExportFailure::Process("the file of the photo was not read".to_owned()));
@@ -762,7 +822,8 @@ impl WicJpegExporter {
         // Only a few tags of the file are needed from here on.
         // The requests of one job share their options.
         let keep_marks = requests.iter().any(|request| request.options.keywords_rating);
-        let exif = self.exif_of(path, &sidecar, &source, keep_marks)?;
+        let keep_location = requests.iter().any(|request| request.options.keep_location);
+        let exif = self.exif_of(path, &sidecar, &source, keep_marks, keep_location)?;
         let lens = self.lens_of(
             path,
             &source,
@@ -775,6 +836,7 @@ impl WicJpegExporter {
             exif,
             preview_only,
             profile,
+            base_exposure,
             lens,
         })
     }
@@ -792,7 +854,7 @@ impl WicJpegExporter {
     ) -> Result<Decoded, ExportFailure> {
         let versioned = requests.iter().any(|request| request.version.is_some());
         if let Some(look) = sensor {
-            let (base, file, profile) = self.read_sensor(path, look, versioned, keep_file, cancel)?;
+            let (base, file, profile, base_exposure) = self.read_sensor(path, look, versioned, keep_file, cancel)?;
             if let Some(file) = &file {
                 Self::check_picture(file, requests)?;
             }
@@ -802,6 +864,7 @@ impl WicJpegExporter {
                 file,
                 preview_only: false,
                 profile,
+                base_exposure,
             });
         }
         let (image, file, preview_only) = self.read(path, versioned, keep_file, cancel)?;
@@ -829,6 +892,7 @@ impl WicJpegExporter {
             file,
             preview_only,
             profile: None,
+            base_exposure: None,
         })
     }
 
@@ -887,11 +951,13 @@ impl WicJpegExporter {
             file,
             preview_only,
             profile,
+            base_exposure,
         } = self.decode_photo(photo, sensor, &[], false, cancel)?;
         // The lens database reads the bytes of a JPEG only, and those are always there.
         let lens = self.lens_of(photo, file.as_deref().unwrap_or_default(), edit.asks_database());
         drop(file);
-        let look = look_of(edit, profile.as_ref(), lens.as_ref())?;
+        let edit = with_camera_match(edit, base_exposure);
+        let look = look_of(&edit, profile.as_ref(), lens.as_ref())?;
         let picture = self
             .render(&look, pixels, scale, cancel, &|_| {})
             .map_err(render_failure)?;
@@ -1110,7 +1176,8 @@ impl WicJpegExporter {
         let look = matched(linear, &decode, &image, &request.edit);
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
-        let exif = self.exif_of(path, &sidecar, &source, request.options.keywords_rating)?;
+        let options = &request.options;
+        let exif = self.exif_of(path, &sidecar, &source, options.keywords_rating, options.keep_location)?;
         drop(source);
 
         stage(ExportStage::Processing);
@@ -1164,7 +1231,8 @@ impl WicJpegExporter {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
-        let look = look_of(&request.edit, loaded.profile.as_ref(), loaded.lens.as_ref())?;
+        let edit = with_camera_match(&request.edit, loaded.base_exposure);
+        let look = look_of(&edit, loaded.profile.as_ref(), loaded.lens.as_ref())?;
         let Loaded {
             pixels,
             scale,

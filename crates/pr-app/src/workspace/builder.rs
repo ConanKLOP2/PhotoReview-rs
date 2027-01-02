@@ -101,6 +101,8 @@ pub struct Built {
     pub items: Vec<SceneItem>,
     /// Hover texts of some items.
     pub tips: Vec<(WidgetId, String)>,
+    /// Items that take a double click to type their value.
+    pub entries: Vec<WidgetId>,
     /// What the panel takes of its column; 0 without items.
     pub height: f64,
     /// The size of all content of a panel that scrolls itself (filmstrip: width, grid: height).
@@ -119,6 +121,7 @@ pub struct PanelBuilder<'a> {
     header: bool,
     items: Vec<SceneItem>,
     tips: Vec<(WidgetId, String)>,
+    entries: Vec<WidgetId>,
     extent: Option<f64>,
     reveal: Option<Reveal>,
     language: &'a str,
@@ -135,6 +138,7 @@ impl<'a> PanelBuilder<'a> {
             header: false,
             items: Vec::new(),
             tips: Vec::new(),
+            entries: Vec::new(),
             extent: None,
             reveal: None,
             language,
@@ -285,6 +289,14 @@ impl<'a> PanelBuilder<'a> {
         ));
     }
 
+    /// A double click on the item `index` opens a box to type its value.
+    pub fn entry(&mut self, index: u32) {
+        self.entries.push(WidgetId {
+            owner: self.owner,
+            index,
+        });
+    }
+
     /// Asks the column to bring `rect` (a row of this panel) into view when `key` is new.
     pub fn reveal(&mut self, rect: RectD, key: String) {
         self.reveal = Some(Reveal {
@@ -315,12 +327,14 @@ impl<'a> PanelBuilder<'a> {
                 *open = false;
             }
             self.tips.retain(|(id, _)| id.index == HEADER_INDEX);
+            self.entries.clear();
             self.reveal = None;
             height = HEADER + GAP;
         }
         Built {
             items: self.items,
             tips: self.tips,
+            entries: self.entries,
             height,
             extent: self.extent,
             reveal: self.reveal,

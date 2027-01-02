@@ -201,6 +201,13 @@ impl ToolbarPanel {
         self.tools.automation_name = texts.get(MAIN_TOOLBAR_TOOLS_AUTOMATION_NAME);
     }
 
+    /// Rust-only: the hover texts that name the keys bound now; after [`apply_localization`](Self::apply_localization),
+    /// which writes the catalog texts.
+    pub fn set_key_tips(&mut self, open_folder: &str, fit: &str) {
+        open_folder.clone_into(&mut self.open_folder.tool_tip);
+        fit.clone_into(&mut self.fit.tool_tip);
+    }
+
     /// C# `MoveFocus(bool forward)` (Tab / Shift+Tab): from no focus, forward goes to index 0 and backward to the last
     /// index; otherwise `index + 1` or `index - 1`; an index outside `0..4` means "no button". Calls
     /// `set_focus` with the result. Returns `true` when a button still holds the keyboard.

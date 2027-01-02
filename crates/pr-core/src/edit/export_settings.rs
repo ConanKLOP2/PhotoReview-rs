@@ -19,6 +19,10 @@
 //! `"sharpening"` (`"screen"`, `"matte"` or `"glossy"`) sharpens for the output; no key does not, any other value
 //! reads as an unknown format does. `"keywords_rating":true` keeps rating, label and keywords in the file.
 //!
+//! `"keep_location":true` keeps the position of the photo in the file. Only a preset holds it: `last` never does, so
+//! that a choice of one run of the app does not give a location away in a later one. Within the run it stays chosen,
+//! as every option does.
+//!
 //! An entry may hold a watermark (E5); switched off it keeps its values:
 //!
 //! ```json
@@ -58,6 +62,7 @@ const NAME_PATTERN: &str = "name_pattern";
 const FOLDER: &str = "folder";
 const SHARPENING: &str = "sharpening";
 const KEYWORDS_RATING: &str = "keywords_rating";
+const KEEP_LOCATION: &str = "keep_location";
 const ON: &str = "on";
 const KIND: &str = "kind";
 const KIND_TEXT: &str = "text";
@@ -320,6 +325,8 @@ pub struct ExportOptions {
     pub sharpening: Sharpening,
     /// The file keeps the rating, label and keywords of the photo.
     pub keywords_rating: bool,
+    /// The file keeps the position of the photo (GPS). Off by default and never part of `last`.
+    pub keep_location: bool,
 }
 
 impl Default for ExportOptions {
@@ -333,6 +340,7 @@ impl Default for ExportOptions {
             target: ExportTarget::default(),
             sharpening: Sharpening::None,
             keywords_rating: false,
+            keep_location: false,
         }
     }
 }
@@ -354,6 +362,7 @@ impl ExportOptions {
             target: self.target.cleaned(),
             sharpening: self.sharpening,
             keywords_rating: self.keywords_rating,
+            keep_location: self.keep_location,
         }
     }
 
@@ -377,6 +386,7 @@ pub struct ExportChanges {
     pub target: Option<ExportTarget>,
     pub sharpening: Option<Sharpening>,
     pub keywords_rating: Option<bool>,
+    pub keep_location: Option<bool>,
 }
 
 impl ExportChanges {
@@ -392,6 +402,7 @@ impl ExportChanges {
             target: Some(options.target),
             sharpening: Some(options.sharpening),
             keywords_rating: Some(options.keywords_rating),
+            keep_location: Some(options.keep_location),
         }
     }
 
@@ -412,6 +423,7 @@ impl ExportChanges {
             target: self.target.clone().unwrap_or(options.target),
             sharpening: self.sharpening.unwrap_or(options.sharpening),
             keywords_rating: self.keywords_rating.unwrap_or(options.keywords_rating),
+            keep_location: self.keep_location.unwrap_or(options.keep_location),
         };
         match (self.longest_side.flatten(), self.upscale.flatten()) {
             (Some(_), None) => over.upscale = None,
@@ -440,6 +452,7 @@ impl ExportChanges {
             target: newer.target.or(self.target),
             sharpening: newer.sharpening.or(self.sharpening),
             keywords_rating: newer.keywords_rating.or(self.keywords_rating),
+            keep_location: newer.keep_location.or(self.keep_location),
         }
     }
 
@@ -476,6 +489,13 @@ impl ExportChanges {
                 item.insert(KEYWORDS_RATING.into(), true.into());
             } else {
                 item.remove(KEYWORDS_RATING);
+            }
+        }
+        if self.keep_location.is_some() {
+            if values.keep_location {
+                item.insert(KEEP_LOCATION.into(), true.into());
+            } else {
+                item.remove(KEEP_LOCATION);
             }
         }
         if self.format.is_some() {
@@ -717,6 +737,7 @@ fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>,
         Some(value) => Sharpening::parse(value.as_str().ok_or(StoreError::Damaged)?),
     };
     let keywords_rating = boolean(fields, KEYWORDS_RATING, false)?;
+    let keep_location = boolean(fields, KEEP_LOCATION, false)?;
     let mark = watermark(fields)?;
     let unknown_mark = mark.is_none();
     let target_value = |key| Ok::<_, StoreError>(Some(string(fields, key, "")?.to_owned()));
@@ -737,6 +758,7 @@ fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>,
                 target,
                 sharpening,
                 keywords_rating,
+                keep_location,
             }
             .clamped();
             // Set after the clamp, which would drop a mark that has nothing to draw.
@@ -766,7 +788,10 @@ fn parse_preset(item: &Value) -> Result<Stored, StoreError> {
 fn parse(fields: &Map<String, Value>) -> Result<Parsed, StoreError> {
     let last = match fields.get(LAST) {
         None => Some(ExportOptions::default()),
-        Some(last) => options(last.as_object().ok_or(StoreError::Damaged)?)?.map(|(options, _)| options),
+        Some(last) => options(last.as_object().ok_or(StoreError::Damaged)?)?.map(|(options, _)| ExportOptions {
+            keep_location: false,
+            ..options
+        }),
     };
     let presets = match fields.get(PRESETS) {
         None => Vec::new(),
@@ -893,6 +918,7 @@ impl ExportStore {
                 .ok_or(StoreError::Damaged)?;
             let before = last.clone();
             written.write(last);
+            last.remove(KEEP_LOCATION);
             Ok(*last != before)
         })
     }

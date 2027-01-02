@@ -656,6 +656,7 @@ impl MainViewModel {
     pub(super) fn note_version_follow_failures(&mut self) -> Option<String> {
         let mut last = None;
         for detail in self.file_action_controller.take_version_failures() {
+            let detail = self.store_detail(&detail, "edits.json");
             let text = self.with_ctx(|ctx| workspace_texts::versions_not_followed(ctx.texts.code(), &detail));
             self.note_version_failure(&text);
             last = Some(text);

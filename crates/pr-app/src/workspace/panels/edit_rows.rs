@@ -5,7 +5,7 @@ use pr_core::edit::recipe::EditRecipe;
 
 use crate::input::primitives::{PointD, RectD};
 use crate::localization::feature_texts::{self, FeatureText};
-use crate::viewmodels::edit::EditParam;
+use crate::viewmodels::edit::{EditParam, LookField};
 use crate::viewmodels::main::MainViewModel;
 use crate::workspace::builder::PanelBuilder;
 use crate::workspace::panels::PanelKind;
@@ -116,6 +116,22 @@ pub(super) fn param_of(code: u32) -> Option<EditParam> {
         .and_then(|at| EditParam::ALL.get(at).copied())
 }
 
+/// `recipe` with every slider of the panel `kind` back where it changes nothing: its parameters (all three axes of the
+/// colour mix) and its look sliders. Switches and everything of other panels stay.
+#[must_use]
+pub fn cleared_section(recipe: EditRecipe, kind: PanelKind) -> EditRecipe {
+    let cleared = params_of(kind).fold(recipe, |recipe, param| param.cleared(recipe));
+    LookField::ALL
+        .into_iter()
+        .filter(|field| field.panel() == kind)
+        .fold(cleared, |recipe, field| field.set_to(recipe, field.neutral()))
+}
+
+/// The parameter whose value text has `code`.
+pub(super) fn label_param_of(code: u32) -> Option<EditParam> {
+    param_of(code.checked_sub(LABEL_CODE)?)
+}
+
 fn code_of(param: EditParam) -> u32 {
     (0..)
         .zip(EditParam::ALL)
@@ -143,6 +159,10 @@ pub(super) fn push(
         ItemKind::Label { text: text.to_owned() },
         true,
     );
+    // A crop ratio is a list, not a number.
+    if slider.enabled && param != EditParam::CropRatio {
+        out.entry(target.index(LABEL_CODE + code));
+    }
     let (min, max) = param.range();
     out.push(
         target.index(code),
@@ -182,4 +202,41 @@ pub(super) fn value_at(item: RectD, at: PointD, (min, max): (i32, i32)) -> Optio
     let share = (along / span).clamp(0.0, 1.0);
     // `share` is in 0..=1, so the result is within `min..=max`.
     Some((f64::from(min) + (share * f64::from(max - min)).round()) as i32)
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    #[test]
+    fn a_section_reset_leaves_the_other_sections_alone() {
+        let mut recipe = EditRecipe {
+            exposure: 40,
+            ..EditRecipe::default()
+        };
+        recipe.develop.mix.hue[1] = 10;
+        recipe.develop.mix.saturation[2] = -20;
+        recipe.develop.mix.luminance[3] = 30;
+        recipe.develop.detail.sharpen = 50;
+        recipe.develop.grading.saturation[0] = 25;
+        recipe.develop.grain.amount = 30;
+        recipe.lens.distortion = 5;
+
+        let mix = cleared_section(recipe.clone(), PanelKind::ColourMix);
+        assert_eq!(mix.develop.mix, Default::default());
+        assert_eq!((mix.exposure, mix.develop.detail.sharpen), (40, 50));
+        assert_eq!(mix.develop.grading, recipe.develop.grading);
+
+        let grading = cleared_section(recipe.clone(), PanelKind::Grading);
+        assert_eq!(grading.develop.grading, Default::default());
+        assert_eq!(grading.develop.mix, recipe.develop.mix);
+
+        let effects = cleared_section(recipe.clone(), PanelKind::Effects);
+        assert_eq!(effects.develop.grain.amount, 0);
+        assert_eq!(effects.lens, recipe.lens);
+
+        let lens = cleared_section(recipe.clone(), PanelKind::Lens);
+        assert_eq!(lens.lens, Default::default());
+        assert_eq!(lens.develop, recipe.develop);
+    }
 }

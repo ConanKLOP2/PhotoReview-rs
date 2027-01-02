@@ -91,3 +91,36 @@ pub fn photo_changed(code: &str) -> String {
         "Ảnh đã thay đổi. Chưa ghi gì.",
     )
 }
+
+/// The submenu that lists the words of the photo and those of the folder.
+pub fn submenu(code: &str) -> String {
+    pick(code, "Keywords", "Từ khoá")
+}
+
+pub fn remove_word(code: &str, word: &str) -> String {
+    if super::is_vietnamese(code) {
+        format!("Bỏ: {word}")
+    } else {
+        format!("Remove: {word}")
+    }
+}
+
+pub fn add_word(code: &str, word: &str) -> String {
+    if super::is_vietnamese(code) {
+        format!("Thêm: {word}")
+    } else {
+        format!("Add: {word}")
+    }
+}
+
+pub fn not_read(code: &str) -> String {
+    pick(
+        code,
+        "The keywords of this photo are not read yet",
+        "Chưa đọc được từ khoá của ảnh này",
+    )
+}
+
+pub fn none_on_photo(code: &str) -> String {
+    pick(code, "This photo has no keyword", "Ảnh này chưa có từ khoá")
+}

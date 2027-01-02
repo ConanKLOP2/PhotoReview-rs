@@ -122,6 +122,35 @@ fn the_entries_are_enabled_by_ready_and_can_paste() {
 }
 
 #[test]
+fn paste_crop_and_straighten_is_enabled_as_paste_is() {
+    for can_paste in [false, true] {
+        let menu = build(&EditMenuState {
+            can_paste,
+            ..state("en", true)
+        });
+        let entry = find(&menu, "QuickEdit.PasteGeometry").expect("entry");
+        assert_eq!(entry.is_enabled, can_paste);
+        assert_eq!(menu.action("QuickEdit.PasteGeometry"), Some(&EditAction::PasteGeometry));
+    }
+}
+
+#[test]
+fn each_preset_can_be_updated_renamed_and_deleted_from_the_menu() {
+    let menu = build(&state("en", true));
+
+    assert_eq!(find(&menu, "QuickEdit.Presets.1").expect("dark").text, "Dark");
+    let dark = preset("Dark", -30);
+    for (id, action) in [
+        ("QuickEdit.Presets.1.Update", EditAction::UpdatePreset(dark.clone())),
+        ("QuickEdit.Presets.1.Rename", EditAction::RenamePreset(dark.clone())),
+        ("QuickEdit.Presets.1.Delete", EditAction::DeletePreset(dark.clone())),
+    ] {
+        assert_eq!(menu.action(id), Some(&action), "{id}");
+    }
+    assert_eq!(find(&build(&state("en", false)), "QuickEdit.Presets"), None);
+}
+
+#[test]
 fn edit_mode_offers_both_quarter_turns() {
     for (language, left, right) in [("en", "Rotate left", "Rotate right"), ("vi", "Xoay trái", "Xoay phải")] {
         let menu = build(&state(language, true));

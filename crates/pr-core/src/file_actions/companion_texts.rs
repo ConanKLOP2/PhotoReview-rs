@@ -217,13 +217,13 @@ pub fn vietnamese(text: CompanionText<'_>) -> String {
         }
         CompanionText::SidecarsHeld(names) => {
             format!(
-                "Chỉ còn các tệp đi kèm chưa xoá. Ảnh của chúng không còn trong thư mục và không xác nhận được là đang \
+                "Chỉ còn các tệp đi kèm chưa xóa. Ảnh của chúng không còn trong thư mục và không xác nhận được là đang \
                  ở Thùng rác nên chúng được giữ nguyên: {names}."
             )
         }
         CompanionText::SidecarsHeldAction(names) => {
             format!(
-                "Tìm lại ảnh (kể cả trong Thùng rác) rồi xoá mục này khỏi danh sách; nếu không cần thì tự xoá {names}"
+                "Tìm lại ảnh (kể cả trong Thùng rác) rồi xóa mục này khỏi danh sách; nếu không cần thì tự xóa {names}"
             )
         }
         CompanionText::PhotoFilesHeading(count) => format!("Ảnh và các tệp đi kèm ({count}):"),

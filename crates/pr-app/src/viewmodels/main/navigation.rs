@@ -39,6 +39,7 @@ use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{ShortcutRouter, WorkspaceKeys};
+use crate::localization::cull_action_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::survey::{MAX_SURVEY_CELLS, MIN_SURVEY_CELLS, MarkOutcome, survey_paths};
@@ -213,6 +214,14 @@ impl MainViewModel {
             return self.close_survey();
         }
         let enable = !self.presenter.multi_view_visible();
+        // Rust-only (W4): View > Compare does what the key does: without a pair, two photos side by side.
+        if enable
+            && self.workspace_keys() != WorkspaceKeys::Off
+            && self.selected_count() != MIN_SURVEY_CELLS
+            && !self.current_has_compare_pair()
+        {
+            return self.show_two_photos();
+        }
         // Rust-only (multi-select): two selected photos are compared, not the pair of the current one.
         if enable && self.selected_count() == MIN_SURVEY_CELLS {
             return self.show_view(WorkspaceView::Compare);
@@ -728,6 +737,9 @@ impl MainViewModel {
             CatalogSource::Folder(folder) => folder.as_str(),
             CatalogSource::List { title, .. } => title.as_str(),
         };
+        // Rust-only: each load decides anew, so an open by name that never loaded does not reach the next folder.
+        let named = self.features.kept_view.named_photo.take();
+        self.features.kept_view.opened_by_name = named.is_some() && named.as_deref() == initial_path;
         // A list that was on its way is superseded by any load.
         self.list.loading = None;
         // Rust-only (R5a): the keys behind a file command that waits for writes are for the folder being left, where
@@ -983,14 +995,22 @@ impl MainViewModel {
                 advance,
                 pressed_at,
             } => {
+                let note = advance.then(|| self.rating_note(&change)).flatten();
                 if !self.submit_metadata(change, pressed_at) || !advance {
                     ChangeSet::default()
-                } else if self.presenter.survey().is_open() {
-                    // Rust-only (C8): the next cell, as for a key that did not wait.
-                    self.survey_step(1)
                 } else {
-                    // Not `next()`: it would queue behind the keys that are still parked.
-                    self.step_core(&Deferred::Next)
+                    self.action_note.1.clear();
+                    let mut result = if self.presenter.survey().is_open() {
+                        // Rust-only (C8): the next cell, as for a key that did not wait.
+                        self.survey_step(1)
+                    } else {
+                        // Not `next()`: it would queue behind the keys that are still parked.
+                        self.step_core(&Deferred::Next)
+                    };
+                    if let Some(note) = note {
+                        result.merge(self.add_action_note(&note));
+                    }
+                    result
                 }
             }
             step => self.step_core(&step),
@@ -1085,6 +1105,8 @@ impl MainViewModel {
         if let Some(folder) = video_folder {
             self.video_show_in(&folder);
         }
+        // Rust-only: a photo asked for by name is not filtered away by a kept filter.
+        self.features.kept_view.named_photo = input.initial_image_path.clone();
         match self.open_folder(&folder_path, input.initial_image_path.as_deref()) {
             Ok(changes) => result.merge(changes),
             Err(error) => self.log.error("Could not open the dropped path", Some(&error)),
@@ -1198,7 +1220,8 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         self.clock.next_interaction();
-        let target = step_target(command, self.catalog.current_index(), count);
+        let current = self.catalog.current_index();
+        let target = step_target(command, current, count);
         self.clear_event_status_keep_duplicate_hint();
         if matches!(command, Deferred::StepBy(delta) if delta.unsigned_abs() > 1)
             && self.workspace_keys() == WorkspaceKeys::Grid
@@ -1206,13 +1229,27 @@ impl MainViewModel {
             self.rest_preload_for_row_step();
         }
         // R05: no explicit `notify_navigation_state_changed()` -- the presenter drives it through the bridge.
-        self.present_request(PresentRequest::new(target))
+        let mut result = self.present_request(PresentRequest::new(target));
+        // Rust-only: a step that stayed says that the folder ends here.
+        if target == current {
+            let backwards = match command {
+                Deferred::Previous => Some(true),
+                Deferred::StepBy(delta) if delta.unsigned_abs() == 1 => Some(*delta < 0),
+                Deferred::Next => Some(false),
+                _ => None,
+            };
+            if let Some(backwards) = backwards {
+                result.merge(self.note_folder_end(backwards));
+            }
+        }
+        result
     }
 
     /// Rust-only (C# has none): navigation clears the event status line (C# `_statusText = string.Empty`), but while a duplicate check
     /// is hashing the line is its "Checking for duplicates... press Esc to cancel." hint, the only sign that hashing continues and
     /// that Esc cancels it, so the hint is kept instead of being replaced by the position text.
     fn clear_event_status_keep_duplicate_hint(&mut self) {
+        self.action_note.1.clear();
         // The user's own navigation is what dismisses the "journal not saved" warning.
         self.journal_warning = false;
         self.open_notice = None; // and a forward / refusal message: a load that is still running does not bring it back
@@ -1261,7 +1298,35 @@ impl MainViewModel {
             session.updated_utc = JournalDateTime::utc(DateTimeUtc::now());
             self.persist_session();
         }
-        self.step_core(&Deferred::Next)
+        let mut result = self.step_core(&Deferred::Next);
+        // Rust-only: how many photos of the list were skipped, after what the step itself says.
+        let skipped = self.skipped_listed();
+        if skipped > 0 {
+            let count = cull_action_texts::skipped(&self.language(), skipped);
+            let said = self.event_status.clone();
+            let text = if said.text.is_empty() {
+                count
+            } else {
+                format!("{} {count}", said.text)
+            };
+            result.merge(if said.failed {
+                self.set_failure_status(&text)
+            } else {
+                self.set_status_text(&text)
+            });
+        }
+        result
+    }
+
+    /// Skipped photos that are still listed: moved and deleted ones no longer count.
+    fn skipped_listed(&self) -> usize {
+        self.current_session.as_ref().map_or(0, |session| {
+            session
+                .skipped
+                .iter()
+                .filter(|path| self.catalog.index_of(path) >= 0)
+                .count()
+        })
     }
 
     // ---- sibling folder ----

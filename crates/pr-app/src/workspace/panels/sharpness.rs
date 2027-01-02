@@ -26,6 +26,8 @@ pub struct Snapshot {
     /// The parameter the keys change.
     pub chosen: Option<EditParam>,
     pub target: Option<Target>,
+    /// A slider of the panel is away from where it changes nothing.
+    pub resettable: bool,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -42,6 +44,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         sliders,
         chosen: vm.chosen_param(),
         target: Some(target),
+        resettable: edit_rows::cleared_section(recipe.clone(), PanelKind::Sharpness) != recipe,
     }
 }
 
@@ -57,14 +60,15 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         edit_rows::push(out, target, param, row, slider, snapshot.chosen == Some(param));
     }
     out.label(target.index(NOTE_CODE), out.text(WorkspaceText::JudgeAtActualSize));
+    develop::reset_button(out, target, snapshot.resettable);
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
-    let param = edit_rows::param_of(code)?;
     Some(Action {
         target: target.clone(),
-        command: develop::slider_command(param, *outcome, item)?,
+        command: develop::reset_command(code, *outcome, PanelKind::Sharpness)
+            .or_else(|| develop::row_command(code, *outcome, item))?,
     })
 }
 

@@ -17,7 +17,7 @@ use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::{
     MAX_EXPORT_ATTEMPTS, export_file_name, export_folder, export_stem_file_name, export_version_file_name, pattern_stem,
 };
-use pr_core::file_actions::companions::stem_is_claimed;
+use pr_core::file_actions::companions::{jpeg_claims_stem, stem_is_claimed};
 use pr_core::file_actions::errors::is_destination_exists;
 use pr_core::sync::{CancelToken, Canceled};
 use pr_core::time::DateTimeUtc;
@@ -355,6 +355,8 @@ fn publish_in(
     created: Option<&mut bool>,
 ) -> Result<PathBuf, ExportError> {
     sweep_stale_temps(file_system, folder);
+    // A folder that is never made is one the user chose: a JPEG there need not be of the same photo.
+    let chosen = created.is_none();
     let temp = folder.join(temp_name());
     // Not ours if it is already there: fail without touching it.
     if file_system.file_exists(&temp) {
@@ -363,7 +365,7 @@ fn publish_in(
     let result = open_temp(file_system, folder, &temp, created)
         .map_err(ExportError::from)
         .and_then(|stream| write_temp(file_system, stream, &temp, content, cancel))
-        .and_then(|()| rename_to_free_name(file_system, folder, names, &temp, cancel));
+        .and_then(|()| rename_to_free_name(file_system, folder, names, &temp, chosen, cancel));
     if result.is_err() {
         // Best effort: the original error is the one to report.
         let _ = file_system.delete(&temp);
@@ -549,12 +551,14 @@ impl Write for CompareWriter<'_> {
 
 /// Renames the temp file to the first free name. [`FileSystem::move_file`] never overwrites, so a name taken
 /// between the check and the rename moves on to the next one. A name whose base name belongs to a RAW or a sidecar in
-/// the folder ([`stem_is_claimed`]) is taken too.
+/// the folder ([`stem_is_claimed`]) is taken too; in a `chosen` folder so is the name of a RAW or DNG beside a JPEG
+/// ([`jpeg_claims_stem`]). The `Export` folder keeps the JPEG and the DNG of a photo together.
 fn rename_to_free_name(
     file_system: &dyn FileSystem,
     folder: &Path,
     names: &dyn Fn(u32) -> Option<String>,
     temp: &Path,
+    chosen: bool,
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
     for attempt in 1..=MAX_EXPORT_ATTEMPTS {
@@ -564,6 +568,7 @@ fn rename_to_free_name(
         if file_system.file_exists(&target)
             || file_system.directory_exists(&target)
             || stem_is_claimed(file_system, &target)?
+            || (chosen && jpeg_claims_stem(file_system, &target)?)
         {
             continue;
         }

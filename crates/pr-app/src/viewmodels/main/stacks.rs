@@ -211,6 +211,7 @@ impl MainViewModel {
     pub(super) fn note_stack_follow_failures(&mut self) -> Option<String> {
         let mut last = None;
         for detail in self.file_action_controller.take_stack_failures() {
+            let detail = self.store_detail(&detail, "stacks.json");
             let text = self.with_ctx(|ctx| texts::not_followed(ctx.texts.code(), &detail));
             self.log.error(&text, None);
             if self.close_deferred.get() {
@@ -638,8 +639,8 @@ impl MainViewModel {
             }
             Err(detail) => {
                 self.features.stacks.pending_select = None;
-                let text = texts::not_saved(&code, &detail);
-                self.log.error(&text, None);
+                let text = texts::not_saved(&code, &self.store_detail(&detail, "stacks.json"));
+                self.log.error(&format!("{text} [{detail}]"), None);
                 if self.close_deferred.get() {
                     self.close_failures.push(text.clone());
                 }
@@ -866,6 +867,25 @@ impl MainViewModel {
         self.note_library_values(&mut result);
         result.features = true;
         result
+    }
+
+    /// Opens every stack that folds one of `paths` away.
+    pub(super) fn stacks_open_for(&mut self, paths: &[String]) -> ChangeSet {
+        let wanted: HashSet<String> = paths.iter().map(|path| ignore_case_key(path)).collect();
+        let folded: Vec<String> = self
+            .catalog
+            .stack_groups()
+            .iter()
+            .flat_map(|group| &group.others)
+            .map(|other| ignore_case_key(other))
+            .filter(|key| wanted.contains(key))
+            .collect();
+        if folded.is_empty() {
+            return ChangeSet::default();
+        }
+        self.features.stacks.open_for_now.extend(folded);
+        self.features.stacks.dirty = true;
+        self.sync_stacks()
     }
 
     /// Rust-only: the layer folds something of the list now.

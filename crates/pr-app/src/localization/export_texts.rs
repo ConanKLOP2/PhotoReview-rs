@@ -366,3 +366,19 @@ pub fn presets_not_saved(code: &str) -> String {
         "Không lưu được preset xuất",
     )
 }
+
+pub fn show_photo(code: &str) -> String {
+    pick(code, "Show photo in Explorer", "Hiện ảnh trong Explorer")
+}
+
+pub fn open_export_folder(code: &str) -> String {
+    pick(code, "Open export folder", "Mở thư mục xuất")
+}
+
+pub fn explorer_failed(code: &str) -> String {
+    pick(
+        code,
+        "Explorer could not show it: the file or folder is not there any more, or Explorer did not start",
+        "Explorer không mở được: tệp hoặc thư mục không còn nữa, hoặc Explorer không khởi động được",
+    )
+}

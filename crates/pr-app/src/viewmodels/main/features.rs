@@ -9,11 +9,13 @@ use pr_core::abstractions::UiAction;
 use super::app_backup::{AppBackupEvent, AppBackupState};
 use super::follow::{FollowEvent, FollowState};
 use super::import::{ImportEvent, ImportState};
+use super::kept_view::KeptViewState;
 use super::people::{PeopleEvent, PeopleState};
 use super::photo_book::{PhotoBookEvent, PhotoBookState};
 use super::places::{PlacesEvent, PlacesState};
 use super::print::{PrintEvent, PrintState};
 use super::proof::{ProofEvent, ProofState};
+use super::recent::RecentState;
 use super::second_screen::{SecondScreenEvent, SecondScreenState};
 use super::slideshow::{SlideshowEvent, SlideshowState};
 use super::stacks::{StacksEvent, StacksState};
@@ -47,6 +49,8 @@ pub(super) struct Features {
     pub(super) places: PlacesState,
     pub(super) people: PeopleState,
     pub(super) video: VideoState,
+    pub(super) recent: RecentState,
+    pub(super) kept_view: KeptViewState,
     close_waiters: CloseWaiters,
 }
 
@@ -198,6 +202,7 @@ impl MainViewModel {
         entries.extend(self.places_menu());
         entries.extend(self.people_menu());
         entries.extend(self.video_menu());
+        entries.extend(self.cull_menu());
         more_tools_menu(entries, &self.language())
     }
 
@@ -219,6 +224,7 @@ impl MainViewModel {
         result.merge(self.places_action(id));
         result.merge(self.people_action(id));
         result.merge(self.video_action(id));
+        result.merge(self.cull_action(id));
         result
     }
 
@@ -247,6 +253,7 @@ impl MainViewModel {
             || self.places_takes(key)
             || self.people_takes(key)
             || self.video_takes(key)
+            || self.pick_filter_takes(key)
     }
 
     /// A key of a feature: the first one that takes it gets it.
@@ -280,6 +287,8 @@ impl MainViewModel {
             self.people_key(key)
         } else if self.video_takes(key) {
             self.video_key(key)
+        } else if self.pick_filter_takes(key) {
+            self.toggle_pick_filter()
         } else {
             ChangeSet::default()
         }

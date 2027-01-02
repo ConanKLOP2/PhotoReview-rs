@@ -112,4 +112,22 @@ jobs:
               Write-Host '::endgroup::'
             }
           }
+          # Ignored unit tests under src/ of pr-platform-win that need no window or desktop (named kernel objects, shlwapi, registry read,
+          # Media Foundation). Named one by one: the other ignored lib tests need a desktop.
+          $unit = @(
+            'held_claim_names_itself_stops_listening_and_frees_the_name_on_dispose',
+            'create_mutex_handles_foreign_objects_errors_and_closes_on_drop',
+            'name_for_uses_bounded_sid_bound_local_event_name',
+            'begin_is_visible_to_second_registry_until_last_marker_drops',
+            'natural_order_and_case_tie_break_match_windows_shell',
+            'a_clip_opens_seeks_closes_and_can_be_deleted',
+            'snapshot_has_plausible_physical_memory_values',
+            'windows_build_is_read_from_the_os',
+            'bogus_hwnd_fails_closed',
+            'registry_system_theme_reads_without_failing')
+          Write-Host '::group::pr-platform-win lib'
+          cargo test -p pr-platform-win --locked --lib -- @unit --include-ignored --test-threads=1 | Tee-Object -Variable output
+          # A renamed test would otherwise drop out without a word.
+          if ($LASTEXITCODE -ne 0 -or -not ($output -match "test result: ok\. $($unit.Count) passed")) { $failed += 'pr-platform-win/lib' }
+          Write-Host '::endgroup::'
           if ($failed.Count -gt 0) { Write-Host "FAILED: $($failed -join ', ')"; exit 1 }

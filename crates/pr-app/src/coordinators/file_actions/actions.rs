@@ -28,6 +28,8 @@ use super::recycle::{
 use super::undo::UndoTail;
 use crate::coordinators::folder_load::state::WorkerLane;
 use crate::coordinators::rename::{FileRenameResult, FileRenameStatus};
+use crate::localization::cull_texts;
+use crate::menus::builder::display_key_name;
 
 /// What the core remembers between the executor call and its result (the C# locals that live across `await`).
 #[derive(Debug)]
@@ -408,6 +410,23 @@ impl FileActionController {
                 None,
             );
             cx.sink.note_journal_not_saved();
+        }
+        // A failed rename keeps its Prepared line, which Recovery reconciles: logged only.
+        let unsaved_failure = single
+            .as_ref()
+            .filter(|r| !r.succeeded)
+            .and_then(|r| r.journal_error.as_deref())
+            .or_else(|| {
+                grouped
+                    .as_ref()
+                    .filter(|r| !r.succeeded)
+                    .and_then(|r| r.journal_error.as_deref())
+            });
+        if let Some(journal_error) = unsaved_failure {
+            self.deps.log.error(
+                &format!("Rename of {source_name} failed and its journal entry could not be saved: {journal_error}"),
+                None,
+            );
         }
         // Rust-only (R4c): sidecars that did not take the new name, and a failed rename that left files half way.
         let sidecars = self.sidecar_notice(
@@ -1015,6 +1034,20 @@ impl FileActionController {
             // latched before the folder check and the success statuses, so nothing can drop or replace it.
             cx.sink.note_journal_not_saved();
         }
+        // A failed action keeps its Prepared line, which Recovery reconciles: logged only.
+        let unsaved_failure = match &result {
+            IoResult::Group(g) => g.journal_error.as_deref(),
+            IoResult::Single(s) => s.journal_error.as_deref(),
+        };
+        if let Some(journal_error) = unsaved_failure.filter(|_| !succeeded) {
+            self.deps.log.error(
+                &format!(
+                    "File action {operation:?} on {} failed and its journal entry could not be saved: {journal_error}",
+                    get_file_name(&flight.source)
+                ),
+                None,
+            );
+        }
         let (incomplete, left_error) = match &result {
             IoResult::Single(single) => (single.rollback_incomplete, single.error.as_deref()),
             IoResult::Group(group) => (group.rollback_incomplete, group.error.as_deref()),
@@ -1353,8 +1386,55 @@ impl FileActionController {
                 },
             ));
         }
+        // Rust-only: say what a plain Move or Delete did. Every other end has its own status.
+        if matches!(flight.after, AfterCore::Nothing)
+            && cx.catalog.count() > 0
+            && let Some(note) = self.done_note(flight, result, cx.sink.undo_key_reverts_files())
+        {
+            cx.sink.note_done(&note);
+        }
         cx.sink.notify_navigation_state_changed();
         SuccessEnd::Sync
+    }
+
+    /// Rust-only: "Moved x.jpg to Group-2 (Ctrl+Z to undo)" or its Recycle form; `None` for a Copy.
+    /// `undo_hint`: whether the Undo key would put the file back now; in an edit it takes back an edit step.
+    fn done_note(&self, flight: &InFlightAction, result: &IoResult, undo_hint: bool) -> Option<String> {
+        let localizer = self.deps.texts.localizer();
+        let code = localizer.code();
+        let name = get_file_name(&flight.source).to_string();
+        let undo = (self.deps.get_settings)().shortcuts.undo.trim().to_owned();
+        let undo = (undo_hint && !undo.is_empty()).then(|| format!("Ctrl+{}", display_key_name(&undo)));
+        let undo = undo.as_deref();
+        match flight.operation {
+            FileOperationType::Move => {
+                let destination = match result {
+                    IoResult::Group(g) => g.entry.as_ref().and_then(|e| e.destination.clone()),
+                    IoResult::Single(s) => s.destination_path.clone(),
+                }?;
+                let parent = get_directory_name(&destination).unwrap_or_default();
+                let folder = get_file_name(&parent).to_string();
+                Some(cull_texts::moved(code, &name, &folder, undo))
+            }
+            FileOperationType::Recycle => {
+                let permanent = match result {
+                    IoResult::Group(g) => g
+                        .members
+                        .iter()
+                        .filter(|m| m.completed && m.member.permanent)
+                        .map(|m| get_file_name(&m.member.source).to_string())
+                        .collect::<Vec<_>>(),
+                    IoResult::Single(s) if s.permanently_deleted => vec![name.clone()],
+                    IoResult::Single(_) => Vec::new(),
+                };
+                Some(if permanent.is_empty() {
+                    cull_texts::recycled(code, &name, undo)
+                } else {
+                    cull_texts::deleted_permanently(code, &permanent.join(", "))
+                })
+            }
+            FileOperationType::Copy => None,
+        }
     }
 
     /// The `catch` of the C# core: the executor threw (`bookkeeping == false`) or the bookkeeping after a success threw.

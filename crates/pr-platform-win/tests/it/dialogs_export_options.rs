@@ -203,7 +203,9 @@ fn every_text_fits_its_control() {
                     // The file name is cut with an ellipsis.
                     DialogControlClass::Static if item.id == dialog::SCOPE_ID => {}
                     DialogControlClass::Static => fits(&item.text, p.width, item.id),
-                    DialogControlClass::Button if item.id == dialog::METADATA_ID => {
+                    DialogControlClass::Button
+                        if [dialog::METADATA_ID, dialog::KEEP_LOCATION_ID].contains(&item.id) =>
+                    {
                         fits(&item.text, p.width - measure.dx(16), item.id);
                     }
                     DialogControlClass::Button => fits(&item.text, p.width - measure.dx(8), item.id),
@@ -339,6 +341,7 @@ fn the_tab_order_is_the_visual_order_and_labels_precede_their_controls() {
             dialog::FOLDER_BROWSE_ID,
             dialog::SHARPEN_ID,
             dialog::METADATA_ID,
+            dialog::KEEP_LOCATION_ID,
             dialog::EXPORT_ID,
             dialog::SAVE_SETTINGS_ID,
             dialog::CANCEL_ID,

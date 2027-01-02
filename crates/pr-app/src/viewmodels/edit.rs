@@ -573,6 +573,15 @@ impl EditParam {
         self.with(recipe, value)
     }
 
+    /// The smallest step in the direction of `delta`: exposure 0.02 EV, every other value one stored unit (the straighten
+    /// angle 0.01 degrees).
+    #[must_use]
+    pub fn fine_stepped(self, recipe: EditRecipe, delta: i32) -> EditRecipe {
+        let step = if self == Self::Exposure { 2 } else { 1 };
+        let value = self.value(&recipe).saturating_add(step * delta.signum());
+        self.with(recipe, value)
+    }
+
     /// `recipe` with this parameter at `value`, kept inside its range. A negative crop ratio (a ratio of no list entry)
     /// changes nothing.
     #[must_use]
@@ -629,6 +638,96 @@ impl EditParam {
             Self::CropSize => (1, CROP_SIZE_FULL),
             Self::CropX | Self::CropY => (-CROP_OFFSET_LIMIT, CROP_OFFSET_LIMIT),
             Self::Straighten => (-STRAIGHTEN_LIMIT, STRAIGHTEN_LIMIT),
+        }
+    }
+}
+
+/// How a typed value relates to the stored one: the number shown is `(stored - offset) / scale`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TypedScale {
+    /// 1, 10 or 100.
+    pub scale: i32,
+    pub offset: i32,
+}
+
+impl TypedScale {
+    const PLAIN: Self = Self { scale: 1, offset: 0 };
+    const TENTHS: Self = Self { scale: 10, offset: 0 };
+    const HUNDREDTHS: Self = Self { scale: 100, offset: 0 };
+
+    /// The stored value of the typed `text` (a comma or a dot before the decimals, a trailing `°`, `%` or `px`
+    /// allowed), inside `min..=max`; `None` when it is no number.
+    #[must_use]
+    pub fn parse(self, text: &str, (min, max): (i32, i32)) -> Option<i32> {
+        let text = text.trim();
+        let text = text.strip_suffix("px").unwrap_or(text);
+        let text = text.trim_end_matches(['°', '%']).trim().replace(',', ".");
+        let shown: f64 = text.parse().ok().filter(|value: &f64| value.is_finite())?;
+        let stored = (shown * f64::from(self.scale)).round() + f64::from(self.offset);
+        // Clamped into an `i32` range first, so the cast cannot cut anything.
+        Some(stored.clamp(f64::from(min), f64::from(max)) as i32)
+    }
+
+    /// The number shown for `stored`, without a unit.
+    #[must_use]
+    pub fn show(self, stored: i32) -> String {
+        let value = f64::from(stored.saturating_sub(self.offset)) / f64::from(self.scale);
+        let decimals = match self.scale {
+            100 => 2,
+            10 => 1,
+            _ => 0,
+        };
+        format!("{value:.decimals$}")
+    }
+}
+
+/// A slider whose value can be typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypedValue {
+    Param(EditParam),
+    Look(LookField),
+    Raw(RawField),
+}
+
+impl TypedValue {
+    /// `None` for the crop ratio, which is a list and not a number.
+    #[must_use]
+    pub fn scale(self) -> Option<TypedScale> {
+        Some(match self {
+            Self::Param(EditParam::CropRatio) => return None,
+            Self::Param(EditParam::Exposure | EditParam::Straighten) | Self::Raw(RawField::Exposure) => {
+                TypedScale::HUNDREDTHS
+            }
+            Self::Param(EditParam::CropSize) => TypedScale::TENTHS,
+            // Tenths of a pixel around 1.0 px.
+            Self::Param(EditParam::SharpenRadius) => TypedScale { scale: 10, offset: -10 },
+            // Shown as 0..=100.
+            Self::Param(EditParam::CornerMidpoint) => TypedScale {
+                scale: 1,
+                offset: -LENS_MIDPOINT_LIMIT,
+            },
+            Self::Look(LookField::PerspVertical | LookField::PerspHorizontal) => TypedScale::HUNDREDTHS,
+            // 100 % is the picture at its own size.
+            Self::Look(LookField::PerspScale) => TypedScale { scale: 1, offset: -100 },
+            Self::Param(_) | Self::Look(_) | Self::Raw(_) => TypedScale::PLAIN,
+        })
+    }
+
+    #[must_use]
+    pub fn range(self) -> (i32, i32) {
+        match self {
+            Self::Param(param) => param.range(),
+            Self::Look(field) => field.range(),
+            Self::Raw(field) => field.range(),
+        }
+    }
+
+    #[must_use]
+    pub fn value(self, recipe: &EditRecipe) -> i32 {
+        match self {
+            Self::Param(param) => param.value(recipe),
+            Self::Look(field) => field.value(recipe),
+            Self::Raw(field) => field.value(&recipe.raw),
         }
     }
 }
@@ -991,6 +1090,16 @@ impl LookField {
         self.set_to(recipe, value)
     }
 
+    /// One stored unit in the direction of `delta` (a perspective angle: 0.01 degrees). A disabled slider stays.
+    #[must_use]
+    pub fn fine_stepped(self, recipe: EditRecipe, delta: i32) -> EditRecipe {
+        if !self.enabled(&recipe) {
+            return recipe;
+        }
+        let value = self.value(&recipe).saturating_add(delta.signum());
+        self.set_to(recipe, value)
+    }
+
     /// `recipe` with this slider at `value`, inside its range. Grain without an amount keeps no size or roughness.
     #[must_use]
     pub fn set_to(self, mut recipe: EditRecipe, value: i32) -> EditRecipe {
@@ -1130,6 +1239,55 @@ impl SaveQueue {
         for save in self.pending.iter_mut().chain(self.running.iter_mut()) {
             if let Some(renamed) = renames.get(&save.photo) {
                 save.photo.clone_from(renamed);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod typed_tests {
+    use super::*;
+
+    fn parse(value: TypedValue, text: &str) -> Option<i32> {
+        value.scale().expect("a number").parse(text, value.range())
+    }
+
+    #[test]
+    fn a_typed_value_is_read_in_the_units_of_the_row() {
+        let param = TypedValue::Param;
+        assert_eq!(parse(param(EditParam::Temperature), " +13 "), Some(13));
+        assert_eq!(parse(param(EditParam::Exposure), "-0,35"), Some(-35));
+        assert_eq!(parse(param(EditParam::Straighten), "1.2°"), Some(120));
+        assert_eq!(parse(param(EditParam::SharpenRadius), "1.5 px"), Some(5));
+        assert_eq!(parse(param(EditParam::CropSize), "90%"), Some(900));
+        assert_eq!(parse(param(EditParam::CornerMidpoint), "50"), Some(0));
+        assert_eq!(parse(TypedValue::Look(LookField::PerspScale), "120%"), Some(20));
+        assert_eq!(parse(TypedValue::Raw(RawField::Exposure), "0.5"), Some(50));
+    }
+
+    #[test]
+    fn a_typed_value_is_clamped_and_garbage_is_refused() {
+        let exposure = TypedValue::Param(EditParam::Exposure);
+        assert_eq!(parse(exposure, "1e30"), Some(EXPOSURE_LIMIT));
+        assert_eq!(parse(exposure, "-1e30"), Some(-EXPOSURE_LIMIT));
+        for text in ["", "abc", "nan", "inf", "1.2.3"] {
+            assert_eq!(parse(exposure, text), None, "{text}");
+        }
+        assert_eq!(TypedValue::Param(EditParam::CropRatio).scale(), None);
+    }
+
+    #[test]
+    fn the_shown_number_reads_back_as_the_stored_value() {
+        for value in [
+            TypedValue::Param(EditParam::Exposure),
+            TypedValue::Param(EditParam::SharpenRadius),
+            TypedValue::Param(EditParam::CornerMidpoint),
+            TypedValue::Look(LookField::PerspScale),
+        ] {
+            let scale = value.scale().expect("a number");
+            let (min, max) = value.range();
+            for stored in [min, 0.clamp(min, max), max] {
+                assert_eq!(parse(value, &scale.show(stored)), Some(stored), "{value:?}");
             }
         }
     }

@@ -672,6 +672,15 @@ pub trait RatingStore: Send + Sync {
         let _ = enabled;
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
+    /// Rust-only: whether a rating key shows the next photo.
+    fn load_auto_advance(&self) -> bool {
+        false
+    }
+    /// [`save_enabled`](Self::save_enabled) for that switch.
+    fn save_auto_advance(&self, enabled: bool) -> io::Result<()> {
+        let _ = enabled;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
     /// Rust-only: the metadata template.
     fn load_template(&self) -> MetadataTemplate {
         MetadataTemplate::default()
@@ -941,6 +950,14 @@ impl RatingStore for SettingsMetadataWriter {
             *choice = OwnChoice::None;
         }
         saved
+    }
+
+    fn load_auto_advance(&self) -> bool {
+        self.load().settings.auto_advance
+    }
+
+    fn save_auto_advance(&self, enabled: bool) -> io::Result<()> {
+        self.save_switch(|settings| settings.auto_advance = enabled)
     }
 
     fn load_template(&self) -> MetadataTemplate {
@@ -2357,6 +2374,11 @@ impl MetadataCoordinator {
             failure,
             undo,
         })
+    }
+
+    /// The sidecar of `photo` was read: an empty [`Self::value`] then means that it holds nothing.
+    pub fn is_read(&self, photo: &str) -> bool {
+        self.saved.get(&metadata_key(photo)).is_some_and(|known| known.read)
     }
 
     /// The values to show for `photo`: the saved ones, under what the keys asked for since.

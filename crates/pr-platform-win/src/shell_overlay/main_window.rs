@@ -14,6 +14,7 @@ use pr_app::input::primitives::PointD;
 use pr_app::overlay::model::OverlayModel;
 use pr_app::overlay::tools_menu::OverlayCommands;
 use pr_app::services::render::{DrawContext, TextRenderer};
+use pr_app::viewmodels::main::ToolbarTips;
 use pr_app::viewmodels::main::state::{ChangeSet, MainProperty};
 use pr_core::abstractions::{Log, UiPriority};
 use pr_core::settings::app_settings::AppSettings;
@@ -126,6 +127,16 @@ pub trait OverlayViewModel {
     }
     /// Rust-only: `MainViewModel::toggle_basic_mode`.
     fn toggle_basic(&self) {}
+    /// Rust-only: `MainViewModel::assistant_off_switch`.
+    fn assistant_off_switch(&self) -> Option<String> {
+        None
+    }
+    /// Rust-only: `MainViewModel::turn_assistant_off`.
+    fn turn_assistant_off(&self) {}
+    /// Rust-only: `MainViewModel::toolbar_tips`; `None` leaves the catalog texts.
+    fn toolbar_tips(&self) -> Option<ToolbarTips> {
+        None
+    }
 }
 
 /// A thread-safe "something is pending for the overlay" signal. `wake` may be called from any thread and must be cheap and
@@ -243,6 +254,14 @@ impl OverlayCommands for ViewModelOverlayCommands {
 
     fn toggle_basic(&mut self) {
         self.view_model.toggle_basic();
+    }
+
+    fn assistant_off_switch(&mut self) -> Option<String> {
+        self.view_model.assistant_off_switch()
+    }
+
+    fn turn_assistant_off(&mut self) {
+        self.view_model.turn_assistant_off();
     }
 }
 
@@ -418,6 +437,9 @@ impl MainWindowOverlay {
                 animator_ticks_per_second: None,
             });
             overlay.update(view_model.overlay_model());
+            if let Some(tips) = view_model.toolbar_tips() {
+                overlay.set_key_tips(&tips.open_folder, &tips.fit);
+            }
 
             // The handler goes to the FRONT of the chain; it relays to the same deferred tooltips as the overlay.
             let handler = Rc::new(OverlayMessageHandler::new(
@@ -593,6 +615,7 @@ impl MainWindowOverlay {
             .take();
         if let Some(settings) = settings {
             self.view_model.set_settings(settings);
+            self.refresh_toolbar_tips();
             self.overlay.settings_changed();
             self.mark_model_dirty();
         }
@@ -612,7 +635,15 @@ impl MainWindowOverlay {
         }
         self.view_model.refresh_localized_text();
         self.overlay.apply_localization(&Localizer::current());
+        self.refresh_toolbar_tips();
         self.overlay.update(self.view_model.overlay_model());
+    }
+
+    /// Rust-only: the toolbar hover texts name the keys bound now.
+    fn refresh_toolbar_tips(&self) {
+        if let Some(tips) = self.view_model.toolbar_tips() {
+            self.overlay.set_key_tips(&tips.open_folder, &tips.fit);
+        }
     }
 
     /// C# `ClientOriginOnScreenDip()`: [`client_origin_dip`] of `os.client_origin_on_screen(window.hwnd())` and `window.dpi_scale()`, plus the

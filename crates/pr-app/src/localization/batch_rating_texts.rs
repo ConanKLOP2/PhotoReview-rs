@@ -52,13 +52,13 @@ fn text_question(code: &str, edit: &TextEdit, photos: usize) -> String {
     if set.is_empty() {
         return pick(
             code,
-            || format!("Remove {removed} from {photos} photos?"),
+            || format!("Remove {removed} from {}?", photos_en(photos)),
             || format!("Bỏ {removed} khỏi {photos} ảnh?"),
         );
     }
     let mut text = pick(
         code,
-        || format!("Set {set} on {photos} photos? Existing values are replaced."),
+        || format!("Set {set} on {}? Existing values are replaced.", photos_en(photos)),
         || format!("Đặt {set} cho {photos} ảnh? Giá trị đang có sẽ bị thay."),
     );
     if !removed.is_empty() {
@@ -88,9 +88,9 @@ fn keyword_question(code: &str, edit: &KeywordEdit, photos: usize) -> String {
         code,
         || {
             if adds {
-                format!("Add {named} to {photos} photos?")
+                format!("Add {named} to {}?", photos_en(photos))
             } else {
-                format!("Remove {named} from {photos} photos?")
+                format!("Remove {named} from {}?", photos_en(photos))
             }
         },
         || {
@@ -152,7 +152,7 @@ pub fn confirm(code: &str, change: &XmpChange, photos: usize, rewrites: usize, l
             let value = value(code, change);
             pick(
                 code,
-                || format!("Set {value} on {photos} photos?"),
+                || format!("Set {value} on {}?", photos_en(photos)),
                 || format!("Đặt {value} cho {photos} ảnh?"),
             )
         }
@@ -231,7 +231,7 @@ pub fn confirm_suggested_keywords(
     text
 }
 
-fn photos_en(photos: usize) -> String {
+pub(crate) fn photos_en(photos: usize) -> String {
     match photos {
         1 => "1 photo".to_owned(),
         more => format!("{more} photos"),
@@ -314,7 +314,7 @@ pub fn switched_off(code: &str) -> String {
 pub fn confirm_undo(code: &str, photos: usize, rewrites: usize) -> String {
     let mut text = pick(
         code,
-        || format!("Take back the last change on {photos} photos?"),
+        || format!("Take back the last change on {}?", photos_en(photos)),
         || format!("Hoàn tác thay đổi vừa rồi trên {photos} ảnh?"),
     );
     text.push_str(&rewrite_line(code, rewrites));
@@ -332,7 +332,7 @@ pub fn list_changed(code: &str) -> String {
 pub fn writing(code: &str, photos: usize) -> String {
     pick(
         code,
-        || format!("Saving {photos} photos… (Esc stops)"),
+        || format!("Saving {}… (Esc stops)", photos_en(photos)),
         || format!("Đang ghi {photos} ảnh… (Esc để dừng)"),
     )
 }

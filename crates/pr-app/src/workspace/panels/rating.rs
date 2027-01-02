@@ -6,6 +6,7 @@ use pr_core::library::collections::QUICK_COLLECTION;
 use pr_core::metadata::{Flag, Label, Rating, XmpChange, XmpMetadata};
 
 use crate::input::primitives::RectD;
+use crate::localization::cull_texts;
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::workspace_texts::WorkspaceText;
 use crate::menus::collections::CollectionAction;
@@ -24,6 +25,7 @@ pub(crate) const REJECTED: u32 = 21;
 /// Plus the place in [`LABELS`].
 const LABEL: u32 = 30;
 const QUICK: u32 = 40;
+const AUTO: u32 = 41;
 
 /// Side of a star and of a colour button, DIP.
 const STAR_SIDE: f64 = 22.0;
@@ -63,6 +65,8 @@ pub struct Snapshot {
     pub ratings: Ratings,
     /// The photo and whether it is in the Quick Collection; `None` without a collection store or a photo.
     pub quick: Option<(Target, bool)>,
+    /// A rating key shows the next photo.
+    pub auto_advance: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +74,7 @@ pub enum Action {
     TurnOn,
     Set { target: Target, change: XmpChange },
     Quick(Target),
+    AutoAdvance,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -93,6 +98,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         quick: vm
             .quick_collection_mark()
             .map(|(photo, member)| (Target { photo, folder_epoch }, member)),
+        auto_advance: vm.auto_advance(),
     }
 }
 
@@ -186,6 +192,14 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         };
         out.push(QUICK, row, kind, true);
     }
+    if matches!(snapshot.ratings, Ratings::On { .. }) {
+        let row = out.row(ROW);
+        let kind = ItemKind::Check {
+            text: cull_texts::auto_advance(out.language()),
+            checked: snapshot.auto_advance,
+        };
+        out.push(AUTO, row, kind, true);
+    }
 }
 
 pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
@@ -193,6 +207,7 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         return None;
     };
     match (id.index, &snapshot.ratings) {
+        (AUTO, Ratings::On { .. }) => Some(Action::AutoAdvance),
         (QUICK, _) => snapshot.quick.as_ref().map(|(target, _)| Action::Quick(target.clone())),
         (TURN_ON, Ratings::Off) => Some(Action::TurnOn),
         (index, Ratings::On { values, target }) => change_for(index, values).map(|change| Action::Set {
@@ -212,6 +227,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
             vm.apply_metadata_from_menu(&target.photo, change.clone())
         }
         Action::Set { .. } => ChangeSet::default(),
+        Action::AutoAdvance => vm.toggle_auto_advance(),
         Action::Quick(target) => vm.apply_collection_action(
             &target.photo,
             target.folder_epoch,

@@ -1,6 +1,7 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6): the texts of the export options dialog, in English and
 //! Vietnamese.
 
+use super::batch_rating_texts::photos_en;
 use super::fixed as pick;
 use pr_core::edit::export_settings::{MAX_PRESETS, MAX_WATERMARK_TEXT, Sharpening, WatermarkAnchor};
 
@@ -16,7 +17,7 @@ pub fn scope_one(code: &str, name: &str) -> String {
 }
 
 pub fn scope_many(code: &str, photos: usize) -> String {
-    pick(code, &format!("{photos} photos"), &format!("{photos} ảnh"))
+    pick(code, &photos_en(photos), &format!("{photos} ảnh"))
 }
 
 pub fn scope_versions(code: &str, name: &str) -> String {
@@ -209,6 +210,11 @@ pub fn sharpening(code: &str, choice: Sharpening) -> String {
 /// The box that keeps rating, label and keywords in the file.
 pub fn keywords_rating(code: &str) -> String {
     pick(code, "Keep rating, label, keywords", "Giữ sao, nhãn, từ khóa")
+}
+
+/// The box that keeps the position of the photo in the file.
+pub fn keep_location(code: &str) -> String {
+    pick(code, "Keep location (GPS)", "Giữ vị trí (GPS)")
 }
 
 /// The button that exports.

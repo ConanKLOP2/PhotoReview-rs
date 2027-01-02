@@ -12,6 +12,8 @@ use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::is_vietnamese;
+use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::builder::{display_key_name, separator};
 use crate::menus::library::{MAX_VALUES, shorten};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
@@ -42,6 +44,12 @@ pub struct CollectionMenuState {
     pub can_show: bool,
     /// The Quick Collection first, always.
     pub items: Vec<CollectionItem>,
+    /// "Open all (every folder)" can be offered.
+    pub open_all: bool,
+    /// The Classic layout is on: opening a list switches to the workspace layout, which the entry says.
+    pub classic: bool,
+    /// A collection is shown across folders: it can be read again and left.
+    pub list_shown: bool,
 }
 
 /// Rust-only (W9): the collections for the panel of the workspace.
@@ -62,11 +70,11 @@ pub enum CollectionAction {
     Toggle(String),
     /// `None`: all photos again.
     Show(Option<String>),
-    /// Workspace panel only: every photo of the collection, from all folders.
+    /// Every photo of the collection, from all folders.
     OpenAll(String),
-    /// Workspace panel only: read the shown list again.
+    /// Read the shown list again.
     RunAgain,
-    /// Workspace panel only: from the shown list back to the folder.
+    /// From the shown list back to the folder.
     LeaveList,
     New,
     Rename(String),
@@ -154,6 +162,35 @@ fn list(
     Some(submenu)
 }
 
+/// The submenu "Open all (every folder)", one command per collection.
+fn add_open_all(menu: &mut CollectionMenu, children: &mut Vec<MenuItemModel>, state: &CollectionMenuState) {
+    let language = state.language.as_str();
+    let submenu = list(menu, state, ("OpenAll", FeatureText::ShowOnly), |collection| {
+        let text = display_name(&collection.name, language);
+        Some((text, false, CollectionAction::OpenAll(collection.name.clone())))
+    });
+    let Some(mut submenu) = submenu else {
+        return;
+    };
+    let mut title = workspace_texts::text_for(language, WorkspaceText::OpenAll);
+    if state.classic {
+        title.push_str(if is_vietnamese(language) {
+            " - bố cục không gian làm việc"
+        } else {
+            " - in the workspace layout"
+        });
+    }
+    submenu.automation_name = Some(title.clone());
+    submenu.text = title;
+    // Commands, not ticks.
+    for child in &mut submenu.children {
+        if child.is_enabled {
+            child.kind = MenuItemKind::Command;
+        }
+    }
+    children.push(submenu);
+}
+
 /// A separator and the submenu. The key is shown only where it toggles now (a key the user bound keeps its meaning,
 /// and edit mode ignores it).
 pub fn entries(state: &CollectionMenuState, settings: &AppSettings, route: RouteState) -> CollectionMenu {
@@ -170,9 +207,12 @@ pub fn entries(state: &CollectionMenuState, settings: &AppSettings, route: Route
     let mut menu = CollectionMenu::default();
     let mut children = Vec::new();
 
+    // A shown list with nothing left to show has no photo to add.
     let add = list(&mut menu, state, ("Add", FeatureText::AddOrRemove), |collection| {
-        let action = CollectionAction::Toggle(collection.name.clone());
-        Some((display_name(&collection.name, language), collection.member, action))
+        (!state.photo.is_empty()).then(|| {
+            let action = CollectionAction::Toggle(collection.name.clone());
+            (display_name(&collection.name, language), collection.member, action)
+        })
     });
     if let Some(mut add) = add {
         // The Quick Collection is the first one.
@@ -191,6 +231,22 @@ pub fn entries(state: &CollectionMenuState, settings: &AppSettings, route: Route
             let target = (!collection.shown).then(|| collection.name.clone());
             Some((text, collection.shown, CollectionAction::Show(target)))
         }));
+    }
+
+    if state.open_all {
+        add_open_all(&mut menu, &mut children, state);
+    }
+    if state.list_shown {
+        let entries = [
+            ("RunAgain", WorkspaceText::RunAgain, CollectionAction::RunAgain),
+            ("LeaveList", WorkspaceText::BackToFolder, CollectionAction::LeaveList),
+        ];
+        for (name, text, action) in entries {
+            let id = format!("{SUBMENU_ID}.{name}");
+            menu.actions.push((id.clone(), action));
+            let text = workspace_texts::text_for(language, text);
+            children.push(item(id, MenuItemKind::Command, text));
+        }
     }
 
     children.push(separator(format!("Separator.{SUBMENU_ID}.New")));

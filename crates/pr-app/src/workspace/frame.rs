@@ -87,6 +87,11 @@ const fn widget(index: u32) -> WidgetId {
     WidgetId { owner: OWNER, index }
 }
 
+/// Rust-only: every item of the frame that has an [`action`].
+pub fn ids() -> impl Iterator<Item = WidgetId> {
+    (SWITCH..=PANEL_RIGHT).map(widget)
+}
+
 /// The action of an item of the frame.
 pub fn action(id: WidgetId) -> Option<FrameAction> {
     if id.owner != OWNER {

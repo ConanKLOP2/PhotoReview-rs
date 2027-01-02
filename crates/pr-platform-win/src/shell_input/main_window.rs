@@ -314,6 +314,14 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.rating_enabled()).unwrap_or(false)
     }
 
+    fn rating_hint(&self) -> bool {
+        self.query(|vm| vm.rating_off_hint_wanted()).unwrap_or(false)
+    }
+
+    fn app_keys(&self) -> bool {
+        true
+    }
+
     fn collections_enabled(&self) -> bool {
         self.query(|vm| vm.collections_enabled()).unwrap_or(false)
     }
@@ -578,6 +586,8 @@ impl ShellInputHost for MainWindowInputHost {
             | ReviewCommandType::CurveDelete => self.call(|vm| vm.apply_workspace_command(command)),
             // Rust-only.
             ReviewCommandType::Feature => self.call(|vm| vm.apply_feature_command(command)),
+            // Rust-only: F1 and Ctrl+comma.
+            ReviewCommandType::AppKey => self.call(|vm| vm.apply_app_key(command)),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ZoomToggleActual
             | ReviewCommandType::ToggleFit

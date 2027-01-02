@@ -21,6 +21,9 @@ pub const SUBMENU_ID: &str = "Export";
 pub const RUN_ID: &str = "Export.Run";
 /// Id of the entry that opens the options dialog for the photo the menu was opened on.
 pub const OPTIONS_ID: &str = "Export.Options";
+/// Id of the entry that selects the photo the menu was opened on in Explorer.
+pub const SHOW_ID: &str = "Export.ShowInExplorer";
+const OPEN_FOLDER_ID: &str = "Export.OpenFolder";
 const WATERMARK_ID: &str = "Export.Watermark";
 const CANCEL_ID: &str = "Export.Cancel";
 const FORMAT_PREFIX: &str = "Export.Format.";
@@ -39,6 +42,10 @@ pub struct ExportMenuState {
     pub watermark_set_up: bool,
     /// An export is running: it can be cancelled, not started.
     pub running: bool,
+    /// Explorer can be started: the two entries that open it are offered.
+    pub explorer: bool,
+    /// Something was exported: its folder can be opened.
+    pub export_folder: bool,
 }
 
 /// What an entry of the submenu does.
@@ -50,6 +57,10 @@ pub enum ExportMenuAction {
     /// Switches the set up watermark on or off.
     Watermark,
     Cancel,
+    /// Selects the photo in Explorer.
+    ShowPhoto,
+    /// Opens the folder of the last export.
+    OpenFolder,
     Format(ExportFormat),
     Quality(i32),
     LongestSide(Option<i32>),
@@ -182,6 +193,21 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         quality,
         long_side,
     ];
+    if state.explorer {
+        let show = item(
+            SHOW_ID.to_owned(),
+            MenuItemKind::Command,
+            export_texts::show_photo(&state.language),
+        );
+        let mut open = item(
+            OPEN_FOLDER_ID.to_owned(),
+            MenuItemKind::Command,
+            export_texts::open_export_folder(&state.language),
+        );
+        open.is_enabled = state.export_folder;
+        menu.children
+            .extend([separator("Separator.Export.Explorer".to_owned()), show, open]);
+    }
     if !state.presets.is_empty() {
         let mut presets = item(
             "Export.PresetMenu".to_owned(),
@@ -226,6 +252,12 @@ pub fn action(id: &str) -> Option<ExportMenuAction> {
     }
     if id == CANCEL_ID {
         return Some(ExportMenuAction::Cancel);
+    }
+    if id == SHOW_ID {
+        return Some(ExportMenuAction::ShowPhoto);
+    }
+    if id == OPEN_FOLDER_ID {
+        return Some(ExportMenuAction::OpenFolder);
     }
     if let Some(key) = id.strip_prefix(FORMAT_PREFIX) {
         return ExportFormat::parse(key).map(ExportMenuAction::Format);

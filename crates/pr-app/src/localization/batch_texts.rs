@@ -26,17 +26,17 @@ fn sidecar_line(code: &str, photos: usize, copy: bool) -> String {
         },
         || {
             let done = if copy { "sao chép" } else { "chuyển" };
-            format!("\nCác tệp đi kèm (sidecar) cũng được {done} theo.")
+            format!("\nCác tệp đi kèm cũng được {done} theo.")
         },
     )
 }
 
 pub fn delete_title(code: &str) -> String {
-    pick(code, || "Delete photos".to_owned(), || "Xoá ảnh".to_owned())
+    pick(code, || "Delete photos".to_owned(), || "Xóa ảnh".to_owned())
 }
 
 pub fn undo_title(code: &str) -> String {
-    pick(code, || "Undo delete".to_owned(), || "Hoàn tác xoá".to_owned())
+    pick(code, || "Undo delete".to_owned(), || "Hoàn tác xóa".to_owned())
 }
 
 pub fn preparing(code: &str) -> String {
@@ -115,7 +115,7 @@ pub fn nothing_to_delete(code: &str, missing: usize, no_bin: usize) -> String {
     let head = pick(
         code,
         || "None of the selected photos can be deleted.".to_owned(),
-        || "Không xoá được ảnh nào trong số đã chọn.".to_owned(),
+        || "Không xóa được ảnh nào trong số đã chọn.".to_owned(),
     );
     head + &left_out(code, missing, no_bin)
 }
@@ -128,7 +128,7 @@ pub fn bin_too_small(code: &str, file: &str) -> String {
                 "The Recycle Bin of the drive of \"{file}\" cannot hold all the selected files. Nothing was deleted."
             )
         },
-        || format!("Thùng rác của ổ đĩa chứa \"{file}\" không đủ chỗ cho mọi tệp đã chọn. Chưa xoá gì."),
+        || format!("Thùng rác của ổ đĩa chứa \"{file}\" không đủ chỗ cho mọi tệp đã chọn. Chưa xóa gì."),
     )
 }
 
@@ -136,7 +136,7 @@ pub fn list_changed(code: &str) -> String {
     pick(
         code,
         || "The photo list changed. Nothing was deleted.".to_owned(),
-        || "Danh sách ảnh đã thay đổi. Chưa xoá gì.".to_owned(),
+        || "Danh sách ảnh đã thay đổi. Chưa xóa gì.".to_owned(),
     )
 }
 
@@ -144,7 +144,7 @@ pub fn deleting(code: &str, at: usize, of: usize) -> String {
     pick(
         code,
         || format!("Deleting {at}/{of}… (Esc stops)"),
-        || format!("Đang xoá {at}/{of}… (Esc để dừng)"),
+        || format!("Đang xóa {at}/{of}… (Esc để dừng)"),
     )
 }
 
@@ -160,7 +160,7 @@ pub fn delete_summary(code: &str, done: usize, failed: usize, not_run: usize) ->
     pick(
         code,
         || format!("Deleted {done}, failed {failed}, not run {not_run}."),
-        || format!("Đã xoá {done}, lỗi {failed}, chưa chạy {not_run}."),
+        || format!("Đã xóa {done}, lỗi {failed}, chưa chạy {not_run}."),
     )
 }
 
@@ -168,7 +168,7 @@ pub fn confirm_undo(code: &str, photos: usize) -> String {
     pick(
         code,
         || format!("Bring back {} from the Recycle Bin?", counted(photos, "deleted photo")),
-        || format!("Lấy lại {photos} ảnh đã xoá từ Thùng rác?"),
+        || format!("Lấy lại {photos} ảnh đã xóa từ Thùng rác?"),
     )
 }
 
@@ -194,7 +194,7 @@ pub fn sidecar_notes(code: &str) -> String {
     pick(
         code,
         || "There are notes about sidecar files.".to_owned(),
-        || "Có ghi chú về các tệp đi kèm (sidecar).".to_owned(),
+        || "Có ghi chú về các tệp đi kèm.".to_owned(),
     )
 }
 
@@ -203,7 +203,7 @@ pub fn changed_since(code: &str, file: &str) -> String {
     pick(
         code,
         || format!("{file}: changed since the question, not deleted"),
-        || format!("{file}: đã thay đổi sau khi hỏi, không xoá"),
+        || format!("{file}: đã thay đổi sau khi hỏi, không xóa"),
     )
 }
 

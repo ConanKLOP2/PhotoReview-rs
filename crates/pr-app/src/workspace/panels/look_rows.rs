@@ -5,7 +5,7 @@ use pr_core::edit::recipe::EditRecipe;
 
 use crate::input::primitives::RectD;
 use crate::localization::look_texts::{self, LookText};
-use crate::viewmodels::edit::LookField;
+use crate::viewmodels::edit::{LookField, TypedValue};
 use crate::viewmodels::main::{ChangeSet, MainViewModel};
 use crate::workspace::builder::{GROUP_RIGHT, PanelBuilder, PanelUi};
 use crate::workspace::interact::Outcome;
@@ -45,6 +45,8 @@ pub enum Command {
     DragEnd(Option<(LookField, i32)>),
     /// A double click on a slider.
     Clear(LookField),
+    /// A double click on the value text: asks for the value.
+    Type(LookField),
 }
 
 /// The rows of `fields` with the values of `recipe`.
@@ -99,6 +101,9 @@ pub(super) fn push(out: &mut PanelBuilder<'_>, target: &Target, row: &LookRow) {
         },
         true,
     );
+    if row.enabled {
+        out.entry(target.index(LABEL_CODE + at));
+    }
     let (min, max) = row.field.range();
     out.push(
         target.index(SLIDER_CODE + at),
@@ -126,7 +131,11 @@ fn reveal_key(field: LookField) -> String {
 
 /// What `outcome` on the item with `code` (`item`: its rectangle) means; `None` when it is no slider of these rows.
 pub(super) fn command(code: u32, outcome: Outcome, item: Option<RectD>) -> Option<Command> {
-    let field = field_of(code)?;
+    let Some(field) = field_of(code) else {
+        let at = usize::try_from(code.checked_sub(LABEL_CODE)?).ok()?;
+        let field = *LookField::ALL.get(at)?;
+        return matches!(outcome, Outcome::DoubleClick(_)).then_some(Command::Type(field));
+    };
     Some(match outcome {
         Outcome::Click { at, .. } => Command::Set(field, edit_rows::value_at(item?, at, field.range())?),
         Outcome::Drag { at, .. } => Command::Drag(field, edit_rows::value_at(item?, at, field.range())?),
@@ -156,6 +165,7 @@ pub(super) fn apply(vm: &mut MainViewModel, target: &Target, command: Command) -
             changes
         }
         Command::Clear(field) => vm.look_clear(photo, epoch, field),
+        Command::Type(field) => vm.edit_type(photo, epoch, TypedValue::Look(field)),
     }
 }
 

@@ -286,11 +286,12 @@ fn on_video(kind: ReviewCommandType) -> OnVideo {
         | C::SelectAll
         | C::AddKeywords
         | C::ApplyMetadataTemplate
-        | C::Feature => OnVideo::Runs,
+        | C::Feature
+        | C::AppKey => OnVideo::Runs,
     }
 }
 
-const KINDS: [ReviewCommandType; 72] = {
+const KINDS: [ReviewCommandType; 73] = {
     use ReviewCommandType as C;
     [
         C::Fullscreen,
@@ -365,6 +366,7 @@ const KINDS: [ReviewCommandType; 72] = {
         C::AutoTone,
         C::ToggleSpot,
         C::Feature,
+        C::AppKey,
     ]
 };
 

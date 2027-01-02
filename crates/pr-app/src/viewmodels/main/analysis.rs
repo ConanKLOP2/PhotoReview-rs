@@ -1481,7 +1481,7 @@ impl MainViewModel {
             let code = self.language();
             let text = match question {
                 EachQuestion::Keywords => analysis_texts::no_new_keywords(&code),
-                EachQuestion::Ratings => analysis_texts::no_stars(&code),
+                EachQuestion::Ratings | EachQuestion::Flags => analysis_texts::no_stars(&code),
                 EachQuestion::Texts => analysis_texts::no_new_texts(&code),
             };
             return self.analysis_tell(text);
@@ -1493,7 +1493,7 @@ impl MainViewModel {
                     EachQuestion::Keywords => true,
                     EachQuestion::Ratings => false,
                     // The results keep no mark for texts.
-                    EachQuestion::Texts => return result,
+                    EachQuestion::Texts | EachQuestion::Flags => return result,
                 };
                 // The batch took the ticket before the next one.
                 let stamp = self.next_ticket.saturating_sub(1);

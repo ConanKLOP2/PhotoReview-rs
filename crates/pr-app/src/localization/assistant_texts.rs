@@ -98,7 +98,7 @@ pub fn text(code: &str, text: AssistantText) -> String {
         ),
         AssistantText::WritesQuestion => (
             "Let the connected app change ratings, flags, labels, keywords and collections in these folders?\n\nPhotos are never changed, moved or deleted. Changes go to .xmp files beside RAW photos. You can undo them in PhotoReview (workspace layout, panel Assistant access); Ctrl+Z does not.",
-            "Cho ứng dụng được kết nối đổi sao, cờ, nhãn, từ khoá và bộ sưu tập trong các thư mục này?\n\nẢnh không bao giờ bị sửa, chuyển hay xoá. Thay đổi được ghi vào tệp .xmp cạnh ảnh RAW. Bạn hoàn tác được trong PhotoReview (bố cục workspace, bảng Trợ lý truy cập); Ctrl+Z thì không.",
+            "Cho ứng dụng được kết nối đổi sao, cờ, nhãn, từ khoá và bộ sưu tập trong các thư mục này?\n\nẢnh không bao giờ bị sửa, chuyển hay xóa. Thay đổi được ghi vào tệp .xmp cạnh ảnh RAW. Bạn hoàn tác được trong PhotoReview (bố cục workspace, bảng Trợ lý truy cập); Ctrl+Z thì không.",
         ),
         AssistantText::TextsQuestion => (
             "Let the connected app read the titles and captions of photos in these folders? They can hold names and places and may be sent to its provider. With changes allowed it can also write them.",
@@ -120,10 +120,10 @@ pub fn text(code: &str, text: AssistantText) -> String {
             "Không rõ kết quả: hãy kiểm tra các ảnh này.",
         ),
         AssistantText::EntryUnreadable => ("One entry cannot be read.", "Một mục không đọc được."),
-        AssistantText::ClearList => ("Clear list…", "Xoá danh sách…"),
+        AssistantText::ClearList => ("Clear list…", "Xóa danh sách…"),
         AssistantText::ClearQuestion => (
             "Remove the ended entries from this list? Photos and collections stay as they are, and the removed changes can no longer be undone. Entries that protect the Undo of an unfinished one stay.",
-            "Xoá các mục đã kết thúc khỏi danh sách? Ảnh và bộ sưu tập giữ nguyên, và các thay đổi bị xoá không hoàn tác được nữa. Mục cần giữ để hoàn tác đúng một mục chưa kết thúc vẫn còn.",
+            "Xóa các mục đã kết thúc khỏi danh sách? Ảnh và bộ sưu tập giữ nguyên, và các thay đổi bị xóa không hoàn tác được nữa. Mục cần giữ để hoàn tác đúng một mục chưa kết thúc vẫn còn.",
         ),
         AssistantText::UndoTitle => ("Undo the assistant's change", "Hoàn tác thay đổi của trợ lý"),
         AssistantText::UndoFirst => ("Undo the newer change first.", "Hãy hoàn tác thay đổi mới hơn trước."),
@@ -139,7 +139,7 @@ pub fn text(code: &str, text: AssistantText) -> String {
             "The list of changes cannot be read now.",
             "Hiện không đọc được danh sách thay đổi.",
         ),
-        AssistantText::NotCleared => ("The list could not be cleared.", "Không xoá được danh sách."),
+        AssistantText::NotCleared => ("The list could not be cleared.", "Không xóa được danh sách."),
         AssistantText::MissingExe => (
             "PhotoReviewMcp.exe is missing beside the app.",
             "Thiếu PhotoReviewMcp.exe cạnh ứng dụng.",
@@ -183,6 +183,23 @@ pub fn refusal(code: &str, refusal: FolderRefusal) -> String {
         FolderRefusal::TooMany => ("At most 32 folders.", "Tối đa 32 thư mục."),
     };
     pick(code, english, vietnamese).to_owned()
+}
+
+/// The entry of the Tools menu.
+pub fn off_entry(code: &str) -> String {
+    pick(
+        code,
+        "Turn off assistant access (MCP)".to_owned(),
+        "Tắt quyền truy cập của trợ lý (MCP)".to_owned(),
+    )
+}
+
+pub fn now_off(code: &str) -> String {
+    pick(
+        code,
+        "Assistant access is off.".to_owned(),
+        "Đã tắt quyền truy cập của trợ lý.".to_owned(),
+    )
 }
 
 pub fn not_saved(code: &str, detail: &str) -> String {

@@ -22,6 +22,7 @@ use pr_app::viewmodels::main::{ChangeSet, WorkspaceStore};
 use pr_core::abstractions::FileStat;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
+use pr_core::library::kept_view::{KeptView, KeptViewStore};
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
 use pr_core::library::view::{FacetCounts, Filter, SortKey, SortSpec};
 use pr_core::metadata::{Label, LabelNames, Rating, Replaced, XmpChange};
@@ -1442,4 +1443,155 @@ fn a_label_write_under_a_view_reads_the_photos_of_that_sidecar_again_shown_and_h
     let again = lock(&rig.source.reads)[reads..].to_vec();
     assert!(!again.is_empty());
     assert!(again.iter().all(|name| name.starts_with("1.")), "{again:?}");
+}
+
+#[test]
+fn find_by_name_filters_and_the_title_says_so_until_cleared() {
+    let mut rig = Rig::new();
+    let plain = rig.env.vm.folder_title().to_owned();
+    *lock(&rig.env.dialog.text_answer) = Some("3, 4".to_owned());
+
+    choose(&mut rig, "Library.FindName");
+
+    assert_eq!(rig.listed(), ["3.jpg", "4.jpg"]);
+    let filtered = rig.env.vm.folder_title().to_owned();
+    assert!(filtered.contains("2/4 shown"), "{filtered}");
+
+    choose(&mut rig, "Library.Clear");
+    assert_eq!(rig.listed().len(), 4);
+    assert!(!rig.env.vm.folder_title().contains("shown"), "{plain}");
+}
+
+#[test]
+fn an_empty_box_takes_the_name_filter_back() {
+    let mut rig = Rig::new();
+    rig.env.dialog.blank_is_cancel.store(true, Ordering::SeqCst);
+    *lock(&rig.env.dialog.text_answer) = Some("3".to_owned());
+    choose(&mut rig, "Library.FindName");
+    assert_eq!(rig.listed(), ["3.jpg"]);
+
+    *lock(&rig.env.dialog.text_answer) = Some(String::new());
+    choose(&mut rig, "Library.FindName");
+
+    assert_eq!(rig.listed().len(), 4);
+}
+
+#[test]
+fn choosing_a_sort_leaves_the_kept_filter_that_is_not_shown() {
+    let mut rig = Rig::new();
+    let file = rig.env.root.join("data").join("kept-view.json");
+    let store = Arc::new(KeptViewStore::new(Arc::new(PhysicalFileSystem), file));
+    let mut kept = KeptView {
+        on: true,
+        ..KeptView::default()
+    };
+    kept.filter.flags = vec![FlagValue::Pick];
+    store.save(&kept).expect("save");
+    rig.env.vm.set_kept_view_store(Arc::clone(&store));
+
+    choose(&mut rig, "Library.Sort.Name");
+    choose(&mut rig, "Library.Sort.Descending");
+
+    let stored = store.load().expect("load");
+    assert_eq!(stored.filter.flags, [FlagValue::Pick]);
+    assert_eq!(
+        stored.sort,
+        Some(SortSpec {
+            key: SortKey::Name,
+            descending: true
+        })
+    );
+}
+
+#[test]
+fn a_kept_sort_is_asked_for_again_in_the_next_folder_only_while_the_switch_is_on() {
+    let mut rig = Rig::new();
+    let file = rig.env.root.join("data").join("kept-view.json");
+    let store = Arc::new(KeptViewStore::new(Arc::new(PhysicalFileSystem), file));
+    rig.env.vm.set_kept_view_store(Arc::clone(&store));
+    let (other, _) = rig.env.images("other", &["1.jpg", "2.jpg"]);
+
+    choose(&mut rig, "Library.Sort.Name");
+    choose(&mut rig, "Library.Sort.Descending");
+    rig.env.open(&other);
+    assert_eq!(rig.listed(), ["1.jpg", "2.jpg"], "off by default");
+
+    rig.env.open(&rig.folder.clone());
+    choose(&mut rig, "Library.KeepView");
+    choose(&mut rig, "Library.Sort.Name");
+    choose(&mut rig, "Library.Sort.Descending");
+    rig.env.open(&other);
+
+    assert_eq!(rig.listed(), ["2.jpg", "1.jpg"]);
+    assert!(store.load().expect("load").on);
+}
+
+#[test]
+fn the_filter_menu_names_ctrl_l_while_the_key_shows_the_picks() {
+    let rig = Rig::new();
+    assert!(rig.env.vm.library_menu_state().expect("a menu").pick_key);
+}
+
+/// The kept view of `rig`, saved as `change` leaves it, with the switch on.
+fn keep(rig: &mut Rig, change: impl FnOnce(&mut KeptView)) -> Arc<KeptViewStore> {
+    let file = rig.env.root.join("data").join("kept-view.json");
+    let store = Arc::new(KeptViewStore::new(Arc::new(PhysicalFileSystem), file));
+    let mut kept = KeptView {
+        on: true,
+        ..KeptView::default()
+    };
+    change(&mut kept);
+    store.save(&kept).expect("save");
+    rig.env.vm.set_kept_view_store(Arc::clone(&store));
+    store
+}
+
+const NAME_DOWN: SortSpec = SortSpec {
+    key: SortKey::Name,
+    descending: true,
+};
+
+#[test]
+fn a_kept_filter_without_a_match_leaves_the_kept_sort() {
+    let mut rig = Rig::new();
+    keep(&mut rig, |kept| {
+        kept.filter.ratings = stars_filter(3).ratings;
+        kept.sort = Some(NAME_DOWN);
+    });
+    let (other, _) = rig.env.images("other", &["1.jpg", "2.jpg"]);
+
+    rig.env.open(&other);
+
+    assert_eq!(rig.listed(), ["2.jpg", "1.jpg"]);
+    assert_eq!(rig.env.vm.library_view(), Some((&Filter::default(), Some(NAME_DOWN))));
+    assert!(rig.env.vm.library_no_match());
+    assert_eq!(rig.env.vm.status_text(), dropped_text());
+}
+
+#[test]
+fn a_changed_condition_leaves_the_other_kept_conditions_that_are_not_shown() {
+    let mut rig = Rig::new();
+    let store = keep(&mut rig, |kept| kept.filter.ratings = stars_filter(5).ratings);
+
+    choose(&mut rig, "Library.Read");
+    choose(&mut rig, "Library.Flag.0");
+
+    let stored = store.load().expect("load").filter;
+    assert_eq!(stored.flags, [FlagValue::Unflagged]);
+    assert_eq!(stored.ratings, stars_filter(5).ratings);
+}
+
+#[test]
+fn an_open_by_name_that_never_loaded_does_not_spare_the_next_folder_the_kept_filter() {
+    let mut rig = Rig::new();
+    keep(&mut rig, |kept| kept.filter.ratings = stars_filter(5).ratings);
+    let (other, paths) = rig.env.images("other", &["1.jpg", "2.jpg"]);
+    let (third, _) = rig.env.images("third", &["1.jpg", "2.jpg"]);
+    lock(&rig.source.stars).insert("2.jpg".to_owned(), 1);
+
+    rig.env.vm.open_path(&paths[1]);
+    // Superseded before its photos arrived.
+    rig.env.open(&third);
+
+    assert_eq!(rig.listed(), ["1.jpg"], "{other}");
 }

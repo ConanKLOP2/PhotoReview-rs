@@ -870,6 +870,44 @@ fn a_preset_changed_while_the_question_was_open_is_asked_about_again() {
 }
 
 #[test]
+fn deleting_a_preset_asks_and_no_keeps_it() {
+    for agree in [false, true] {
+        let (mut env, _, presets) = editing_with_presets(|_, presets| {
+            presets.save("Warm", values(50, 0), None).expect("save");
+        });
+        env.dialog.confirm_answer.store(agree, Ordering::SeqCst);
+
+        choose(&mut env, &EditAction::DeletePreset(preset("Warm", values(50, 0))));
+        settle(&mut env);
+
+        assert_eq!(confirmations(&env).len(), 1);
+        assert_eq!(presets.load().expect("load").is_empty(), agree);
+        assert_eq!(menu(&env).presets.is_empty(), agree);
+    }
+}
+
+#[test]
+fn renaming_and_updating_a_preset_write_it() {
+    let (mut env, _, presets) = editing_with_presets(|_, presets| {
+        presets.save("Warm", values(50, 0), None).expect("save");
+    });
+    answer_name(&env, Some(" Hot "));
+
+    choose(&mut env, &EditAction::RenamePreset(preset("Warm", values(50, 0))));
+    settle(&mut env);
+
+    assert_eq!(presets.load().expect("load"), [preset("Hot", values(50, 0))]);
+    assert_eq!(env.vm.status_text(), "Preset renamed to \"Hot\".");
+
+    env.vm.edit_adjust(1, false);
+    env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+    choose(&mut env, &EditAction::UpdatePreset(preset("Hot", values(50, 0))));
+    settle(&mut env);
+
+    assert_eq!(presets.load().expect("load"), [preset("Hot", values(10, 0))]);
+}
+
+#[test]
 fn a_cancelled_or_invalid_name_writes_nothing() {
     let (mut env, _, _) = editing_with_presets(|_, _| {});
 
@@ -921,7 +959,7 @@ fn a_presets_file_that_cannot_be_read_is_told_when_edit_mode_opens() {
         assert!(menu(&env).ready);
         assert_eq!(
             env.vm.status_text(),
-            "The presets could not be read (the file is damaged and is left as it is)."
+            "The presets could not be read (presets.json is damaged and is left as it is; rename or delete it)."
         );
     }
 }
@@ -1391,4 +1429,62 @@ fn reset_in_the_classic_layout_keeps_the_masks() {
         ..EditRecipe::default()
     };
     assert_eq!(lock(&store.recipes).get("a.jpg").cloned(), Some(kept));
+}
+
+#[test]
+fn a_move_in_the_classic_quick_edit_does_not_offer_the_file_undo_key() {
+    let (mut env, _) = editing();
+
+    env.vm.run_action(0);
+    // The status of the next photo's recipe, once read, replaces the note.
+    env.settle_holding("the move", &[OPEN], |_| false);
+
+    assert!(env.vm.is_edit_mode());
+    let line = env.vm.status_text();
+    assert!(line.contains("Moved a.jpg to "), "{line}");
+    assert!(!line.contains("Ctrl+Z"), "{line}");
+}
+
+#[test]
+fn apply_previous_gives_the_values_of_the_other_photo_changed_last() {
+    let (mut env, store, _) = editing_with_presets(|_, _| {});
+    assert_eq!(env.vm.previous_edit_values(), None);
+    env.vm.edit_adjust(1, false);
+    // Only this photo has been changed.
+    assert_eq!(env.vm.previous_edit_values(), None);
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(env.vm.previous_edit_values(), Some(values(10, 0)));
+
+    choose(&mut env, &EditAction::ApplyPreset(values(10, 0)));
+    settle(&mut env);
+
+    // "b.jpg" is the newest now, and it is the photo on screen: the one before it is offered.
+    assert_eq!(env.vm.previous_edit_values(), Some(values(10, 0)));
+    assert_eq!(
+        lock(&store.recipes).get("b.jpg").cloned(),
+        Some(EditRecipe {
+            exposure: 10,
+            ..EditRecipe::default()
+        })
+    );
+}
+
+#[test]
+fn apply_previous_forgets_a_change_taken_back() {
+    let (mut env, _, _) = editing_with_presets(|_, _| {});
+    env.vm.edit_adjust(1, false);
+    env.vm.edit_undo();
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(env.vm.previous_edit_values(), None);
+
+    // Esc of a drag on "b.jpg": nothing of it is offered on the next photo.
+    let photo = env.vm.edit_photo().expect("edit mode").to_owned();
+    let epoch = env.vm.folder_load_epoch();
+    env.vm.edit_drag(&photo, epoch, EditParam::Exposure, 40);
+    env.vm.edit_drag_cancel();
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(env.vm.previous_edit_values(), None);
 }

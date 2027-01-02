@@ -485,7 +485,7 @@ fn the_question_holds_count_host_model_source_estimate_and_limit() {
             "Gửi ảnh để phân tích",
             [
                 "Gửi 2 ảnh tới Anthropic (api.anthropic.com)",
-                "Model: Claude Opus 5.6.",
+                "Mô hình: Claude Opus 5.6.",
                 "Trả bằng: khoá API trong ANTHROPIC_API_KEY.",
                 "khoảng 0,06 USD.",
                 "tốn hơn 1,00 USD.",

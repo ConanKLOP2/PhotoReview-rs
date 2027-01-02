@@ -212,7 +212,8 @@ pub enum SettingsSaveOutcome {
     SaveFailed,
 }
 
-/// C# `SettingsSaveResult` (record). `message` is `None` for `Saved`.
+/// C# `SettingsSaveResult` (record). `message` is `None` for `Saved`, except (Rust-only) when the settings hold for this
+/// session only: it is then shown as a warning and the dialog still closes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsSaveResult {
     pub outcome: SettingsSaveOutcome,

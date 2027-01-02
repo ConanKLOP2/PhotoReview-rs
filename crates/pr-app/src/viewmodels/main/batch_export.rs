@@ -151,10 +151,17 @@ impl MainViewModel {
                     },
                     Err,
                 );
+                // Asked once here: an unplugged drive would else fail every photo after the question.
+                let folder_missing = options
+                    .as_ref()
+                    .and_then(|options| options.target.folder.as_deref())
+                    .map(Path::new)
+                    .is_some_and(|folder| !folder.is_absolute() || !file_system.directory_exists(folder));
                 inbox.send(MainEvent::Export(ExportEvent::Planned {
                     id: ticket,
                     stats,
                     options,
+                    folder_missing,
                 }));
             }),
         );
@@ -202,6 +209,7 @@ impl MainViewModel {
         ticket: u64,
         stats: Result<Vec<Option<FileStat>>, String>,
         options: Option<ExportOptions>,
+        folder_missing: bool,
     ) -> ChangeSet {
         let Some(run) = self
             .export
@@ -232,6 +240,19 @@ impl MainViewModel {
         };
         if !self.batch_set_unchanged(epoch, list, &selected) {
             return self.refuse_changed_export();
+        }
+        if folder_missing {
+            let folder = options.target.folder.unwrap_or_default();
+            self.export.batch = None;
+            let (title, text) = self.with_ctx(|ctx| {
+                let code = ctx.texts.code();
+                (
+                    batch_export_texts::title(code),
+                    failure_reason(code, &ExportFailure::FolderUnavailable(folder)),
+                )
+            });
+            self.dialog_service.show_error(&title, &text);
+            return self.set_failure_status(&text);
         }
         let Some(run) = self.export.batch.as_mut() else {
             return ChangeSet::default();

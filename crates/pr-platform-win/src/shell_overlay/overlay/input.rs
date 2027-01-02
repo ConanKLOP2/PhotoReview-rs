@@ -304,6 +304,14 @@ impl ShellOverlay {
         if let Some((workspace_on, language)) = layout.filter(|_| extras) {
             items.extend(tools_menu::layout_entries(workspace_on, &language));
         }
+        let assistant = self
+            .commands
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut commands| commands.assistant_off_switch());
+        if let Some(language) = assistant {
+            items.extend(tools_menu::assistant_entries(&language));
+        }
         if let Some((enabled, language)) = basic {
             items.extend(tools_menu::basic_entries(enabled, &language));
         }

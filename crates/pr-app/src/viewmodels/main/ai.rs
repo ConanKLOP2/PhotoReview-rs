@@ -1107,6 +1107,9 @@ impl MainViewModel {
                 if matches!(failure, AiFailure::Model(AiError::ModelDamaged)) {
                     self.forget_ai_models();
                 }
+                if let Some(detail) = ai_texts::log_detail(failure) {
+                    AppLog::global().error(&format!("An AI job failed: {detail}"), None);
+                }
                 self.ai.note = ai_texts::failure_text(&code, failure);
             }
             Ok(AiOutput::Mask(None)) => {

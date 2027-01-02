@@ -791,6 +791,21 @@ fn a_photo_that_fails_holds_back_its_sidecars() {
 }
 
 #[test]
+fn a_failed_jpeg_does_not_hold_back_the_sidecar_of_its_raw() {
+    let disk = card(&[
+        (r"C:\card\a.cr3", "raw"),
+        (r"C:\card\a.jpg", "jpeg"),
+        (r"C:\card\a.xmp", "look"),
+        (r"C:\card\a.jpg.xmp", "jpeg look"),
+    ]);
+    disk.fail(FsOp::Copy, r"C:\card\a.jpg", io::ErrorKind::StorageFull);
+    let tally = import(&plain_host(&disk), &flat());
+    assert_eq!(content(&disk, r"C:\library\a.xmp").as_deref(), Some("look"));
+    assert_eq!(content(&disk, r"C:\library\a.jpg.xmp"), None);
+    assert_eq!(tally.failed.len(), 2);
+}
+
+#[test]
 fn a_sidecar_of_a_duplicate_of_a_failed_photo_is_held_back() {
     let disk = card(&[
         (r"C:\card\1\a.jpg", "a"),

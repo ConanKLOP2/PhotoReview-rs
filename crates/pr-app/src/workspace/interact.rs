@@ -147,7 +147,10 @@ impl PointerMachine {
         }
         // Any new press ends the chain, also one on nothing.
         let last_click = self.last_click.take();
-        let Some(item) = scene.hit(at).filter(|i| i.enabled && i.kind.is_interactive()) else {
+        let Some(item) = scene
+            .hit(at)
+            .filter(|i| i.enabled && (i.kind.is_interactive() || scene.takes_entry(i.id)))
+        else {
             return Outcome::None;
         };
         let left = button == PointerButton::Left;
@@ -156,7 +159,7 @@ impl PointerMachine {
             && !ctrl
             && !shift
             && clicks >= 2
-            && item.kind.takes_double_click()
+            && (item.kind.takes_double_click() || scene.takes_entry(item.id))
             && last_click == Some(identity(item))
         {
             // Not armed: the release of the second click means nothing.

@@ -174,6 +174,8 @@ fn press(router: &ShortcutRouter, key: KeyId, modifiers: KeyModifiers) -> Option
 fn the_mask_tool_takes_the_keys_that_would_delete_or_rate() {
     let router = router();
     let cases = [
+        (KeyId::OEM_OPEN_BRACKETS, CTRL | SHIFT, None),
+        (KeyId::OEM_CLOSE_BRACKETS, CTRL | SHIFT, None),
         (KeyId::DELETE, NONE, Some(ReviewCommand::MASK_NO_RECYCLE)),
         (KeyId::BACK, NONE, Some(ReviewCommand::MASK_DELETE)),
         (KeyId::BACK, SHIFT, None),

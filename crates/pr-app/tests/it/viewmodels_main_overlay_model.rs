@@ -243,7 +243,8 @@ fn overlay_model_flags_a_decode_error_and_a_failed_folder_open_as_errors_that_wr
     let (folder, _) = env.images("overlay_error_flags", &["a.png"]);
     env.open(&folder);
     let quiet = env.vm.overlay_model();
-    assert!(!quiet.status_is_error && !quiet.status_wraps, "{quiet:?}");
+    // Every line wraps, so that the end of a long file name stays.
+    assert!(!quiet.status_is_error && quiet.status_wraps, "{quiet:?}");
 
     env.vm.set_status_text("Moved 1 file");
     let event = env.vm.overlay_model();
