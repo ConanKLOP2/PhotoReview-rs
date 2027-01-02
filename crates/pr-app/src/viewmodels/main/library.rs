@@ -687,19 +687,24 @@ impl MainViewModel {
             .library_view()
             .map(|(filter, sort)| (filter.clone(), sort))
             .unwrap_or_default();
+        let shown = filter.clone();
+        // A sort the user chose here; `None` leaves the kept one.
+        let mut chosen_sort = None;
         match action {
             LibraryAction::Toggle(value) => value.toggle(&mut filter),
             LibraryAction::Sort(key) => {
                 let descending = sort.is_some_and(|sort| sort.descending);
                 sort = key.map(|key| SortSpec { key, descending });
+                chosen_sort = Some(sort);
             }
             LibraryAction::Descending => {
                 if let Some(sort) = sort.as_mut() {
                     sort.descending = !sort.descending;
+                    chosen_sort = Some(Some(*sort));
                 }
             }
             LibraryAction::Clear => {
-                self.remember_view(&Filter::default(), None);
+                self.forget_kept_view();
                 return self.clear_library_view();
             }
             LibraryAction::FindName => return self.find_by_name(),
@@ -720,7 +725,7 @@ impl MainViewModel {
                 return result;
             }
         }
-        self.remember_view(&filter, sort);
+        self.remember_view(&shown, &filter, chosen_sort);
         self.apply_library_view(filter, sort)
     }
 
@@ -734,12 +739,13 @@ impl MainViewModel {
             .library_view()
             .map(|(filter, sort)| (filter.clone(), sort))
             .unwrap_or_default();
+        let shown = filter.clone();
         if filter.flags == [FlagValue::Pick] {
             filter.flags.clear();
         } else {
             filter.flags = vec![FlagValue::Pick];
         }
-        self.remember_view(&filter, sort);
+        self.remember_view(&shown, &filter, None);
         self.apply_library_view(filter, sort)
     }
 
@@ -754,9 +760,9 @@ impl MainViewModel {
         let code = self.language_code();
         // Rust-only: a slideshow ends before the box covers it.
         let mut result = self.slideshow_stop_for_dialog();
-        let typed = self
-            .dialog_service
-            .prompt_text(&find_texts::title(&code), &find_texts::label(&code), &initial);
+        let typed =
+            self.dialog_service
+                .prompt_text_allow_empty(&find_texts::title(&code), &find_texts::label(&code), &initial);
         // The box ran a message loop: another folder may be open, or the view changed.
         let Some(typed) = typed.filter(|_| epoch == self.folder_load_epoch) else {
             return result;

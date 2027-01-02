@@ -22,7 +22,7 @@ use pr_app::viewmodels::main::{ChangeSet, WorkspaceStore};
 use pr_core::abstractions::FileStat;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
-use pr_core::library::kept_view::KeptViewStore;
+use pr_core::library::kept_view::{KeptView, KeptViewStore};
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
 use pr_core::library::view::{FacetCounts, Filter, SortKey, SortSpec};
 use pr_core::metadata::{Label, LabelNames, Rating, Replaced, XmpChange};
@@ -1460,6 +1460,47 @@ fn find_by_name_filters_and_the_title_says_so_until_cleared() {
     choose(&mut rig, "Library.Clear");
     assert_eq!(rig.listed().len(), 4);
     assert!(!rig.env.vm.folder_title().contains("shown"), "{plain}");
+}
+
+#[test]
+fn an_empty_box_takes_the_name_filter_back() {
+    let mut rig = Rig::new();
+    rig.env.dialog.blank_is_cancel.store(true, Ordering::SeqCst);
+    *lock(&rig.env.dialog.text_answer) = Some("3".to_owned());
+    choose(&mut rig, "Library.FindName");
+    assert_eq!(rig.listed(), ["3.jpg"]);
+
+    *lock(&rig.env.dialog.text_answer) = Some(String::new());
+    choose(&mut rig, "Library.FindName");
+
+    assert_eq!(rig.listed().len(), 4);
+}
+
+#[test]
+fn choosing_a_sort_leaves_the_kept_filter_that_is_not_shown() {
+    let mut rig = Rig::new();
+    let file = rig.env.root.join("data").join("kept-view.json");
+    let store = Arc::new(KeptViewStore::new(Arc::new(PhysicalFileSystem), file));
+    let mut kept = KeptView {
+        on: true,
+        ..KeptView::default()
+    };
+    kept.filter.flags = vec![FlagValue::Pick];
+    store.save(&kept).expect("save");
+    rig.env.vm.set_kept_view_store(Arc::clone(&store));
+
+    choose(&mut rig, "Library.Sort.Name");
+    choose(&mut rig, "Library.Sort.Descending");
+
+    let stored = store.load().expect("load");
+    assert_eq!(stored.filter.flags, [FlagValue::Pick]);
+    assert_eq!(
+        stored.sort,
+        Some(SortSpec {
+            key: SortKey::Name,
+            descending: true
+        })
+    );
 }
 
 #[test]

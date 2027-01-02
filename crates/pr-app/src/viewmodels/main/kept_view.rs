@@ -55,12 +55,29 @@ impl MainViewModel {
         result
     }
 
-    /// The user chose a filter or sort.
-    pub(super) fn remember_view(&mut self, filter: &Filter, sort: Option<SortSpec>) {
+    /// The user changed the shown filter from `shown` to `filter`, or chose `sort` (`None`: no sort was chosen).
+    /// What the choice did not touch stays as kept: the shown view can lack it (a photo opened by name, a kept view
+    /// that matched nothing, a saved filter).
+    pub(super) fn remember_view(&mut self, shown: &Filter, filter: &Filter, sort: Option<Option<SortSpec>>) {
+        let view = &mut self.features.kept_view.view;
+        if !view.on {
+            return;
+        }
+        if (&shown.ratings, &shown.flags, &shown.labels) != (&filter.ratings, &filter.flags, &filter.labels) {
+            view.remember(filter, view.sort);
+        }
+        if let Some(sort) = sort {
+            view.sort = sort;
+        }
+        self.save_kept_view();
+    }
+
+    /// The user cleared the view: nothing is kept but the switch.
+    pub(super) fn forget_kept_view(&mut self) {
         if !self.features.kept_view.view.on {
             return;
         }
-        self.features.kept_view.view.remember(filter, sort);
+        self.features.kept_view.view.remember(&Filter::default(), None);
         self.save_kept_view();
     }
 
