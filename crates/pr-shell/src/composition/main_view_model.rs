@@ -12,6 +12,7 @@ use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::sink_callbacks::PresentationSinkFactory;
 use pr_app::coordinators::traits::{IFolderPicker, IPreloadController};
 use pr_app::coordinators::zoom_detail::{BackgroundRunner, WakeFn};
+use pr_app::misc::explorer::explorer_command;
 use pr_app::services::contracts::{ClipboardService, PresentationObserver};
 use pr_app::viewmodels::main::{LibraryDeps, MainViewModel};
 use pr_core::abstractions::{Clock, DialogService, FileSystem, UiScheduler};
@@ -460,6 +461,8 @@ pub fn create_main_view_model(
     )));
     // Rust-only (E6): Ctrl+E and the "Export" menu.
     view_model.set_exporter(services.jpeg_exporter()?);
+    // Rust-only: "Show in Explorer" and "Open export folder".
+    view_model.set_explorer_opener(Box::new(|arguments| explorer_command(arguments).spawn().map(drop)));
     // Rust-only (E4): the last export options and presets, read once a photo is on screen.
     view_model.set_export_store(Arc::new(ExportStore::new(
         services.file_system(),

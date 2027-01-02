@@ -220,6 +220,8 @@ impl ContextMenuActions for FakeActions {
             presets: self.presets.borrow().clone(),
             watermark_set_up: true,
             running: false,
+            explorer: false,
+            export_folder: false,
         })
     }
     fn apply_export_action(&self, action: ExportMenuAction) -> ActionResult {

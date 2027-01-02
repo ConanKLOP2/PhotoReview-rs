@@ -1060,3 +1060,27 @@ fn the_texts_of_the_enlargement_name_the_factor_in_both_languages() {
     }
     assert_ne!(export_texts::upscale_memory("en"), export_texts::upscale_memory("vi"));
 }
+
+#[test]
+fn explorer_gets_the_photo_and_the_export_folder_is_offered_after_an_export() {
+    let mut rig = Rig::new();
+    let started = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&started);
+    rig.env.vm.set_explorer_opener(Box::new(move |arguments| {
+        lock(&seen).push(arguments.to_owned());
+        Ok(())
+    }));
+    let state = rig.env.vm.export_menu_state().expect("menu");
+    assert!(state.explorer && !state.export_folder);
+
+    rig.env.vm.apply_export_action(ExportMenuAction::ShowPhoto);
+    let arguments = lock(&started).clone();
+    assert!(
+        arguments[0].starts_with("/select,\"") && arguments[0].ends_with("1.jpg\""),
+        "{arguments:?}"
+    );
+
+    rig.env.vm.apply_export_action(ExportMenuAction::Run);
+    rig.env.settle();
+    assert!(rig.env.vm.export_menu_state().expect("menu").export_folder);
+}
