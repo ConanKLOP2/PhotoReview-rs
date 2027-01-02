@@ -1,6 +1,7 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of a paste or a preset on the selected
 //! photos, and of its Undo, in English and Vietnamese.
 
+use super::batch_rating_texts::photos_en;
 use super::pick_with as pick;
 
 pub fn paste_title(code: &str) -> String {
@@ -55,7 +56,7 @@ fn kept_and_undo(code: &str, perspective: bool) -> String {
 pub fn confirm_paste(code: &str, photos: usize, perspective: bool) -> String {
     let question = pick(
         code,
-        || format!("Paste the copied tone, colour and curve onto {photos} photos?"),
+        || format!("Paste the copied tone, colour and curve onto {}?", photos_en(photos)),
         || format!("Dán sắc độ, màu và đường cong đã sao chép cho {photos} ảnh?"),
     );
     question + &kept_and_undo(code, perspective)
@@ -64,7 +65,12 @@ pub fn confirm_paste(code: &str, photos: usize, perspective: bool) -> String {
 pub fn confirm_preset(code: &str, photos: usize, perspective: bool) -> String {
     let question = pick(
         code,
-        || format!("Apply the tone, colour and curve of the preset to {photos} photos?"),
+        || {
+            format!(
+                "Apply the tone, colour and curve of the preset to {}?",
+                photos_en(photos)
+            )
+        },
         || format!("Áp dụng sắc độ, màu và đường cong của mẫu cho {photos} ảnh?"),
     );
     question + &kept_and_undo(code, perspective)
@@ -75,7 +81,8 @@ pub fn confirm_paste_lens(code: &str, photos: usize) -> String {
         code,
         || {
             format!(
-                "Paste the copied lens correction onto {photos} photos?\nTone, colour, crop and rotation stay as they are.\n\nCtrl+Z takes it back while the app stays open."
+                "Paste the copied lens correction onto {}?\nTone, colour, crop and rotation stay as they are.\n\nCtrl+Z takes it back while the app stays open.",
+                photos_en(photos)
             )
         },
         || {
@@ -93,7 +100,7 @@ pub fn auto_title(code: &str) -> String {
 pub fn confirm_auto(code: &str, photos: usize) -> String {
     let question = pick(
         code,
-        || format!("Set the light and colour of {photos} photos automatically?"),
+        || format!("Set the light and colour of {} automatically?", photos_en(photos)),
         || format!("Tự động chỉnh sáng và màu cho {photos} ảnh?"),
     );
     let kept = pick(
@@ -122,7 +129,12 @@ pub fn measuring(code: &str, at: usize, photos: usize) -> String {
 pub fn confirm_undo(code: &str, photos: usize) -> String {
     pick(
         code,
-        || format!("Take back the edits on {photos} photos? A photo edited since keeps its edit."),
+        || {
+            format!(
+                "Take back the edits on {}? A photo edited since keeps its edit.",
+                photos_en(photos)
+            )
+        },
         || format!("Hoàn tác chỉnh sửa trên {photos} ảnh? Ảnh đã được sửa sau đó thì giữ nguyên."),
     )
 }
@@ -146,7 +158,7 @@ pub fn list_changed(code: &str) -> String {
 pub fn writing(code: &str, photos: usize) -> String {
     pick(
         code,
-        || format!("Saving the edits of {photos} photos… (Esc stops)"),
+        || format!("Saving the edits of {}… (Esc stops)", photos_en(photos)),
         || format!("Đang ghi chỉnh sửa của {photos} ảnh… (Esc để dừng)"),
     )
 }
@@ -178,7 +190,12 @@ pub fn not_changed(code: &str, names: &str) -> String {
 pub fn summary(code: &str, changed: usize, unchanged: usize, failed: usize) -> String {
     pick(
         code,
-        || format!("Edits changed on {changed} photos, already the same {unchanged}, failed {failed}."),
+        || {
+            format!(
+                "Edits changed on {}, already the same {unchanged}, failed {failed}.",
+                photos_en(changed)
+            )
+        },
         || format!("Đã đổi chỉnh sửa của {changed} ảnh, đã giống sẵn {unchanged}, lỗi {failed}."),
     )
 }
@@ -211,7 +228,26 @@ pub fn undo_given_up(code: &str) -> String {
 pub fn undo_summary(code: &str, restored: usize, kept: usize, failed: usize) -> String {
     pick(
         code,
-        || format!("Edits taken back on {restored} photos, edited since and kept {kept}, failed {failed}."),
+        || {
+            format!(
+                "Edits taken back on {}, edited since and kept {kept}, failed {failed}.",
+                photos_en(restored)
+            )
+        },
         || format!("Đã hoàn tác chỉnh sửa của {restored} ảnh, sửa sau đó nên giữ nguyên {kept}, lỗi {failed}."),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn english_counts_one_photo_in_the_singular() {
+        assert!(confirm_auto("en", 1).contains("of 1 photo automatically"));
+        assert!(confirm_auto("en", 2).contains("of 2 photos automatically"));
+        assert!(confirm_paste_lens("en", 1).contains("onto 1 photo?"));
+        assert!(summary("en", 1, 0, 0).contains("on 1 photo,"));
+        assert!(undo_summary("en", 2, 0, 0).contains("on 2 photos,"));
+    }
 }

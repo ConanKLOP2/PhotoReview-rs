@@ -1,6 +1,7 @@
 //! Rust-only (no C# counterpart): the texts of photo books, in English and Vietnamese. What a book shares with
 //! printing (page count, PDF folder and name, the question about problem photos) comes from `print_texts`.
 
+use super::batch_rating_texts::photos_en;
 use super::{fixed, pick_with as pick, print_texts};
 
 pub fn menu_create(code: &str) -> String {
@@ -105,7 +106,12 @@ pub fn default_name(code: &str) -> String {
 pub fn confirm_all(code: &str, photos: usize) -> String {
     pick(
         code,
-        || format!("No photos are selected. Make a photo book of all {photos} photos of this list?"),
+        || {
+            format!(
+                "No photos are selected. Make a photo book of all {} of this list?",
+                photos_en(photos)
+            )
+        },
         || format!("Chưa chọn ảnh nào. Làm sách ảnh từ cả {photos} ảnh của danh sách?"),
     )
 }
@@ -113,7 +119,12 @@ pub fn confirm_all(code: &str, photos: usize) -> String {
 pub fn confirm_first(code: &str, photos: usize, most: usize) -> String {
     pick(
         code,
-        || format!("A photo book takes at most {most} photos. Make it of the first {most} of these {photos} photos?"),
+        || {
+            format!(
+                "A photo book takes at most {most} photos. Make it of the first {most} of these {}?",
+                photos_en(photos)
+            )
+        },
         || format!("Một sách ảnh nhận tối đa {most} ảnh. Làm sách từ {most} ảnh đầu trong {photos} ảnh này?"),
     )
 }
