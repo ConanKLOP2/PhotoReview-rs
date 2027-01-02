@@ -142,7 +142,7 @@ impl MainViewModel {
         let mut used = self.folder_keywords();
         used.retain(|(word, _)| !current.iter().any(|own| eq_ignore_case(own, word)));
         // The most used first; equal counts stay in natural order.
-        used.sort_by(|a, b| b.1.cmp(&a.1));
+        used.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
         Some(KeywordMenuState {
             language: self.language_code(),
             current: read.then_some(current),

@@ -462,7 +462,9 @@ pub fn create_main_view_model(
     // Rust-only (E6): Ctrl+E and the "Export" menu.
     view_model.set_exporter(services.jpeg_exporter()?);
     // Rust-only: "Show in Explorer" and "Open export folder".
-    view_model.set_explorer_opener(Box::new(|arguments| explorer_command(arguments).spawn().map(drop)));
+    view_model.set_explorer_opener(Box::new(|arguments: &str| {
+        explorer_command(arguments).spawn().map(drop)
+    }));
     // Rust-only (E4): the last export options and presets, read once a photo is on screen.
     view_model.set_export_store(Arc::new(ExportStore::new(
         services.file_system(),

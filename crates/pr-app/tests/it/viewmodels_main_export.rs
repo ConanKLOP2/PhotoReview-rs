@@ -1066,7 +1066,7 @@ fn explorer_gets_the_photo_and_the_export_folder_is_offered_after_an_export() {
     let mut rig = Rig::new();
     let started = Arc::new(Mutex::new(Vec::<String>::new()));
     let seen = Arc::clone(&started);
-    rig.env.vm.set_explorer_opener(Box::new(move |arguments| {
+    rig.env.vm.set_explorer_opener(Box::new(move |arguments: &str| {
         lock(&seen).push(arguments.to_owned());
         Ok(())
     }));
