@@ -926,9 +926,12 @@ impl MainViewModel {
     }
 
     /// Goes back to the photo whose rating, flag or label an Undo put back, when it is listed and not on screen.
-    /// Compare, the survey and a selection are left alone. Not `show_core`: an Undo does not dismiss a warning.
+    /// Compare, the survey, a selection and a step made while the Undo waited are left alone. Not `show_core`: an Undo does not dismiss a warning.
     fn show_undone_photo(&mut self, photo: &str) -> ChangeSet {
-        if self.presenter.survey().is_open()
+        // The user moved on while the Undo waited: the next key is meant for the photo on screen.
+        let moved = self.catalog.current().map(|entry| entry.path()) != self.undo_pressed_on.as_deref();
+        if moved
+            || self.presenter.survey().is_open()
             || self.presenter.multi_view_visible()
             || self.selected_count() > 0
             || self.folder_coordinator.pending_order()

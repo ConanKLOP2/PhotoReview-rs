@@ -1000,6 +1000,8 @@ pub struct MainViewModel {
     /// Rust-only: a rating key shows the next photo; its switch shares the save lock of `rating_switch`.
     pub(super) auto_advance: bool,
     pub(super) auto_advance_switch: RatingSwitch,
+    /// The photo on screen when Undo was last pressed.
+    pub(super) undo_pressed_on: Option<String>,
     /// Rust-only (R5b): where the switch is kept (`set_rating_store`), and what is on its way.
     pub(super) rating_switch: RatingSwitch,
     /// Rust-only (R7b): ratings are also written into JPEG files; its switch shares the save lock of `rating_switch`.
@@ -1168,6 +1170,7 @@ impl MainViewModel {
             rating_enabled: false,
             auto_advance: false,
             auto_advance_switch: RatingSwitch::default(),
+            undo_pressed_on: None,
             rating_switch: RatingSwitch::default(),
             jpeg_xmp: false,
             jpeg_switch: RatingSwitch::default(),
@@ -1640,6 +1643,7 @@ impl MainViewModel {
             && self.rating_switch.is_idle()
             && self.jpeg_switch.is_idle()
             && self.settings_xmp_switch.is_idle()
+            && self.auto_advance_switch.is_idle()
             && !self.library.index_busy()
             && self.collections.idle()
             && self.searches.idle()
