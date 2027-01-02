@@ -619,8 +619,9 @@ fn place(
         if !all_there && sidecars.iter().any(|(.., target)| matches!(target, Target::Differs)) {
             continue 'suffix;
         }
-        // Of the photos and videos, which come first in `targets`.
-        let mut needs = Vec::new();
+        // Of the photos and videos, which come first in `targets`: the file and the copy that brings it, `None` for one
+        // that is at the destination already.
+        let mut media_copies: Vec<(&str, Option<usize>)> = Vec::new();
         for (position, (index, name, target)) in targets.into_iter().enumerate() {
             let file = &scan.files[index];
             let medium = position < unit.media.len();
@@ -630,10 +631,10 @@ fn place(
                     state.add(&name, Some(plan.copies.len()));
                     plan.bytes = plan.bytes.saturating_add(file.size);
                     let held_by = if medium {
-                        needs.push(plan.copies.len());
+                        media_copies.push((&file.path, Some(plan.copies.len())));
                         Vec::new()
                     } else {
-                        needs.clone()
+                        sidecar_needs(&file.path, &media_copies)
                     };
                     plan.copies.push(PlanItem {
                         source: file.path.clone(),
@@ -644,10 +645,15 @@ fn place(
                         needs: held_by,
                     });
                 }
-                Target::Same(None) => plan.already_there += 1,
+                Target::Same(None) => {
+                    if medium {
+                        media_copies.push((&file.path, None));
+                    }
+                    plan.already_there += 1;
+                }
                 Target::Same(Some(copy)) => {
                     if medium {
-                        needs.push(copy);
+                        media_copies.push((&file.path, Some(copy)));
                     }
                     plan.duplicates.push((file.path.clone(), copy));
                 }
@@ -657,6 +663,27 @@ fn place(
         return;
     }
     fail(plan, &ImportFailure::NoFreeName);
+}
+
+/// The copies the sidecar at `path` waits for: `<name>.<ext>.xmp` waits for that file only, `<stem>.xmp` and `.acr` for
+/// the RAW of the shot, which owns them; without either, for every photo and video.
+fn sidecar_needs(path: &str, media: &[(&str, Option<usize>)]) -> Vec<usize> {
+    let name = get_file_name(path);
+    let base = name.rsplit_once('.').map_or(name, |(base, _)| base);
+    let mut owners: Vec<_> = media
+        .iter()
+        .filter(|(medium, _)| eq_ignore_case(get_file_name(medium), base))
+        .collect();
+    if owners.is_empty() {
+        owners = media
+            .iter()
+            .filter(|(medium, _)| is_sidecar_owning_raw(medium))
+            .collect();
+    }
+    if owners.is_empty() {
+        owners = media.iter().collect();
+    }
+    owners.iter().filter_map(|(_, copy)| *copy).collect()
 }
 
 /// The nearest folder of `path` that exists, for the free-space question.
