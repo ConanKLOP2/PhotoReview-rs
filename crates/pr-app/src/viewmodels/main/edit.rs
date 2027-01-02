@@ -815,6 +815,9 @@ impl MainViewModel {
             ReviewCommandType::ToggleEdit => self.toggle_edit_mode(),
             ReviewCommandType::EditSelect if command.force_picker => self.edit_select_group(command.action_index),
             ReviewCommandType::EditSelect => self.edit_select(command.action_index),
+            ReviewCommandType::EditAdjust if command.action_index.unsigned_abs() > 1 => {
+                self.edit_adjust_fine(command.action_index)
+            }
             ReviewCommandType::EditAdjust => self.edit_adjust(command.action_index, command.force_picker),
             ReviewCommandType::EditReset => self.edit_reset(command.force_picker),
             ReviewCommandType::EditTurn => match self.edit_photo().map(str::to_owned) {
@@ -913,6 +916,16 @@ impl MainViewModel {
                 field.stepped(recipe, delta, large)
             }),
             None => self.change_edit(Gesture::Step, |param, recipe| param.stepped(recipe, delta, large)),
+        }
+    }
+
+    /// The smallest step of the chosen value, as one history step.
+    pub fn edit_adjust_fine(&mut self, delta: i32) -> ChangeSet {
+        match self.chosen_look() {
+            Some(field) => self.change_held(Gesture::Step, Held::Look(field), move |_, recipe| {
+                field.fine_stepped(recipe, delta)
+            }),
+            None => self.change_edit(Gesture::Step, |param, recipe| param.fine_stepped(recipe, delta)),
         }
     }
 

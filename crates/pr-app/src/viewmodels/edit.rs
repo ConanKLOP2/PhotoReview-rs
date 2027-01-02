@@ -573,6 +573,15 @@ impl EditParam {
         self.with(recipe, value)
     }
 
+    /// The smallest step in the direction of `delta`: exposure 0.02 EV, every other value one stored unit (the straighten
+    /// angle 0.01 degrees).
+    #[must_use]
+    pub fn fine_stepped(self, recipe: EditRecipe, delta: i32) -> EditRecipe {
+        let step = if self == Self::Exposure { 2 } else { 1 };
+        let value = self.value(&recipe).saturating_add(step * delta.signum());
+        self.with(recipe, value)
+    }
+
     /// `recipe` with this parameter at `value`, kept inside its range. A negative crop ratio (a ratio of no list entry)
     /// changes nothing.
     #[must_use]
@@ -988,6 +997,16 @@ impl LookField {
         };
         let step = if large { large_step } else { small_step };
         let value = self.value(&recipe).saturating_add(step.saturating_mul(delta.signum()));
+        self.set_to(recipe, value)
+    }
+
+    /// One stored unit in the direction of `delta` (a perspective angle: 0.01 degrees). A disabled slider stays.
+    #[must_use]
+    pub fn fine_stepped(self, recipe: EditRecipe, delta: i32) -> EditRecipe {
+        if !self.enabled(&recipe) {
+            return recipe;
+        }
+        let value = self.value(&recipe).saturating_add(delta.signum());
         self.set_to(recipe, value)
     }
 
