@@ -761,7 +761,7 @@ impl MainViewModel {
 
     /// Compare of a RAW and JPEG or numbered pair; without one a survey of two photos: the marked ones, else the
     /// current and the next one. Exactly two selected photos come before all of these.
-    fn show_two_photos(&mut self) -> ChangeSet {
+    pub(super) fn show_two_photos(&mut self) -> ChangeSet {
         let survey_open = self.presenter.survey().is_open();
         if (survey_open && self.workspace.compare_by_survey) || (!survey_open && self.multi_view_visible()) {
             return ChangeSet::default();

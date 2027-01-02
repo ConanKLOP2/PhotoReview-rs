@@ -214,6 +214,14 @@ impl MainViewModel {
             return self.close_survey();
         }
         let enable = !self.presenter.multi_view_visible();
+        // Rust-only (W4): View > Compare does what the key does: without a pair, two photos side by side.
+        if enable
+            && self.workspace_keys() != WorkspaceKeys::Off
+            && self.selected_count() != MIN_SURVEY_CELLS
+            && !self.current_has_compare_pair()
+        {
+            return self.show_two_photos();
+        }
         // Rust-only (multi-select): two selected photos are compared, not the pair of the current one.
         if enable && self.selected_count() == MIN_SURVEY_CELLS {
             return self.show_view(WorkspaceView::Compare);
@@ -729,6 +737,9 @@ impl MainViewModel {
             CatalogSource::Folder(folder) => folder.as_str(),
             CatalogSource::List { title, .. } => title.as_str(),
         };
+        // Rust-only: each load decides anew, so an open by name that never loaded does not reach the next folder.
+        let named = self.features.kept_view.named_photo.take();
+        self.features.kept_view.opened_by_name = named.is_some() && named.as_deref() == initial_path;
         // A list that was on its way is superseded by any load.
         self.list.loading = None;
         // Rust-only (R5a): the keys behind a file command that waits for writes are for the folder being left, where
@@ -1095,7 +1106,7 @@ impl MainViewModel {
             self.video_show_in(&folder);
         }
         // Rust-only: a photo asked for by name is not filtered away by a kept filter.
-        self.features.kept_view.opened_by_name = input.initial_image_path.is_some();
+        self.features.kept_view.named_photo = input.initial_image_path.clone();
         match self.open_folder(&folder_path, input.initial_image_path.as_deref()) {
             Ok(changes) => result.merge(changes),
             Err(error) => self.log.error("Could not open the dropped path", Some(&error)),

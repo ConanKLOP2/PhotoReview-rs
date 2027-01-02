@@ -370,7 +370,7 @@ pub fn fixed_feature(code: &str, feature: FixedFeature) -> String {
         F::RightPanel => ("show or hide the right panel", "ẩn/hiện bảng bên phải"),
         F::KeyList => ("list of the keys", "danh sách phím tắt"),
         F::SecondScreen => ("second screen", "màn hình thứ hai"),
-        F::VideoBack => ("video back", "tua lùi video"),
+        F::VideoBackAndSettings => ("video back, Settings (Ctrl+,)", "tua lùi video, Cài đặt (Ctrl+,)"),
         F::VideoForward => ("video forward", "tua tới video"),
         F::VideoMute => ("video mute", "tắt tiếng video"),
         F::BeforeAfter => ("before / after", "trước / sau"),

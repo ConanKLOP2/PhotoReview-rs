@@ -38,7 +38,7 @@ use crate::input::feature_keys::FeatureKey;
 use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
-use crate::input::shortcut_router::ShortcutRouter;
+use crate::input::shortcut_router::{RouteState, ShortcutRouter};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::find_texts;
 use crate::localization::search_texts::{self, SearchText};
@@ -682,7 +682,11 @@ impl MainViewModel {
     fn pick_filter_key_free(&self) -> bool {
         let settings = self.settings.current();
         let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
-        let routed = router.try_resolve(KeyId::L, KeyId::NONE, KeyModifiers::CONTROL, self.route_state());
+        let state = RouteState {
+            features: self.feature_keys(),
+            ..self.route_state()
+        };
+        let routed = router.try_resolve(KeyId::L, KeyId::NONE, KeyModifiers::CONTROL, state);
         routed == Some(ReviewCommand::feature(FeatureKey::PickFilter))
     }
 
@@ -1166,7 +1170,7 @@ impl MainViewModel {
             .is_some_and(|query| query.needs().collections)
             .then(|| self.collections.index())
             .flatten();
-        let visible: Vec<String> = plan
+        let mut visible: Vec<String> = plan
             .visible
             .iter()
             .filter(|&&at| {
@@ -1184,6 +1188,26 @@ impl MainViewModel {
             })
             .map(|&at| entries[at].path().to_owned())
             .collect();
+        // Rust-only: conditions that match nothing are dropped, the order asked for stays.
+        let relaxed = visible.is_empty()
+            && !entries.is_empty()
+            && request.search.is_none()
+            && request.sort.is_some()
+            && (!request.filter.is_empty() || request.collection.is_some());
+        if relaxed {
+            request.filter = Filter::default();
+            request.collection = None;
+            visible = plan_view(
+                &entries,
+                |entry| values.get(entry.path()),
+                &request.filter,
+                request.sort,
+            )
+            .visible
+            .iter()
+            .map(|&at| entries[at].path().to_owned())
+            .collect();
+        }
         let previous = request.previous.take();
         if visible.is_empty() && request.search.is_some() {
             self.library.view = previous.map(|previous| *previous);
@@ -1207,10 +1231,14 @@ impl MainViewModel {
         let order = arranged.as_ref().map_or(&visible, |arranged| &arranged.order);
         let mut result = match self.catalog.apply_view(order) {
             ViewOutcome::Applied { .. } => {
-                self.library.no_match = false;
+                self.library.no_match = relaxed;
                 self.stacks_adopt(arranged, current);
                 self.features.stacks.filtered = Some(visible);
-                self.present_changed_view()
+                let mut result = self.present_changed_view();
+                if relaxed {
+                    result.merge(self.show_filter_dropped());
+                }
+                result
             }
             ViewOutcome::Dropped => {
                 self.features.stacks.forget_filter();

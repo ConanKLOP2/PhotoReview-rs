@@ -6,9 +6,12 @@ use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
 use pr_app::menus::command_menu::{self, CommandMenuState};
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
+use pr_app::viewmodels::main::WorkspaceStore;
+use pr_core::model::RawPairMode;
 use pr_core::settings::app_settings::AppSettings;
+use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 
-use crate::support::main_env::MainEnv;
+use crate::support::main_env::{EnvOptions, MainEnv};
 
 const CTRL_SHIFT: KeyModifiers = KeyModifiers(KeyModifiers::CONTROL.0 | KeyModifiers::SHIFT.0);
 
@@ -205,4 +208,49 @@ fn the_survey_entries_name_their_keys_and_follow_the_open_survey() {
         [(key("S"), true, false), (key("N"), true, false)]
     );
     assert_eq!(read(SurveyKeys::Open), [(None, false, false), (key("N"), true, true)]);
+}
+
+#[test]
+fn view_compare_without_a_pair_shows_two_photos_in_the_workspace() {
+    let mut env = MainEnv::new();
+    env.vm.set_workspace_store(
+        std::sync::Arc::new(NoStore),
+        WorkspaceSettings {
+            layout: LayoutChoice::Workspace,
+            ..WorkspaceSettings::default()
+        },
+    );
+    let (folder, _) = env.images("album", &["1.jpg", "2.jpg"]);
+    env.open(&folder);
+
+    env.vm.toggle_compare();
+    env.settle();
+
+    assert!(env.vm.multi_view_visible());
+}
+
+#[test]
+fn the_list_of_keys_names_the_jpeg_or_raw_key_on_a_pair() {
+    let mut env = MainEnv::with_options(EnvOptions {
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::PreferJpeg;
+            settings.shortcuts.toggle_capture_member = "J".to_owned();
+        }),
+        ..EnvOptions::default()
+    });
+    let (folder, _) = env.images("album", &["1.cr3", "1.jpg"]);
+    env.open(&folder);
+
+    let text = env.vm.shortcut_help_text();
+
+    assert!(text.contains("J: JPEG or RAW"), "{text}");
+}
+
+struct NoStore;
+
+impl WorkspaceStore for NoStore {
+    fn save(&self, _value: &WorkspaceSettings) -> std::io::Result<()> {
+        Ok(())
+    }
 }

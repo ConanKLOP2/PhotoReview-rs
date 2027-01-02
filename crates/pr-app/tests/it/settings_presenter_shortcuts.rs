@@ -171,6 +171,7 @@ fn shadowed_keys_names_the_edit_and_view_keys_too() {
         ("Up", F::ValueChoice),
         ("Down", F::ValueChoice),
         ("L", F::PickFilter),
+        ("OemComma", F::VideoBackAndSettings),
         ("R", F::Crop),
         ("Z", F::ZoomToggle),
         ("O", F::MaskOverlay),

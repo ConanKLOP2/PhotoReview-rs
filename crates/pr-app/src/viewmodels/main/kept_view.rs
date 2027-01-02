@@ -16,7 +16,9 @@ use crate::localization::find_texts;
 pub(super) struct KeptViewState {
     store: Option<Arc<KeptViewStore>>,
     view: KeptView,
-    /// The folder being opened was asked for by one photo: it is not filtered away.
+    /// The photo a path was opened by, until its load starts: a refused or forwarded open never gets there.
+    pub(super) named_photo: Option<String>,
+    /// The folder being loaded was asked for by one photo: it is not filtered away.
     pub(super) opened_by_name: bool,
     /// The photos of a new folder wait for values: say so once it is presented.
     announce: bool,
@@ -63,8 +65,14 @@ impl MainViewModel {
         if !view.on {
             return;
         }
-        if (&shown.ratings, &shown.flags, &shown.labels) != (&filter.ratings, &filter.flags, &filter.labels) {
-            view.remember(filter, view.sort);
+        if shown.ratings != filter.ratings {
+            view.filter.ratings.clone_from(&filter.ratings);
+        }
+        if shown.flags != filter.flags {
+            view.filter.flags.clone_from(&filter.flags);
+        }
+        if shown.labels != filter.labels {
+            view.filter.labels.clone_from(&filter.labels);
         }
         if let Some(sort) = sort {
             view.sort = sort;

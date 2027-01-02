@@ -1259,11 +1259,12 @@ impl MainViewModel {
         self.presenter.multi_view_visible()
     }
 
-    /// Rust-only: what the shortcut router is told when a menu or a sentence names a key. The compare pair, capture
-    /// pair and full screen flags keep their defaults: nothing that asks names those keys.
+    /// Rust-only: what the shortcut router is told when a menu or a sentence names a key. The compare pair and full
+    /// screen flags keep their defaults: the compare key is then named on every photo.
     pub fn route_state(&self) -> RouteState {
         RouteState {
             is_compare_visible: self.multi_view_visible(),
+            has_capture_pair: self.current_has_capture_pair(),
             rating_enabled: self.rating_enabled(),
             collections_enabled: self.collections_enabled(),
             survey: SurveyKeys::of(Some(self.survey().cells().len())),

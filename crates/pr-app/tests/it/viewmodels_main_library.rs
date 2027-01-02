@@ -1525,3 +1525,73 @@ fn a_kept_sort_is_asked_for_again_in_the_next_folder_only_while_the_switch_is_on
     assert_eq!(rig.listed(), ["2.jpg", "1.jpg"]);
     assert!(store.load().expect("load").on);
 }
+
+#[test]
+fn the_filter_menu_names_ctrl_l_while_the_key_shows_the_picks() {
+    let rig = Rig::new();
+    assert!(rig.env.vm.library_menu_state().expect("a menu").pick_key);
+}
+
+/// The kept view of `rig`, saved as `change` leaves it, with the switch on.
+fn keep(rig: &mut Rig, change: impl FnOnce(&mut KeptView)) -> Arc<KeptViewStore> {
+    let file = rig.env.root.join("data").join("kept-view.json");
+    let store = Arc::new(KeptViewStore::new(Arc::new(PhysicalFileSystem), file));
+    let mut kept = KeptView {
+        on: true,
+        ..KeptView::default()
+    };
+    change(&mut kept);
+    store.save(&kept).expect("save");
+    rig.env.vm.set_kept_view_store(Arc::clone(&store));
+    store
+}
+
+const NAME_DOWN: SortSpec = SortSpec {
+    key: SortKey::Name,
+    descending: true,
+};
+
+#[test]
+fn a_kept_filter_without_a_match_leaves_the_kept_sort() {
+    let mut rig = Rig::new();
+    keep(&mut rig, |kept| {
+        kept.filter.ratings = stars_filter(3).ratings;
+        kept.sort = Some(NAME_DOWN);
+    });
+    let (other, _) = rig.env.images("other", &["1.jpg", "2.jpg"]);
+
+    rig.env.open(&other);
+
+    assert_eq!(rig.listed(), ["2.jpg", "1.jpg"]);
+    assert_eq!(rig.env.vm.library_view(), Some((&Filter::default(), Some(NAME_DOWN))));
+    assert!(rig.env.vm.library_no_match());
+    assert_eq!(rig.env.vm.status_text(), dropped_text());
+}
+
+#[test]
+fn a_changed_condition_leaves_the_other_kept_conditions_that_are_not_shown() {
+    let mut rig = Rig::new();
+    let store = keep(&mut rig, |kept| kept.filter.ratings = stars_filter(5).ratings);
+
+    choose(&mut rig, "Library.Read");
+    choose(&mut rig, "Library.Flag.0");
+
+    let stored = store.load().expect("load").filter;
+    assert_eq!(stored.flags, [FlagValue::Unflagged]);
+    assert_eq!(stored.ratings, stars_filter(5).ratings);
+}
+
+#[test]
+fn an_open_by_name_that_never_loaded_does_not_spare_the_next_folder_the_kept_filter() {
+    let mut rig = Rig::new();
+    keep(&mut rig, |kept| kept.filter.ratings = stars_filter(5).ratings);
+    let (other, paths) = rig.env.images("other", &["1.jpg", "2.jpg"]);
+    let (third, _) = rig.env.images("third", &["1.jpg", "2.jpg"]);
+    lock(&rig.source.stars).insert("2.jpg".to_owned(), 1);
+
+    rig.env.vm.open_path(&paths[1]);
+    // Superseded before its photos arrived.
+    rig.env.open(&third);
+
+    assert_eq!(rig.listed(), ["1.jpg"], "{other}");
+}

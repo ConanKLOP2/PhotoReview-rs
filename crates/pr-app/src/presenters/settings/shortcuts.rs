@@ -41,7 +41,8 @@ pub enum FixedFeature {
     RightPanel,
     KeyList,
     SecondScreen,
-    VideoBack,
+    /// The comma key also takes `Ctrl+,`, which opens Settings.
+    VideoBackAndSettings,
     VideoForward,
     VideoMute,
     BeforeAfter,
@@ -85,7 +86,7 @@ fn fixed_feature_of(key: KeyId) -> Option<FixedFeature> {
         KeyId::F8 => F::RightPanel,
         KeyId::F1 => F::KeyList,
         KeyId::F12 => F::SecondScreen,
-        KeyId::OEM_COMMA => F::VideoBack,
+        KeyId::OEM_COMMA => F::VideoBackAndSettings,
         KeyId::OEM_PERIOD => F::VideoForward,
         KeyId::OEM2 => F::VideoMute,
         KeyId::OEM5 | KeyId::OEM102 => F::BeforeAfter,
