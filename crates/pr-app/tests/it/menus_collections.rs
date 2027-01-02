@@ -24,6 +24,9 @@ fn state(language: &str, items: Vec<CollectionItem>) -> CollectionMenuState {
         folder_epoch: 1,
         can_show: true,
         items,
+        open_all: false,
+        classic: false,
+        list_shown: false,
     }
 }
 
@@ -151,4 +154,22 @@ fn the_quick_key_is_not_named_in_edit_mode() {
     let add = find(&menu, "Collections.Add.0").expect("quick");
     assert_eq!(add.shortcut_text, None);
     assert!(add.is_enabled);
+}
+
+#[test]
+fn the_lists_across_folders_are_opened_and_left_from_the_menu() {
+    let mut asked = state("en", two());
+    asked.open_all = true;
+    asked.classic = true;
+    asked.list_shown = true;
+    asked.photo.clear();
+    let menu = collections::entries(&asked, &AppSettings::default(), RouteState::new(false, true));
+
+    assert_eq!(
+        menu.action("Collections.OpenAll.1"),
+        Some(&CollectionAction::OpenAll("Trip".to_owned()))
+    );
+    assert_eq!(menu.action("Collections.LeaveList"), Some(&CollectionAction::LeaveList));
+    assert_eq!(menu.action("Collections.RunAgain"), Some(&CollectionAction::RunAgain));
+    assert_eq!(menu.action("Collections.Add.0"), None, "no photo to add");
 }
