@@ -1443,3 +1443,20 @@ fn a_label_write_under_a_view_reads_the_photos_of_that_sidecar_again_shown_and_h
     assert!(!again.is_empty());
     assert!(again.iter().all(|name| name.starts_with("1.")), "{again:?}");
 }
+
+#[test]
+fn find_by_name_filters_and_the_title_says_so_until_cleared() {
+    let mut rig = Rig::new();
+    let plain = rig.env.vm.folder_title().to_owned();
+    *lock(&rig.env.dialog.text_answer) = Some("3, 4".to_owned());
+
+    choose(&mut rig, "Library.FindName");
+
+    assert_eq!(rig.listed(), ["3.jpg", "4.jpg"]);
+    let filtered = rig.env.vm.folder_title().to_owned();
+    assert!(filtered.contains("2/4 shown"), "{filtered}");
+
+    choose(&mut rig, "Library.Clear");
+    assert_eq!(rig.listed().len(), 4);
+    assert!(!rig.env.vm.folder_title().contains("shown"), "{plain}");
+}

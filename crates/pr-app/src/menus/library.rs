@@ -9,6 +9,7 @@ use pr_core::library::view::{FacetCounts, Filter, SortKey, SortSpec};
 use pr_core::text::eq_ignore_case;
 
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::find_texts;
 use crate::menus::builder::separator;
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 
@@ -101,6 +102,8 @@ pub enum LibraryAction {
     Clear,
     /// Read the values of every photo.
     Read,
+    /// Ask for parts of file names.
+    FindName,
 }
 
 /// The entries to append to the right-click menu, and what each command id of them does.
@@ -378,6 +381,10 @@ pub fn entries(state: &LibraryMenuState) -> LibraryMenu {
     let mut clear = build.command("Clear", MenuItemKind::Command, text, LibraryAction::Clear);
     clear.is_enabled = !state.filter.is_empty() || state.sort.is_some() || state.collection_active;
     children.push(clear);
+    let text = find_texts::menu(&state.language);
+    let mut find = build.command("FindName", MenuItemKind::Toggle, text, LibraryAction::FindName);
+    find.is_checked = !state.filter.names.is_empty();
+    children.push(find);
 
     let values = facets(&mut build, state);
     if !values.is_empty() {

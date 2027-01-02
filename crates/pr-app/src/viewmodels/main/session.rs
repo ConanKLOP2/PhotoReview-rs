@@ -292,6 +292,10 @@ impl MainViewModel {
                 ctx.texts
                     .format_with(key, &[LocArg::new("folder", content.as_str())], ctx.numbers)
             });
+            let text = match self.filter_title_suffix() {
+                Some(suffix) => format!("{text} - {suffix}"),
+                None => text,
+            };
             let title = self.apply_instance_label(&text);
             self.follow_marked_title(title)
         };

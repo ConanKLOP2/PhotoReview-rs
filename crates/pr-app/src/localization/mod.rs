@@ -17,6 +17,7 @@ pub mod export_dialog_texts;
 pub mod export_texts;
 pub mod face_texts;
 pub mod feature_texts;
+pub mod find_texts;
 pub mod gallery_texts;
 pub mod import_texts;
 pub mod keyword_texts;
