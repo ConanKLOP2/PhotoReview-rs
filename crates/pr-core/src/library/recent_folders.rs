@@ -42,7 +42,7 @@ impl RecentFoldersStore {
         Self(JsonStore::new(file_system, path, VERSION).with_lock_wait(LOCK_WAIT))
     }
 
-    /// The newest first; empty without a file.
+    /// The newest first; empty without a file. The changes write over a damaged file and leave a newer one.
     pub fn load(&self) -> Result<Vec<String>, StoreError> {
         if !self.0.exists() {
             return Ok(Vec::new());
@@ -53,21 +53,21 @@ impl RecentFoldersStore {
     }
 
     pub fn push(&self, folder: &str) -> Result<(), StoreError> {
-        self.0.update_typed(|document: &mut Document| {
+        self.0.update_or_replace_typed(|document: &mut Document| {
             push_recent(&mut document.folders, folder);
             true
         })
     }
 
     pub fn remove(&self, folder: &str) -> Result<(), StoreError> {
-        self.0.update_typed(|document: &mut Document| {
+        self.0.update_or_replace_typed(|document: &mut Document| {
             remove_recent(&mut document.folders, folder);
             true
         })
     }
 
     pub fn clear(&self) -> Result<(), StoreError> {
-        self.0.update_typed(|document: &mut Document| {
+        self.0.update_or_replace_typed(|document: &mut Document| {
             document.folders.clear();
             true
         })
@@ -77,6 +77,7 @@ impl RecentFoldersStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::io::physical::PhysicalFileSystem;
 
     #[test]
     fn the_newest_is_first_once_and_the_list_is_cut() {
@@ -89,5 +90,23 @@ mod tests {
         push_recent(&mut folders, "c:\\F5");
         assert_eq!(folders[0], "c:\\F5");
         assert_eq!(folders.iter().filter(|f| eq_ignore_case(f, "C:\\f5")).count(), 1);
+    }
+
+    #[test]
+    fn a_damaged_file_is_written_over_and_a_newer_one_is_not() {
+        let root = std::env::temp_dir().join(format!("pr-recent-folders-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("folder");
+        let path = root.join("recent-folders.json");
+        let store = RecentFoldersStore::new(Arc::new(PhysicalFileSystem), path.clone());
+
+        std::fs::write(&path, "not json").expect("write");
+        store.push("C:\\a").expect("written over");
+        assert_eq!(store.load().expect("load"), ["C:\\a"]);
+
+        let newer = r#"{"version":99,"folders":[]}"#;
+        std::fs::write(&path, newer).expect("write");
+        assert!(matches!(store.push("C:\\b"), Err(StoreError::Newer)));
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), newer);
+        std::fs::remove_dir_all(&root).expect("clean up");
     }
 }
